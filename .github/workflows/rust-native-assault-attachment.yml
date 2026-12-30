@@ -1,0 +1,231 @@
+name: Original and native isolated current-owner earned Assault attachment
+on:
+  push:
+    branches: ['draft/prd-a026-assault-attachment-native-20261230']
+    paths:
+      - 'tools/csharp-assault-held-gift-oracle/**'
+      - 'apps/native-host/src/assault_attachment_evidence.rs'
+      - 'apps/native-host/src/game_assault_gift/attachment.rs'
+      - 'apps/native-host/src/store/assault_gift/attachment.rs'
+      - 'apps/native-host/src/game_assault_gift.rs'
+      - 'apps/native-host/src/store/assault_gift.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_pixel_entry.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/tests/assault_attachment_tcp.rs'
+      - '.github/workflows/rust-native-assault-attachment.yml'
+permissions:
+  contents: read
+concurrency:
+  group: assault-attachment-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-native-assault-attachment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          a4f9e9fb9a5b7cbb915c4fdbb1a63e7b58c7a75f GameServer.AssaultGift.cs
+          b7672e847a25fe0b8168af5c5ba0a0f1b3d9f11a GameServer.Gifts.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          7715ab19c48b2afd09674552670b3743920fe76e GameServer.Mailbox.cs
+          ff372ddf4cde3a9c748c4bdb9aa696ff047b1918 CharStore.BagReceipts.cs
+          ff96c5f6fca763899d105ca866fca58d076339a0 CharStore.Gifts.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          1050eac24fbdaeab37f8d4d8336f09f1e87d5df7 GameServer.PassGifts.cs
+          d18534efa38d89ebe7ca805b22ef761b6bd084eb GameServer.FestivalReceipts.cs
+          befa521ac9e30acc84d1f85a7afe8757e95ef81a GrowthNamesCN.Pvf.cs
+          4107cf275fb514df66c23a0e1e67260bc7fb07ae attendance-names.json.gz
+          c7c3cdf3224adb64d915cb82491721daf2d38ca2 BagProtectionAndRewards.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          e0916ed72d44dc7a85c616514237e9dbe4743c48 GiftCatalog.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          8b9f14c760071eb4d800fabec222926ff185456d JadeInventory.cs
+          ac219a74ee6ab01686789ff26e578e6d3d8453d7 GameServer.MedalDaphne.cs
+          BLOBS
+          git diff --check
+      - name: Only exact affected native preflight before SQL
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/assault_attachment_evidence.rs apps/native-host/src/game_assault_gift/attachment.rs apps/native-host/src/store/assault_gift/attachment.rs apps/native-host/src/game_assault_gift.rs apps/native-host/src/store/assault_gift.rs apps/native-host/src/game.rs apps/native-host/src/game_pixel_entry.rs apps/native-host/src/lib.rs apps/native-host/tests/assault_attachment_tcp.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test assault_attachment_tcp --locked --offline -- -D warnings
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/a026-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          run_unit() {
+            local full="$1"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 > "$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|(assault_attachment_evidence|game_pixel_entry)\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo 'phase=attachment-core-unit pass=0 fail=1'; exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/unit.log"
+          }
+          run_unit assault_attachment_evidence::tests::source_exact_request_echo_not_whole_mail_or_mixed_claim
+          run_unit assault_attachment_evidence::tests::source_layout_rejects_held_box_and_preserves_first_legal_slot
+          run_unit assault_attachment_evidence::detached_plan_tests::synthetic_committed_owner_binding_rejects_unrelated_prior_before_read
+          run_unit assault_attachment_evidence::detached_plan_tests::exact_visible_synthetic_plan_is_one_box_and_existing_receipt_only
+          run_unit assault_attachment_evidence::detached_plan_tests::synthetic_unsupported_protection_replay_never_admits_attachment
+          run_unit assault_attachment_evidence::detached_plan_tests::synthetic_wrong_mixed_stale_and_replayed_views_never_prepare
+          run_unit game::pixel_entry_delivery::tests::optional_pixel_projection_requires_current_own_singleton_before_read
+          run_unit game::pixel_entry_delivery::tests::optional_pixel_projection_only_read_revision_conflict_is_noop
+          run_unit game::pixel_entry_delivery::tests::observed_close_reopen_never_clears_unverified_visitor_due
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test assault_attachment_tcp --locked --offline native_assault_attachment_fixture_names_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|assault_attachment_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=fixture-name pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_assault_attachment_fixture_names_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A026_PREFLIGHT_PASS exact_pure=9 real_name_constructor=1 no_sql=true'
+      - name: Actual same-run original mail response and native earned own attachment only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="assault-attachment-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_private=''
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$source_private" ]]; then rm -rf -- "$source_private" || status=1; fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          source_private="$(mktemp -d "$RUNNER_TEMP/assault-held-gift-XXXXXX")"
+          native_private="$(mktemp -d "$RUNNER_TEMP/assault-attachment-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_assault_held_gift_source_$suffix"
+          export A026_NATIVE_DATABASE="dnf100_a026_native_$suffix"
+          export A026_NATIVE_OWNER="fixture_$(openssl rand -hex 6)" A026_NATIVE_PASSWORD="$(openssl rand -hex 24)" A026_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A026_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db" "$A026_NATIVE_DATABASE" "$A026_NATIVE_OWNER" "$A026_NATIVE_PASSWORD" "$A026_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$source_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$source_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A026_NATIVE_DATABASE" "$A026_NATIVE_DATABASE" "$db_user"
+          } | sql > "$source_private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export A026_SOURCE_MAIL_RECEIPT="$source_private/assault-attachment-source.json"
+          # Original #610 oracle assertions remain intact; optional same-run
+          # private receipt contains only the four C96/C95 response cases.
+          # Native actual mode does not attempt C160, potion, or generic grant.
+          if ! dotnet run --project tools/csharp-assault-held-gift-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$source_private" > "$source_private/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ASSAULT_HELD_GIFT_STAGE:(own-auth|first-entry|operator-enable|visible-mail|actual-mail-claim|direct-use-refusal|operator-close|open-rollback|proper-open)' "$source_private/source.log" | tail -10 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$source_private/source.log" | sort -u | tail -8 || true
+            echo 'Original own earned attachment source failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_ASSAULT_HELD_GIFT_PASS real_auth=1 earned_mail=1 actual_attachment=1 direct_use_denied=1 closed_open_denied=1 open_rollback=1 actual_proper_open=1 potion=490024726 count=1 wrong_class_denied=1 duplicate=2 no_potion_effect_or_other_assets=true' "$source_private/source.log"
+          test -s "$A026_SOURCE_MAIL_RECEIPT"
+          A026_SOURCE_MAIL_RECEIPT_SHA256="$(sha256sum "$A026_SOURCE_MAIL_RECEIPT" | cut -d' ' -f1)"
+          [[ "$A026_SOURCE_MAIL_RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export A026_SOURCE_MAIL_RECEIPT_SHA256
+          echo 'CSHARP_A026_MAIL_RECEIPT_PASS original_full_oracle=1 actual_mail_cases=4 no_physical_import=true'
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test assault_attachment_tcp --locked --offline actual_native_own_assault_attachment_once -- --exact --ignored --nocapture > "$native_private/native.log" 2>&1; then
+            grep -Ex 'A026_NATIVE_STAGE:(first-auth|auth-greeting|auth-login|auth-roster|selection|selection-ready|two-role-ready|active-ready|earned-gift|visible-mail|wrong-claim|role-fault|doc-fault|actual-claim|same-repeat|first-exit|sibling-auth|sibling-visible|sibling-refusal|sibling-exit|fresh-auth|fresh-repeat|fresh-exit)|A026_NATIVE_IO:(header|body):(eof|timeout|would-block|reset|aborted|broken-pipe|other)' "$native_private/native.log" | tail -16 || true
+            grep -oE 'error\[E[0-9]{4}\]|(assault_attachment_tcp|assault_attachment_evidence|attachment)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native own earned attachment failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A026_ATTACHMENT_PASS actual_auth=3 own_roles=2 earned_a027=1 actual_source_cases=4 exact_one_box=1 receipt_header=1 rollback=2 wrong_repeat_other_relogin_zero=true no_c160_potion_wallet_credit=true'
+          grep -Eq "^(test actual_native_own_assault_attachment_once \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="assault-attachment-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

@@ -18,6 +18,7 @@ pub mod arad_packets;
 pub mod arad_progress;
 pub mod arad_roster;
 pub mod arad_state;
+mod assault_attachment_evidence;
 mod assault_gift_claim;
 pub(crate) mod aura_travel;
 pub mod auth;

@@ -583,6 +583,7 @@ struct Session {
     weekly_clock: Option<crate::weekly_attendance::WeekClock>,
     live_activity: crate::live_activity_schedule::ActivitySession,
     panda: panda_delivery::State,
+    assault_attachment: assault_gift_delivery::AttachmentState,
     weekly_mission_lifecycle: crate::weekly_mission_default_lifecycle::WeeklyDefaultLifecycle,
     weekly_mission_selection: Option<(u16, crate::journey_schedule::JourneySchedule)>,
     world_tree: world_tree_delivery::State,
@@ -3309,6 +3310,7 @@ fn try_staged_selection(
     }
     if result.completed {
         panda_delivery::clear_selection(session);
+        session.assault_attachment.clear();
         session.channel_reconnect = false;
         session.selected = result
             .state
@@ -5599,6 +5601,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         weekly_clock: None,
         live_activity: crate::live_activity_schedule::ActivitySession::default(),
         panda: panda_delivery::State::default(),
+        assault_attachment: Default::default(),
         weekly_mission_lifecycle: Default::default(),
         weekly_mission_selection: None,
         world_tree: Default::default(),
@@ -7701,6 +7704,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 3 => {
+                    session.assault_attachment.clear();
                     if packet.body.first() == Some(&1)
                         && session.account.is_some()
                         && session.verified_mac.is_some()
@@ -7899,6 +7903,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )?;
                     }
                 }
+                95 if assault_gift_delivery::try_claim_attachment(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    &packet.body,
+                )? => {}
                 95 => {
                     let mut auction = services
                         .auction
@@ -7966,6 +7976,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                96 if assault_gift_delivery::try_open_attachment(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    &packet.body,
+                )? => {}
                 96 | 134 => {
                     let mut auction = services
                         .auction
@@ -9786,6 +9802,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
                     panda_delivery::clear_selection(&mut session);
+                    session.assault_attachment.clear();
                     if let Some(row) = session.selected.as_ref() {
                         session.weekly_mission_selection =
                             Some((row.id, jar_progress_selection_schedule.clone()));
@@ -12727,6 +12744,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     result?;
                 }
                 7 if session.account.is_some() => {
+                    session.assault_attachment.clear();
                     remember_public_town(&mut session, services, now)?;
                     journey_time(&mut session, services, now, true, true)?;
                     retire_first_floor_owner(&mut session, services, now)?;

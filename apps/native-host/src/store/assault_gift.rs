@@ -2,6 +2,8 @@
 //! grant API: only the opaque source-proven exact first own-role planner.
 //! The supported physical scope is exactly two generated own ordinary rows;
 //! other physical rosters remain closed without reading foreign payloads.
+mod attachment;
+
 use super::{
     AccountRecord, CharacterRecord, JourneyDocument, NativeAccountSnapshot, NativeMysqlStore,
     StoreError,
