@@ -117,6 +117,7 @@ pub mod guild_packets;
 mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;
+pub mod item_options_source_read;
 pub mod jar_contract;
 pub mod journey;
 pub mod journey_rewards;
