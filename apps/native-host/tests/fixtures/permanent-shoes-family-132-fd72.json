@@ -1,0 +1,2928 @@
+{
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blob_ids": {
+    "CashShopCatalog.cs": "894dd655b8cf18c6de77276e1e83b88f58f05e6f",
+    "avatar-option-rules.json": "3fe5187db0d42c68add3104f27480f9b747afb01",
+    "avatar-model-jobs.json.gz": "9b8813adc2bd914e85fbde083b0aceed80b570d3",
+    "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
+    "AvatarOptionRules.cs": "880c0452132d4ccf44723e378e9a8a35d4bfbd82",
+    "GiftCatalog.cs": "e0916ed72d44dc7a85c616514237e9dbe4743c48",
+    "NativeCashCart.cs": "f0bb794eb53357ff9485e267f5a3a88a50d7fd75",
+    "GameServer.CashCart.cs": "1cdcf2c984e8d8d5f48db4654eb21ff42758da93",
+    "GameServer.cs": "de4cea8fa043b27da61222537c6a95024a78d05a",
+    "CharStore.BagReceipts.cs": "ff372ddf4cde3a9c748c4bdb9aa696ff047b1918",
+    "CharStore.AppearanceShop.cs": "43582d86403995c17e6e942e91437da8834fc052",
+    "Packets.cs": "dc9d839474025f6e1ba04986c0215c1ce7ea3185"
+  },
+  "family": [
+    {
+      "product": 155002,
+      "item": 41868,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155005,
+      "item": 41869,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155008,
+      "item": 41870,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155011,
+      "item": 41871,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155014,
+      "item": 41872,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155017,
+      "item": 41873,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155020,
+      "item": 41874,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155023,
+      "item": 41875,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155026,
+      "item": 41876,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155029,
+      "item": 41877,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155032,
+      "item": 41878,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155035,
+      "item": 41879,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155086,
+      "item": 41884,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155089,
+      "item": 41885,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155092,
+      "item": 41886,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155095,
+      "item": 41887,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155110,
+      "item": 41896,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155113,
+      "item": 41897,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155116,
+      "item": 41898,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155119,
+      "item": 41899,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155134,
+      "item": 41892,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155137,
+      "item": 41893,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155140,
+      "item": 41894,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155143,
+      "item": 41895,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155158,
+      "item": 41900,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155161,
+      "item": 41901,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155164,
+      "item": 41902,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155167,
+      "item": 41903,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155182,
+      "item": 41888,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155185,
+      "item": 41889,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155188,
+      "item": 41890,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155191,
+      "item": 41891,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155206,
+      "item": 41910,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155209,
+      "item": 41911,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155212,
+      "item": 41912,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155215,
+      "item": 41913,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155230,
+      "item": 41914,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155233,
+      "item": 41915,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155236,
+      "item": 41916,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155239,
+      "item": 41917,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155254,
+      "item": 41930,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155257,
+      "item": 41931,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155260,
+      "item": 41932,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155263,
+      "item": 41933,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155290,
+      "item": 41918,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155293,
+      "item": 41919,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155296,
+      "item": 41920,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155299,
+      "item": 41921,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155314,
+      "item": 41905,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155317,
+      "item": 41906,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155320,
+      "item": 41907,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155323,
+      "item": 41908,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155326,
+      "item": 2684902,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155329,
+      "item": 2684903,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155332,
+      "item": 2684904,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155335,
+      "item": 2684905,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155362,
+      "item": 41952,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155365,
+      "item": 41953,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155368,
+      "item": 41954,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155371,
+      "item": 41955,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155374,
+      "item": 41944,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155377,
+      "item": 41945,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155380,
+      "item": 41946,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155383,
+      "item": 41947,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155410,
+      "item": 41981,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155413,
+      "item": 41982,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155416,
+      "item": 41983,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155419,
+      "item": 41984,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155422,
+      "item": 41958,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155425,
+      "item": 41959,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155428,
+      "item": 41960,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155431,
+      "item": 41961,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155446,
+      "item": 41965,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155449,
+      "item": 41966,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155452,
+      "item": 41967,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155455,
+      "item": 41968,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155470,
+      "item": 41987,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155473,
+      "item": 41988,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155476,
+      "item": 41989,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155479,
+      "item": 41990,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155482,
+      "item": 42005,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155485,
+      "item": 42006,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155488,
+      "item": 42007,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155491,
+      "item": 42008,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155506,
+      "item": 42012,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155509,
+      "item": 42013,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155512,
+      "item": 42014,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155515,
+      "item": 42015,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155530,
+      "item": 42021,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155533,
+      "item": 42022,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155536,
+      "item": 42023,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155539,
+      "item": 42024,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155554,
+      "item": 2684955,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155557,
+      "item": 2684956,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155560,
+      "item": 2684957,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155563,
+      "item": 2684958,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155566,
+      "item": 2684959,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155569,
+      "item": 2684960,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155572,
+      "item": 2684961,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155575,
+      "item": 2684962,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155590,
+      "item": 2684981,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155593,
+      "item": 2684982,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155596,
+      "item": 2684983,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155599,
+      "item": 2684984,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155614,
+      "item": 2684995,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155617,
+      "item": 2684996,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155620,
+      "item": 2684997,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155623,
+      "item": 2684998,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155638,
+      "item": 2685012,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155641,
+      "item": 2685013,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155644,
+      "item": 2685014,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155647,
+      "item": 2685015,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155650,
+      "item": 101540612,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155653,
+      "item": 101540613,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155656,
+      "item": 101540614,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155659,
+      "item": 101540615,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155674,
+      "item": 101540641,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155677,
+      "item": 101540642,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155680,
+      "item": 101540643,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155683,
+      "item": 101540644,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155698,
+      "item": 101540658,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155701,
+      "item": 101540659,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155704,
+      "item": 101540660,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155707,
+      "item": 101540661,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155722,
+      "item": 101540771,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155725,
+      "item": 101540770,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155728,
+      "item": 101540769,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155731,
+      "item": 101540768,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155734,
+      "item": 401540067,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155737,
+      "item": 401540068,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155740,
+      "item": 401540069,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 155743,
+      "item": 401540070,
+      "price_cera": 4500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[shoes avatar]",
+      "worn_kind_index": 5,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    }
+  ],
+  "family_count": 132,
+  "excluded_original_timed_product_count": 264,
+  "cart_scope": "ordinary plain current-Town one-line purchase, no special/mixed/timed products",
+  "fixture_scope": "source metadata only; not application/transport/SQL verification",
+  "test_plan": "1056 pure combinations; two separate disposable synthetic owner cases of 66 paid shoes each, independently preexisting 297000 Cera wallets; no capacity extension"
+}
