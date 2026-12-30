@@ -21,6 +21,7 @@ on:
       - 'apps/native-host/src/ordinary3_entry.rs'
       - 'apps/native-host/src/store/session.rs'
       - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_guild_hall.rs'
       - 'apps/native-host/src/lib.rs'
       - '.github/workflows/rust-native-controlled-3150-whole-cell-native.yml'
 
