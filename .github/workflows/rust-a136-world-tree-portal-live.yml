@@ -1,0 +1,226 @@
+name: Original and native isolated current owner world tree portal visibility
+on:
+  push:
+    branches: ['hold/prd-a136-native-world-tree-portal']
+    paths:
+      - 'tools/csharp-world-tree-portal-source-oracle/**'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_live_activity.rs'
+      - 'apps/native-host/src/journey_schedule.rs'
+      - 'apps/native-host/src/game_world_tree_portal.rs'
+      - 'apps/native-host/tests/world_tree_portal_source_receipt.rs'
+      - 'apps/native-host/tests/world_tree_portal_visibility_tcp.rs'
+      - '.github/workflows/rust-a136-world-tree-portal-live.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a136-world-tree-portal-live-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  source-and-native-world-tree-portal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          f57bc3a3db5b0bc594b3ac252bb4136525634a0e WorldTreeStory.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          6c20de6cfa80e6bca2febf264dcea8cfbbabe050 Activities03/ActivityControl.Calendar03.cs
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          BLOBS
+          git diff --check
+      - name: Exact current portal source/native targets and guard preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a136-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          if ! cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml >"$private/fetch.log" 2>&1; then
+            echo 'A136 fetch failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_live_activity.rs apps/native-host/src/journey_schedule.rs apps/native-host/src/game_world_tree_portal.rs apps/native-host/tests/world_tree_portal_source_receipt.rs apps/native-host/tests/world_tree_portal_visibility_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A136 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test world_tree_portal_source_receipt --test world_tree_portal_visibility_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(game_world_tree_portal|world_tree_portal_source_receipt|world_tree_portal_visibility_tcp|game_live_activity|journey_schedule|game)\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A136 targeted strict check failed (private log withheld)'
+            exit 1
+          fi
+          for test_name in isolated_portal_is_only_dedicated_public_row mixed_or_initial_active_profile_never_mints_closed_baseline; do
+            full="game::world_tree_portal_delivery::tests::$test_name"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 >"$private/test.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|game_world_tree_portal\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+              echo "A136 guard $test_name failed (private log withheld)"
+              exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/test.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+            echo "A136 guard $test_name pass=1"
+          done
+          target=native_portal_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test world_tree_portal_visibility_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|world_tree_portal_visibility_tcp\.rs:[0-9]{1,5}' "$private/test.log" | sort -u | head -8 || true
+            echo 'A136 actual fixture name preflight failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A136 actual fixture name pass=1'
+      - name: Actual original and native own portal visibility, separate disposable databases
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a136-world-tree-portal-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/world-tree-portal-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "/$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          native_db_user="audit_$(openssl rand -hex 6)"
+          native_db_password="$(openssl rand -hex 24)"
+          [[ "$native_db_user" != "$db_user" ]]
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_world_tree_portal_source_$suffix"
+          export A136_NATIVE_DATABASE="dnf100_a136_native_$suffix" A136_NATIVE_OWNER="fixture_$(openssl rand -hex 6)" A136_NATIVE_PASSWORD="$(openssl rand -hex 24)" A136_NATIVE_MAC="$(openssl rand -hex 6)" A136_NATIVE_PRIVATE="$private_dir"
+          for value in "$root_password" "$password" "$db_user" "$native_db_user" "$native_db_password" "$game_owner" "$game_password" "$game_mac" "$source_db" "$A136_NATIVE_DATABASE" "$A136_NATIVE_OWNER" "$A136_NATIVE_PASSWORD" "$A136_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$native_db_user" "$native_db_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A136_NATIVE_DATABASE" "$A136_NATIVE_DATABASE" "$native_db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          owns_schema() {
+            docker exec -e "MYSQL_PWD=$2" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$1" --database="$3" --batch --skip-column-names -e "SELECT 1" >/dev/null 2>&1
+          }
+          owns_schema "$db_user" "$password" "$source_db"
+          owns_schema "$native_db_user" "$native_db_password" "$A136_NATIVE_DATABASE"
+          if owns_schema "$db_user" "$password" "$A136_NATIVE_DATABASE" || owns_schema "$native_db_user" "$native_db_password" "$source_db"; then
+            echo 'A136 isolated per-schema grant boundary failed'
+            exit 1
+          fi
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-world-tree-portal-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --native-receipt > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_WORLD_TREE_PORTAL_STAGE:(closed-auth|closed-entry|operator-enable|operator-close|closed-pulse|enabled-pulse|repeat-pulse|reclosed-pulse|reopened-pulse|second-repeat-pulse|final-close-pulse)' "$private_dir/source.log" | tail -12 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own world tree portal visibility failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_WORLD_TREE_PORTAL_PASS real_auth=1 operator_updates=4 ready_pulses=7 n108_enabled=2 n108_closed=2 repeat_absent=3 portal=10003 ordinary_location_unchanged=true no_player_write=true no_town_entry_task_reward=true' "$private_dir/source.log"
+          echo 'CSHARP_WORLD_TREE_PORTAL_PASS real_auth=1 operator_updates=4 ready_pulses=7 n108_enabled=2 n108_closed=2 repeat_absent=3 portal=10003 ordinary_location_unchanged=true no_player_write=true no_town_entry_task_reward=true'
+          receipt="$private_dir/world-tree-portal-receipt.json"
+          test -s "$receipt"
+          test ! -L "$receipt"
+          test "$(stat -c '%a' "$receipt")" = 600
+          test "$(stat -c '%s' "$receipt")" -le 2048
+          read -r A136_SOURCE_RECEIPT_SHA256 _ < <(sha256sum "$receipt")
+          [[ "$A136_SOURCE_RECEIPT_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export A136_SOURCE_RECEIPT_SHA256
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC MYSQL_ROOT_PASSWORD RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD
+          export RUST_AUTH_TEST_USER="$native_db_user" RUST_AUTH_TEST_PASSWORD="$native_db_password"
+          target=actual_native_current_owner_portal_visibility_only
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test world_tree_portal_visibility_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private_dir/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(world_tree_portal_visibility_tcp|world_tree_portal_source_receipt|game_world_tree_portal)\.rs:[0-9]{1,5}' "$private_dir/native.log" | sort -u | head -8 || true
+            echo 'A136 actual native own portal visibility failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A136_PORTAL_VISIBILITY_PASS actual_auth=1 ready_pulses=7 n108_enabled=2 n108_closed=2 repeat_absent=3 portal=10003 exact_source=true no_player_write=true no_town_entry_task_reward=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private_dir/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private_dir/native.log"
+          read -r checked _ < <(sha256sum "$receipt")
+          test "$checked" = "$A136_SOURCE_RECEIPT_SHA256"
+          echo "$marker"
+
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="a136-world-tree-portal-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "/$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A136 exact isolated cleanup failed'
+            exit 1
+          fi

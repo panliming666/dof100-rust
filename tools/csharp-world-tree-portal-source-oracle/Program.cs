@@ -16,7 +16,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original world tree portal visibility invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool receiptMode=args.Length==2&&args[1]=="--native-receipt";
+Need((args.Length==1||receiptMode)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -26,6 +27,15 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("world-tree-portal-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(receiptMode){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    var temp=Path.GetFullPath(Env("RUNNER_TEMP"));
+    Need(Path.GetDirectoryName(dir)==temp&&
+        Regex.IsMatch(Path.GetFileName(dir),"^world-tree-portal-[A-Za-z0-9]{6}$")&&
+        new DirectoryInfo(temp).LinkTarget is null&&new DirectoryInfo(dir).LinkTarget is null&&
+        File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),
+        "private direct source receipt directory");
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -116,6 +126,7 @@ void Configure(bool master){
     Same(before,Capture());
 }
 int ServiceDay()=>DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+var actualPulses=new List<string?>();
 async Task Pulse(Peer peer,string stage,bool enabled,bool emits){
     Console.WriteLine("CSHARP_WORLD_TREE_PORTAL_STAGE:"+stage);
     var actor=Current();Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"actual already ready source owner");
@@ -127,6 +138,7 @@ async Task Pulse(Peer peer,string stage,bool enabled,bool emits){
     var panels=frames.Where(f=>Key(f,0,108)).ToArray();
     Need(panels.Length==(emits?1:0)&&panels.All(f=>Wire.ZlibDecompress(f.AsSpan(16).ToArray()).SequenceEqual(expected)),"exact original portal visibility or suppressed repeat");
     Need(actor.LastActivityDisplay.SequenceEqual(expected),"source current actor cache");
+    actualPulses.Add(panels.Length==0?null:Convert.ToHexString(Wire.ZlibDecompress(panels.Single().AsSpan(16).ToArray())));
     Need(!frames.Any(f=>Key(f,0,23)||Key(f,0,24)||Key(f,1,31)||Key(f,1,34)||Key(f,1,681)),"no travel, quest or reward request");
     Same(before,Capture());
 }
@@ -147,6 +159,15 @@ try{
     await Pulse(peer,"final-close-pulse",false,true);
     Need(ServiceDay()==day,"same original actual service day");Same(baseline,Capture());
     await Exit(peer);Need(online.Count==0,"all generated owner sockets retired");
+    if(receiptMode){
+        if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+        Need(actualPulses.Count==7&&ServiceDay()==day,"actual source pulse receipt same day");
+        // Fixed public visibility bodies only, not the generated owner or location.
+        // This file is a comparator observation, never an entitlement or admission.
+        using var receipt=new FileStream(Path.Combine(dir,"world-tree-portal-receipt.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+        JsonSerializer.Serialize(receipt,new{SourceCommit=Pin,RustCommit=Env("RUST_COMMIT"),Day=day,Portal=Event,
+            ActualPulses=actualPulses,FactoryClosedReady=true,OperatorUpdates=4,NoPlayerWrite=true,OrdinaryLocationUnchanged=true,NoTownEntryTaskReward=true});
+    }
     Console.WriteLine("CSHARP_WORLD_TREE_PORTAL_PASS real_auth=1 operator_updates=4 ready_pulses=7 n108_enabled=2 n108_closed=2 repeat_absent=3 portal=10003 ordinary_location_unchanged=true no_player_write=true no_town_entry_task_reward=true");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
