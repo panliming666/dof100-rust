@@ -1033,6 +1033,7 @@ internal static class Controlled3149Story
                                         var terminalGroundBody=terminalGroundFrame[15]==1?Wire.ZlibDecompress(terminalGroundFrame[16..]):terminalGroundFrame[16..];
                                         Require(terminalGroundBody.SequenceEqual(Packets.GroundDeath(terminalActor.Item1,0,terminalFreshGround)));
                                         observedEventRow=terminalNewRole;
+                                        string? terminalReadyHash=null;
                                         if(!terminalBoss)
                                         {
                                             SameClosedHistory(terminalNewRole);
@@ -1066,6 +1067,7 @@ internal static class Controlled3149Story
                                             var terminalReadyBody=terminalReadyFrame[15]==1?Wire.ZlibDecompress(terminalReadyFrame[16..]):terminalReadyFrame[16..];
                                             Require(terminalReadyBody.SequenceEqual(Packets.ActiveQuestList(
                                                 QuestCatalog.EffectiveAccepted(terminalNewRole,terminalNewLive.AcceptedQuests),terminalNewRole)));
+                                            terminalReadyHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(terminalReadyBody)).ToLowerInvariant();
                                         }
                                         phase("controlled-3150-terminal-effects");
                                         var terminalProgress=store.AdventureFor(terminalNewRole.AccountId);
@@ -1089,7 +1091,7 @@ internal static class Controlled3149Story
                                             duplicateWireProven:false,terminalReady:terminalBoss,freshGround:terminalFreshGround.Select(d=>d.Key).ToHashSet());
                                         terminalEvents.Add(new {Ordinal=terminalCurrentKilled.Count,GroundCount=terminalFreshGround.Length,
                                             RevisionDelta=terminalPhysical.Revision-terminalPriorPhysical.Revision,
-                                            ExpDelta=CharStore.GetExp(terminalNewRole)-CharStore.GetExp(terminalOldRole),Effects=terminalExact,EventOps=PacketKeys(terminalFrames)});
+                                            ExpDelta=CharStore.GetExp(terminalNewRole)-CharStore.GetExp(terminalOldRole),Effects=terminalExact,ReadyWireSha256=terminalReadyHash,EventOps=PacketKeys(terminalFrames)});
                                         loaded=terminalNewRole;
                                     }
                                     terminalAllKilled.Add(terminalMap,terminalCurrentKilled);
@@ -1233,6 +1235,22 @@ internal static class Controlled3149Story
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
     }
 
+    // Read-only same-run source serializer assertion after genuine C34.
+    static string? Observe3150HandInProgress(CharStore store,GameSession live,CharRow row,
+        AdventureProgress prior,byte[][] frames)
+    {
+        var next=store.AdventureFor(row.AccountId);
+        Require(live.Account==row.AccountId&&live.Selected?.Id==row.Id&&live.AdventureOwner==row.Id&&live.Adventure==next);
+        Require(next.Points==prior.Points&&next.Level==prior.Level&&next.Glory==prior.Glory
+            && next.Coins==prior.Coins&&next.Materials==prior.Materials);
+        if(next==prior){Require(!Notice(frames,1337));return null;}
+        var frame=frames.Single(f=>f[0]==0&&Opcode(f)==1337);
+        Require(frame.Length>16&&frame[15]==0);
+        var body=frame[16..];
+        Require(body.SequenceEqual(Packets.AdventureUpdate((ushort)row.Id,next)));
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(body)).ToLowerInvariant();
+    }
+
     // Separate original-only settlement chain from the actual terminal.
     // Plan only deterministic original projections; the single real C46
     // handler chooses the source card round. Never call Card/EnsureCardRound
@@ -1332,6 +1350,20 @@ internal static class Controlled3149Story
         // Definite assignment is through the original frozen dictionary, not
         // a generated reward. The actual source round was created by C46.
         cardItem=round.Rewards[0];cardGold=round.Gold[0];
+        // Original fd72 current draw provider: read the actual static source
+        // CardGear (never call Card again) and the exact original exclusions.
+        static bool ExcludedCurrentCard(long item)=>item is 100270550
+            or 10194 or 27250 or 2312900 or 100341597 or 104010553 or 108020301 or 108020302 or 114000155
+            or (>=100330668 and <=100330677) or (>=100330827 and <=100330836)
+            or (>=100330848 and <=100330854) or 100331081 or 100331082
+            or (>=100331091 and <=100331100);
+        var cardGear=(Lazy<DungeonRewards.Gear[]>)typeof(DungeonRewards).GetField("CardGear",SP)!.GetValue(null)!;
+        var eligibleCards=cardGear.Value.Where(item=>item.Level<=cleared.Level&&!ExcludedCurrentCard(item.Id)).ToArray();
+        Require(eligibleCards.Length>0);
+        int cardTop=eligibleCards.Max(item=>item.Level);
+        var currentPool=eligibleCards.Where(item=>item.Level>=cardTop-5).Select(item=>checked((uint)item.Id)).ToArray();
+        Require(currentPool.Contains(cardItem)&&currentPool.Contains(round.PaidRewards[0]));
+        string currentPoolHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(currentPool))).ToLowerInvariant();
         var pending=settledState["pending_story_cards"]!.AsObject();
         Require(pending.Count==1&&JsonNode.DeepEquals(pending[key],new JsonObject{["item"]=cardItem,["gold"]=checked((int)cardGold)})
             && settledState["story_clear_entry"]?.GetValue<long>()==ticks
@@ -1444,6 +1476,8 @@ internal static class Controlled3149Story
                 handExpected=WithExp(handExpected,handTotal,handLevel);
             }
         }
+        var handProgressBefore=store.AdventureFor(handBefore.AccountId);
+        Require(live().AdventureOwner==handBefore.Id&&live().Adventure==handProgressBefore);
         phase("controlled-3150-actual-hand-in");
         var handFrames=await step("controlled-3150-actual-hand-in",34,quest(34,id),false);
         var finished=row();var handAfter=capture();var handBag=Bag(handBefore);
@@ -1458,8 +1492,10 @@ internal static class Controlled3149Story
             && JsonNode.DeepEquals(State(finished)["dungeon_reward_receipts"],nextReceipts));
         SameOther(handBeforePhysical,handAfter,handBefore,finished);
         Require(JsonNode.DeepEquals(JsonNode.Parse(handAfter.Globals),JsonNode.Parse(handBeforePhysical.Globals)));
+        var handProgressHash=Observe3150HandInProgress(store,live(),finished,handProgressBefore,handFrames);
         phase("controlled-3150-repeat-hand-in");
-        Require(Reply(await step("controlled-3150-repeat-hand-in",34,quest(34,id),true),34,false));
+        var repeatHandFrames=await step("controlled-3150-repeat-hand-in",34,quest(34,id),true);
+        Require(Reply(repeatHandFrames,34,false)&&!Notice(repeatHandFrames,1337));
         phase("controlled-3150-next-owner-reselect");
         Require((await step("controlled-3150-next-owner-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)&&current(capture())==null);
         Require(Reply(await step("controlled-3150-next-owner-role",4,[0,0],false),4));
@@ -1468,11 +1504,11 @@ internal static class Controlled3149Story
             && CharStore.GetAcceptedQuests(final).Count==0&&QuestCatalog.RequirementsMet(final,3151)
             && QuestCatalog.CharacterEligible(final,3151)&&QuestCatalog.CanAccept(final,3151,game.Activities)
             && QuestCatalog.Available(final,game.Activities).Contains(3151u)&&!CharStore.GetCompletedQuests(final).Contains(3151u));
-        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,RecoveredOnSelect=recoverOnSelect,
+        return new {ActualTerminal=1,Settled=1,Card=1,Returned=1,ReadyReselect=1,HandIn=1,RepeatZero=2,NextAvailable=3151,RecoveredOnSelect=recoverOnSelect,PreClearLevel=cleared.Level,CardPoolSha256=currentPoolHash,
             NoGroundPickup=true,NoPaidCardClaim=true,ExactSettlementProjection=true,ExactCardProjection=true,ExactHandInProjection=true,
             ClearBasis=basis,ClearExperience=expectedClear,QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
             FreeCardWireExact=true,PlayResultBodyLength=Body(settleFrames,34).Length,
-            SettlementOps=Keys(settleFrames),ReturnOps=Keys(returnFrames),HandInOps=Keys(handFrames)};
+            SettlementOps=Keys(settleFrames),ReturnOps=Keys(returnFrames),HandInProgressSha256=handProgressHash,HandInOps=Keys(handFrames)};
     }
 
     // Disconnect/deselection recovery is an independently generated current
@@ -1571,6 +1607,8 @@ internal static class Controlled3149Story
                 handExpected=WithExp(handExpected,handTotal,handLevel);
             }
         }
+        var handProgressBefore=store.AdventureFor(handBefore.AccountId);
+        Require(live().AdventureOwner==handBefore.Id&&live().Adventure==handProgressBefore);
         phase("controlled-3150-ready-recovery-hand-in");
         var handFrames=await step("controlled-3150-ready-recovery-hand-in",34,quest(34,id),false);
         if(!Reply(handFrames,34))
@@ -1591,8 +1629,10 @@ internal static class Controlled3149Story
             && JsonNode.DeepEquals(State(finished)["dungeon_reward_receipts"],nextReceipts));
         SameOther(handBeforePhysical,handAfter,handBefore,finished);
         Require(JsonNode.DeepEquals(JsonNode.Parse(handAfter.Globals),JsonNode.Parse(handBeforePhysical.Globals)));
+        var handProgressHash=Observe3150HandInProgress(store,live(),finished,handProgressBefore,handFrames);
         phase("controlled-3150-ready-recovery-repeat-hand-in");
-        Require(Reply(await step("controlled-3150-repeat-hand-in",34,quest(34,id),true),34,false));
+        var repeatHandFrames=await step("controlled-3150-repeat-hand-in",34,quest(34,id),true);
+        Require(Reply(repeatHandFrames,34,false)&&!Notice(repeatHandFrames,1337));
         phase("controlled-3150-ready-recovery-next-reselect");
         Require((await step("controlled-3150-ready-recovery-next-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)&&current(capture())==null);
         Require(Reply(await step("controlled-3150-ready-recovery-next-role",4,[0,0],false),4));
@@ -1606,7 +1646,9 @@ internal static class Controlled3149Story
             && Empty(State(final),"pending_story_cards")&&Empty(State(final),"pending_story_card_mail")
             && !Notice(handFrames,34)&&!Notice(handFrames,35));
         Console.WriteLine("CSHARP_CONTROLLED_3150_READY_RECOVERY_OUTCOME reselect=1 handin=1 no-current-card=1");
-        return new {Reselect=1,HandIn=1,NoCurrentCard=1,NextAvailable=3151,RepeatZero=1};
+        return new {Reselect=1,HandIn=1,NoCurrentCard=1,NextAvailable=3151,RepeatZero=1,
+            QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
+            HandInProgressSha256=handProgressHash,HandInOps=handFrames.Select(f=>new[]{(int)f[0],(int)Opcode(f)}).ToArray()};
     }
 
     // Read-only provider metadata: exact current source rule subset,

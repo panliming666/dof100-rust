@@ -1,0 +1,308 @@
+name: Native controlled 3150 complete terminal settlement and source recoveries
+
+on:
+  push:
+    branches: ['draft/prd-controlled-3150-terminal-recovery-native']
+    paths:
+      - 'tools/csharp-natural-3145-preflight/**'
+      - 'apps/native-host/tests/controlled_3149_story.rs'
+      - 'apps/native-host/tests/support/controlled_3149_observation.rs'
+      - 'apps/native-host/tests/natural_3145_precondition.rs'
+      - 'apps/native-host/tests/natural_3145_story.rs'
+      - 'apps/native-host/src/story3149_archive.rs'
+      - 'apps/native-host/src/town_entry.rs'
+      - 'apps/native-host/tests/support/story3150-static-room-directory.json'
+      - 'apps/native-host/resources/native-entry/story3150-first-entry.json'
+      - 'apps/native-host/src/story3150_entry.rs'
+      - 'apps/native-host/src/story3150_archive.rs'
+      - 'apps/native-host/src/story3150_globals.rs'
+      - 'apps/native-host/src/story3150_settlement.rs'
+      - 'apps/native-host/src/ordinary3_settlement.rs'
+      - 'apps/native-host/src/ordinary3_card_dispatch.rs'
+      - 'apps/native-host/src/selection_session.rs'
+      - 'apps/native-host/src/quest_complete.rs'
+      - 'apps/native-host/resources/native-entry/story3150-terminal-providers.json'
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary3_session.rs'
+      - 'apps/native-host/src/room_loading.rs'
+      - 'apps/native-host/resources/native-entry/story3150-one-event-provider.json'
+      - 'apps/native-host/src/ordinary3_entry.rs'
+      - 'apps/native-host/src/store/session.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/lib.rs'
+      - '.github/workflows/rust-native-controlled-3150-terminal-recovery-native.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: controlled-3150-terminal-recovery-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  controlled-3150-terminal-recovery-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile the exact original source fixture
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          build_log=$(mktemp "$RUNNER_TEMP/source3150-build.XXXXXXXX")
+          trap 'rm -f -- "$build_log"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          if dotnet build tools/csharp-natural-3145-preflight/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" >"$build_log" 2>&1; then
+            echo 'CSHARP_CONTROLLED_3150_BUILD_PASS'
+          else
+            echo 'CSHARP_CONTROLLED_3150_BUILD_FAIL'
+            # Emit only allowlisted harness basenames, numeric lines and
+            # compiler codes. Never print the original diagnostic text.
+            python3 - "$build_log" <<'PYDIAG'
+          import re
+          import sys
+          pattern = re.compile(r"(?:^|[/\\])(Program\.cs|Controlled3149Story\.cs)\(([0-9]{1,5}),[0-9]{1,5}\): error (CS[0-9]{4}):")
+          seen = set()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for record in log:
+                  match = pattern.search(record)
+                  if not match:
+                      continue
+                  basename, line, code = match.groups()
+                  key = (basename, line, code)
+                  if key not in seen:
+                      seen.add(key)
+                      print(f"CSHARP_CONTROLLED_3150_COMPILER {code} {basename}:{line}")
+                      if len(seen) >= 12:
+                          break
+          PYDIAG
+            exit 1
+          fi
+      - name: Check the exact native terminal/recovery fixture
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          build_log=$(mktemp "$RUNNER_TEMP/native3150-build.XXXXXXXX")
+          trap 'rm -f -- "$build_log"' EXIT
+          phase=toolchain
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy >"$build_log" 2>&1; then
+            echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
+            exit 1
+          fi
+          phase=fmt
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/story3150_entry.rs apps/native-host/src/story3150_archive.rs apps/native-host/src/story3150_globals.rs apps/native-host/src/story3150_settlement.rs apps/native-host/src/ordinary3_settlement.rs apps/native-host/src/ordinary3_card_dispatch.rs apps/native-host/src/town_entry.rs apps/native-host/src/selection_session.rs apps/native-host/src/quest_complete.rs apps/native-host/src/ordinary3_combat.rs apps/native-host/src/ordinary3_session.rs apps/native-host/src/room_loading.rs apps/native-host/src/ordinary3_entry.rs apps/native-host/src/store/session.rs apps/native-host/src/game.rs apps/native-host/src/lib.rs apps/native-host/tests/controlled_3149_story.rs apps/native-host/tests/support/controlled_3149_observation.rs >"$build_log" 2>&1; then
+            echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
+            exit 1
+          fi
+          phase=fetch
+          if ! cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml >"$build_log" 2>&1; then
+            echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
+            exit 1
+          fi
+          phase=clippy
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test controlled_3149_story --locked --offline --message-format=json -- -D warnings >"$build_log" 2>&1; then
+            echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
+            # Report structured compiler/lint identifiers and known basenames
+            # only. Do not disclose rendered messages, snippets or paths.
+            python3 - "$build_log" <<'PYRUSTDIAG'
+          import json
+          import re
+          import sys
+          allowed = {
+              "controlled_3149_story.rs",
+              "controlled_3149_observation.rs",
+              "story3150_entry.rs",
+              "story3150_archive.rs",
+              "story3150_globals.rs",
+              "story3150_settlement.rs",
+              "ordinary3_settlement.rs",
+              "ordinary3_card_dispatch.rs",
+              "town_entry.rs",
+              "selection_session.rs",
+              "quest_complete.rs",
+              "room_loading.rs",
+              "ordinary3_entry.rs",
+              "ordinary3_combat.rs",
+              "ordinary3_session.rs",
+              "game_guild_hall.rs",
+              "manual_past_skip.rs",
+              "session.rs",
+              "game.rs",
+              "lib.rs",
+          }
+          code_pattern = re.compile(r"(?:E[0-9]{4}|clippy::[a-z][a-z0-9_]{0,79}|dead_code|unused_[a-z][a-z0-9_]{0,60}|unreachable_code|unreachable_patterns|deprecated)")
+          seen = set()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
+              for record in log:
+                  try:
+                      item = json.loads(record)
+                  except ValueError:
+                      continue
+                  if not isinstance(item, dict) or item.get("reason") != "compiler-message":
+                      continue
+                  message = item.get("message") or {}
+                  if message.get("level") != "error":
+                      continue
+                  code = (message.get("code") or {}).get("code")
+                  if not isinstance(code, str) or not code_pattern.fullmatch(code):
+                      continue
+                  location = "other"
+                  for span in message.get("spans", []):
+                      if not span.get("is_primary"):
+                          continue
+                      basename = span.get("file_name", "").replace(chr(92), "/").rsplit("/", 1)[-1]
+                      line = span.get("line_start")
+                      if basename in allowed and isinstance(line, int) and 1 <= line <= 99999:
+                          location = f"{basename}:{line}"
+                          break
+                  key = (code, location)
+                  if key not in seen:
+                      seen.add(key)
+                      print(f"NATIVE_CONTROLLED_3150_COMPILER {code} {location}")
+                      if len(seen) >= 12:
+                          break
+          PYRUSTDIAG
+            exit 1
+          fi
+          echo 'NATIVE_CONTROLLED_3150_BUILD_PASS'
+      - name: Verify only the exact inactive 3150 post-hand-in progress guard
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          unit_log=$(mktemp "$RUNNER_TEMP/native3150-guard.XXXXXXXX")
+          trap 'rm -f -- "$unit_log"' EXIT
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib story3150_entry::tests::handin_progress_only_on_inactive_own_town_after_reselect -- --exact --test-threads=1 >"$unit_log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|story3150_entry\.rs:[0-9]{1,5}' "$unit_log" | sort -u | head -8 || true
+            echo 'NATIVE_CONTROLLED_3150_GUARD_UNIT_FAIL'
+            exit 1
+          fi
+          grep -qxF 'test story3150_entry::tests::handin_progress_only_on_inactive_own_town_after_reselect ... ok' "$unit_log"
+          grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$unit_log"
+          echo 'NATIVE_CONTROLLED_3150_GUARD_UNIT_PASS passed=1'
+      - name: Actual three independently isolated complete source/native terminal routes
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          evidence=$(mktemp -d "$RUNNER_TEMP/controlled-3150-terminal-recovery-native.XXXXXXXX")
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-3150-terminal-recovery-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            local target="$cid"
+            trap - EXIT
+            # If docker created the container but run/assignment failed,
+            # inspect its exact generated name; never enumerate containers.
+            if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]]; then
+              target="$(docker inspect --type container --format '{{.Id}}' "$label" 2>/dev/null || true)"
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ "$target" =~ ^[0-9a-f]{64}$ ]] && [[ "$(docker inspect --type container --format '{{.Name}}' "$target" 2>/dev/null)" == "/$label" ]] && [[ "$(docker inspect --type container --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" == "$label" ]]; then
+                docker rm -fv "$target" >/dev/null 2>&1 || status=1
+              else
+                status=1
+              fi
+            fi
+            rm -rf -- "$evidence" || status=1
+            printf 'CONTROLLED_3150_TERMINAL_RECOVERY_RUN phase=%s exit=%d\n' "$phase" "$status"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$root_password"
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          # Three independently generated source and native schemas, no
+          # reuse of a terminal or a receipt from another scenario.
+          for variant in settlement ready pending; do
+            case "$variant" in
+              settlement) index=1; mode=settlement-source;;
+              ready) index=2; mode=ready-recovery-source;;
+              pending) index=3; mode=pending-recovery-source;;
+            esac
+            suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT$index"
+            source_db="dnf100_natural_source_$suffix"
+            rust_db="dnf100_natural_rust_$suffix"
+            db_password="$(openssl rand -hex 24)"
+            db_user="cn100_audit_$(openssl rand -hex 6)"
+            owner="natural_$(openssl rand -hex 4)"
+            login_secret="$(openssl rand -hex 24)"
+            mac="$(openssl rand -hex 6)"
+            for value in "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+              echo "::add-mask::$value"
+            done
+            {
+              printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\\n" "$db_user" "$db_password"
+              for database in "$source_db" "$rust_db"; do
+                printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\\n" "$database" "$database" "$db_user"
+              done
+            } | sql >"$evidence/$variant-sql.log" 2>&1
+            export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+            export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+            export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+            export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db"
+            export NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/$variant-source.json"
+            test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+            test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+            phase="source-$variant"
+            source_status=0
+            dotnet tools/csharp-natural-3145-preflight/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" "--controlled-3150-$mode" >"$evidence/$variant-source.log" 2>&1 || source_status=$?
+            grep -Ex 'CSHARP_CONTROLLED_3150_(SETTLEMENT|READY_RECOVERY|PENDING_RECOVERY)_FAIL phase=[a-z0-9-]{1,80}|CSHARP_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 ready-reselect=1 handin=1 repeat-zero=2 next3151=1 no-ground-pickup=1 no-paid-card-claim=1|CSHARP_CONTROLLED_3150_READY_RECOVERY_OUTCOME reselect=1 handin=1 no-current-card=1|CSHARP_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 no-settlement=1 no-card=1|CSHARP_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 reserved-card=1 recovered-on-select=1 handin=1 repeat-zero=2 no-paid-card-claim=1' "$evidence/$variant-source.log" || true
+            test "$source_status" = 0
+            case "$variant" in
+              settlement) source_marker='CSHARP_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 ready-reselect=1 handin=1 repeat-zero=2 next3151=1 no-ground-pickup=1 no-paid-card-claim=1';;
+              ready) source_marker='CSHARP_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 no-settlement=1 no-card=1'; grep -qxF 'CSHARP_CONTROLLED_3150_READY_RECOVERY_OUTCOME reselect=1 handin=1 no-current-card=1' "$evidence/$variant-source.log";;
+              pending) source_marker='CSHARP_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 reserved-card=1 recovered-on-select=1 handin=1 repeat-zero=2 no-paid-card-claim=1';;
+            esac
+            grep -qxF "$source_marker" "$evidence/$variant-source.log"
+            test -s "$NATURAL_PREFLIGHT_SOURCE_JSON"
+            phase="native-$variant"
+            rust_status=0
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test controlled_3149_story actual_source_controlled_3150_terminal_recovery -- --ignored --exact --nocapture --test-threads=1 >"$evidence/$variant-native.log" 2>&1 || rust_status=$?
+            # Only fixed case labels, response op/count diagnostics, and
+            # exact aggregate markers; never print private row or packet data.
+            grep -Ex 'NATIVE_CONTROLLED_3150_ORDER_MISMATCH phase=(first-load|nonadjacent|adjacent|second-load|one-event|one-event-duplicate|whole-cell-event|whole-cell-duplicate|third-cell|third-load|middle-cell-event|middle-cell-duplicate|middle-move|middle-load|terminal-event|terminal-move|terminal-load|terminal-settlement|terminal-return|terminal-hand-in) expected-count=[0-9]{1,3} actual-count=[0-9]{1,3} index=[0-9]{1,3} expected-class=[0-9]{1,3} expected-op=[0-9]{1,5} actual-class=[0-9]{1,3} actual-op=[0-9]{1,5}|NATIVE_CONTROLLED_3150_TERMINAL_CASE (event-[56]-[1-6]|ready-recovery|clear-rollback|settlement|current-card|hand-in)|NATIVE_CONTROLLED_3150_ENTRY_CASE (wrong-gate|original-gate|fresh-entry|first-load|unrelated-reject|cube-skill-reject|adjacent|second-load|second-unrelated-reject|one-event|one-event-duplicate|whole-cell-event-[2-5]|third-cell|third-load|middle-cell-[34]-[1-8]|middle-move-[45]|middle-load-[45])|NATIVE_CONTROLLED_3150_CASE (accept|accepted|repeat-accept|reselect-list|reselect-role)|NATIVE_CONTROLLED_3149_CASE response-code-(4|5|15|16|31|34|37|42|43|45) expected=[0-9]{1,3} responses=[0-9]{1,3}|NATIVE_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 rollback=1 handin=1 repeat-zero=2 next3151=1|NATIVE_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 reselect=1 handin=1 no-current-card=1 repeat-zero=1 next3151=1|NATIVE_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 card=1 recovered-on-select=1 rollback=1 handin=1 repeat-zero=2 next3151=1' "$evidence/$variant-native.log" | tail -n 30 || true
+            test "$rust_status" = 0
+            case "$variant" in
+              settlement) native_marker='NATIVE_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 rollback=1 handin=1 repeat-zero=2 next3151=1';;
+              ready) native_marker='NATIVE_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 reselect=1 handin=1 no-current-card=1 repeat-zero=1 next3151=1';;
+              pending) native_marker='NATIVE_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 card=1 recovered-on-select=1 rollback=1 handin=1 repeat-zero=2 next3151=1';;
+            esac
+            grep -qxF "$native_marker" "$evidence/$variant-native.log"
+            grep -qxE 'NATIVE_CONTROLLED_3149_PASS rooms=6 kills=31 pickups=[1-9][0-9]* clear=1 ready=1 settled=1 card=1 handin=1 controlled-prior=true' "$evidence/$variant-native.log"
+            grep -qxE 'test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/$variant-native.log"
+          done
+          phase=complete
