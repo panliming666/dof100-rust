@@ -123,6 +123,7 @@ mod game_texture_ordinary_proof;
 pub mod gold_contract_purchase;
 pub mod golden_growth_capsule;
 mod growth_gate_denial;
+mod growth_roster_designation;
 pub mod guild;
 pub mod guild_packets;
 mod honey_first_claim;

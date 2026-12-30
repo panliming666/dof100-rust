@@ -63,6 +63,8 @@ mod golden_capsule_delivery;
 mod growth_equip_ticket_delivery;
 #[path = "game_growth_gate_denial.rs"]
 mod growth_gate_denial_delivery;
+#[path = "game_growth_roster_designation.rs"]
+pub(crate) mod growth_roster_designation_delivery;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -623,6 +625,7 @@ struct Session {
     honey_first: honey_first_delivery::State,
     flower_default: flower_default_delivery::State,
     jar_free_wood: jar_free_wood_delivery::State,
+    growth_roster_designation: growth_roster_designation_delivery::State,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -5713,6 +5716,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         honey_first: Default::default(),
         flower_default: Default::default(),
         jar_free_wood: Default::default(),
+        growth_roster_designation: Default::default(),
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5974,6 +5978,37 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            // A032 requires the actual explicit C1/C8 CharacterList lifecycle.
+            // A character selection/roster mutation/retirement cannot carry
+            // the old closed-origin witness into a new context.
+            if matches!(packet.key.opcode, 1..=7) {
+                session.growth_roster_designation.retire();
+            } else {
+                let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                growth.observe_current(&session, services);
+                session.growth_roster_designation = growth;
+            }
+            if packet.key.class == 1
+                && packet.key.opcode == 681
+                && matches!(
+                    crate::growth_roster_designation::exact_request(&packet.body),
+                    Some(0 | 1 | u32::MAX)
+                )
+            {
+                let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                let result = growth_roster_designation_delivery::try_request(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    &mut growth,
+                    &packet.body,
+                );
+                session.growth_roster_designation = growth;
+                if result? {
+                    drop(command_guard.take());
+                    continue;
+                }
+            }
             // Exact source paid decoration placement/removal for the current owner only.
             // Before generic mutation/post hooks; otherwise the old unsupported path remains.
             if packet.key.class == 1
@@ -10026,6 +10061,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         break;
                     }
                     send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    if packet.key.class == 1 {
+                        let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                        growth.observe_actual_login(&session, services);
+                        session.growth_roster_designation = growth;
+                    }
                     let mut pixel = std::mem::take(&mut session.pixel_entry);
                     pixel_entry_delivery::observe_authenticated(&session, &mut pixel);
                     session.pixel_entry = pixel;
@@ -10041,6 +10081,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if session.account.is_some() {
                         session.list_due = None;
                         publish_roster(&mut writer, &mut session, services, now)?;
+                        if packet.key.class == 1 && packet.body.is_empty() {
+                            let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                            growth.observe_actual_closed_roster(&session, services);
+                            session.growth_roster_designation = growth;
+                        }
                     } else if session.list_due == Some(0) {
                         send(&mut writer, 1, 8, &[0, 1, 0])?;
                     } else if session.rejected {
@@ -15948,6 +15993,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
     session.honey_first.retire();
     session.flower_default.retire();
     session.jar_free_wood.retire();
+    session.growth_roster_designation.retire();
     let invitation_cleanup = guild_application_delivery::clear_invites(services, &session);
     let _ = live_activity_delivery::refresh(&mut session, services);
     let _ = services
