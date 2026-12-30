@@ -1033,6 +1033,7 @@ internal static class Controlled3149Story
                                         var terminalGroundBody=terminalGroundFrame[15]==1?Wire.ZlibDecompress(terminalGroundFrame[16..]):terminalGroundFrame[16..];
                                         Require(terminalGroundBody.SequenceEqual(Packets.GroundDeath(terminalActor.Item1,0,terminalFreshGround)));
                                         observedEventRow=terminalNewRole;
+                                        string? terminalReadyHash=null;
                                         if(!terminalBoss)
                                         {
                                             SameClosedHistory(terminalNewRole);
@@ -1066,6 +1067,7 @@ internal static class Controlled3149Story
                                             var terminalReadyBody=terminalReadyFrame[15]==1?Wire.ZlibDecompress(terminalReadyFrame[16..]):terminalReadyFrame[16..];
                                             Require(terminalReadyBody.SequenceEqual(Packets.ActiveQuestList(
                                                 QuestCatalog.EffectiveAccepted(terminalNewRole,terminalNewLive.AcceptedQuests),terminalNewRole)));
+                                            terminalReadyHash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(terminalReadyBody)).ToLowerInvariant();
                                         }
                                         phase("controlled-3150-terminal-effects");
                                         var terminalProgress=store.AdventureFor(terminalNewRole.AccountId);
@@ -1089,7 +1091,7 @@ internal static class Controlled3149Story
                                             duplicateWireProven:false,terminalReady:terminalBoss,freshGround:terminalFreshGround.Select(d=>d.Key).ToHashSet());
                                         terminalEvents.Add(new {Ordinal=terminalCurrentKilled.Count,GroundCount=terminalFreshGround.Length,
                                             RevisionDelta=terminalPhysical.Revision-terminalPriorPhysical.Revision,
-                                            ExpDelta=CharStore.GetExp(terminalNewRole)-CharStore.GetExp(terminalOldRole),Effects=terminalExact,EventOps=PacketKeys(terminalFrames)});
+                                            ExpDelta=CharStore.GetExp(terminalNewRole)-CharStore.GetExp(terminalOldRole),Effects=terminalExact,ReadyWireSha256=terminalReadyHash,EventOps=PacketKeys(terminalFrames)});
                                         loaded=terminalNewRole;
                                     }
                                     terminalAllKilled.Add(terminalMap,terminalCurrentKilled);
@@ -1606,7 +1608,9 @@ internal static class Controlled3149Story
             && Empty(State(final),"pending_story_cards")&&Empty(State(final),"pending_story_card_mail")
             && !Notice(handFrames,34)&&!Notice(handFrames,35));
         Console.WriteLine("CSHARP_CONTROLLED_3150_READY_RECOVERY_OUTCOME reselect=1 handin=1 no-current-card=1");
-        return new {Reselect=1,HandIn=1,NoCurrentCard=1,NextAvailable=3151,RepeatZero=1};
+        return new {Reselect=1,HandIn=1,NoCurrentCard=1,NextAvailable=3151,RepeatZero=1,
+            QuestExperience=handTotal-CharStore.GetExp(handBefore),RewardCount=reward.Items.Count,
+            HandInOps=handFrames.Select(f=>new[]{(int)f[0],(int)Opcode(f)}).ToArray()};
     }
 
     // Read-only provider metadata: exact current source rule subset,
