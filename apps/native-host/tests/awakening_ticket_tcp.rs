@@ -1,6 +1,97 @@
 include!("protection_authority_tcp.rs");
 use sha2::{Digest, Sha256};
 
+struct EntryTime {
+    owner: String,
+    finished: Vec<(String, Value)>,
+    mail_millis: u64,
+}
+struct AwakeningClock {
+    millis: AtomicU64,
+    entry: std::sync::Mutex<Option<EntryTime>>,
+    options: mysql::Opts,
+}
+impl HostClock for AwakeningClock {
+    fn unix_millis(&self) -> io::Result<u64> {
+        let mut entry = self
+            .entry
+            .lock()
+            .map_err(|_| io::Error::other("entry clock lock"))?;
+        if let Some(stage) = entry.as_ref() {
+            // Only observe this runner's owned world. Its real commit, not a
+            // predicted call count or client timing, advances the Source clock.
+            let mut sql = Conn::new(self.options.clone())
+                .map_err(|_| io::Error::other("entry clock connection"))?;
+            let raw: String = sql
+                .query_first("SELECT globals_json FROM cn100_world WHERE singleton=1")
+                .map_err(|_| io::Error::other("entry clock world"))?
+                .ok_or_else(|| io::Error::other("entry clock missing world"))?;
+            let world: Value =
+                serde_json::from_str(&raw).map_err(|_| io::Error::other("entry clock JSON"))?;
+            let state = world["AdventureAccounts"][&stage.owner]["ChallengeState"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .unwrap_or(Value::Null);
+            if stage
+                .finished
+                .iter()
+                .all(|(id, expected)| state["Finished"].get(id) == Some(expected))
+            {
+                self.millis.store(stage.mail_millis, Ordering::SeqCst);
+                *entry = None;
+            }
+        }
+        Ok(self.millis.load(Ordering::SeqCst))
+    }
+}
+impl AwakeningClock {
+    fn freeze(&self, millis: u64) {
+        *self.entry.lock().unwrap() = None;
+        self.millis.store(millis, Ordering::SeqCst);
+    }
+    fn enter(&self, before: &Value, after: &Value, owner: &str, mail_millis: u64) {
+        let challenges = |physical: &Value| {
+            let physical = snapshot(physical);
+            let (_, raw) = physical["World"][0]
+                .as_str()
+                .unwrap()
+                .split_once(':')
+                .unwrap();
+            let world: Value = serde_json::from_str(raw).unwrap();
+            world["AdventureAccounts"][owner]["ChallengeState"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .unwrap_or(Value::Null)
+        };
+        let prior = challenges(before);
+        let current = challenges(after);
+        let changed = current["Finished"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(id, value)| prior["Finished"].get(id.as_str()) != Some(*value))
+            .map(|(id, value)| (id.clone(), value.clone()))
+            .collect::<Vec<_>>();
+        if changed.is_empty() {
+            self.freeze(mail_millis);
+            return;
+        }
+        let millis = changed[0].1.as_u64().unwrap() * 1000;
+        assert!(millis <= mail_millis);
+        assert!(
+            changed
+                .iter()
+                .all(|(_, value)| value.as_u64().unwrap() * 1000 == millis)
+        );
+        self.millis.store(millis, Ordering::SeqCst);
+        *self.entry.lock().unwrap() = Some(EntryTime {
+            owner: owner.to_owned(),
+            finished: changed,
+            mail_millis,
+        });
+    }
+}
+
 #[test]
 #[ignore = "original creation/EXP/first-ticket prerequisites, actual HTTP/C4 and all nine awakening products"]
 fn actual_fd72_awakening_ticket_native_tcp() {
@@ -44,19 +135,22 @@ fn actual_fd72_awakening_ticket_native_tcp() {
         )
         .unwrap(),
     );
-    let mut sql = Conn::new(
-        OptsBuilder::new()
-            .ip_or_hostname(Some("127.0.0.1"))
-            .tcp_port(33360)
-            .prefer_socket(false)
-            .db_name(Some(database))
-            .user(Some(user))
-            .pass(Some(password)),
-    )
-    .unwrap();
+    let options: mysql::Opts = OptsBuilder::new()
+        .ip_or_hostname(Some("127.0.0.1"))
+        .tcp_port(33360)
+        .prefer_socket(false)
+        .db_name(Some(database))
+        .user(Some(user))
+        .pass(Some(password))
+        .into();
+    let mut sql = Conn::new(options.clone()).unwrap();
     seed(&mut sql, &data["Initial"]);
     let now = data["InitialMillis"].as_u64().unwrap();
-    let clock = Arc::new(Clock(AtomicU64::new(now)));
+    let clock = Arc::new(AwakeningClock {
+        millis: AtomicU64::new(now),
+        entry: std::sync::Mutex::new(None),
+        options,
+    });
     let pending = Arc::new(PendingLogins::default());
     let auth = AuthService::new(store.clone(), pending.clone());
     assert_eq!(
@@ -123,15 +217,20 @@ fn actual_fd72_awakening_ticket_native_tcp() {
             .iter()
             .find(|mail| mail["ToCharId"].as_u64() == Some(u64::from(target.id)))
             .unwrap();
-        clock
-            .0
-            .store(mail["CreatedAt"].as_u64().unwrap() * 1000, Ordering::SeqCst);
+        clock.enter(
+            &case["BeforeEntry"],
+            &case["AfterEntry"],
+            &owner,
+            mail["CreatedAt"].as_u64().unwrap() * 1000,
+        );
         client(&mut stream, 4, &target.slot.to_le_bytes());
         barrier(&mut stream, true, true);
         check_physical(&mut sql, &case["AfterEntry"]);
-        clock
-            .0
-            .store(case["NowMillis"].as_u64().unwrap(), Ordering::SeqCst);
+        assert!(
+            clock.entry.lock().unwrap().is_none(),
+            "actual challenge commit advanced the Source clock before mail"
+        );
+        clock.freeze(case["NowMillis"].as_u64().unwrap());
         check_physical(&mut sql, &case["Before"]);
         for denied in case["Negatives"].as_array().unwrap() {
             client(
