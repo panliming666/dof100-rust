@@ -151,7 +151,7 @@ pub(super) fn publish_weekly_mission_selection(
     let result = services
         .store
         .commit_weekly_mission_login(&snapshot, &row, &before, seconds);
-    let (confirmed, body) = match result {
+    let body = match result {
         Ok(saved) => {
             // Exact one original document boundary, or same-day no-op.
             if saved.wrote != (saved.document.revision != before.revision)
@@ -160,7 +160,8 @@ pub(super) fn publish_weekly_mission_selection(
             {
                 return Ok(());
             }
-            (saved.document, saved.body)
+            *auction = Some(saved.document);
+            saved.body
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict) => {
             // SQL failure is ancillary to C4. Only a confirmed unchanged
@@ -183,11 +184,14 @@ pub(super) fn publish_weekly_mission_selection(
             {
                 return Ok(());
             }
-            (reloaded, prior)
+            // Source rejected SaveAuctionState keeps the current in-memory
+            // market image. In particular the legitimate initialized
+            // rev0/default cache must not become Some(rev0/None), which
+            // would break ordinary C4 mailbox projection on next login.
+            prior
         }
         Err(_) => return Ok(()),
     };
-    *auction = Some(confirmed);
     // A confirmed actual C4 is not forgotten if the operator closes
     // before the source panel can be written. It is never shown until
     // the next actual source-eligible read.
