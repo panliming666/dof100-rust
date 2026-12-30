@@ -8,7 +8,7 @@ using MySqlConnector;
 internal static class NativeAccountCargoBoxNetwork
 {
     private const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
-    internal static async Task<object> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password,string mac)
+    internal static async Task<object> Read(AppConfig config,CharStore store,FileLog log,string connection,string owner,string password,string mac,bool countResyncOnly=false)
     {
         owner+="_tcp";
         if(!store.CreateAccount(owner,password))throw new InvalidOperationException("Fresh isolated TCP account required");
@@ -71,11 +71,12 @@ internal static class NativeAccountCargoBoxNetwork
             if(external=="fixed"&&(!rawMatches||Equals(oldToken,freshToken)))throw new InvalidOperationException("Original hidden stale-token witness missing");
             if(external=="gold"&&rawMatches)throw new InvalidOperationException("Original stale raw wallet witness missing");
             var before=Checkpoint();var call=await Call(19,Body(item,deposit,quantity,from,target));var after=Checkpoint();
-            if(call.Error!=null)throw new InvalidOperationException("Original C64 dispatch error boundary changed");
+            if(call.Error!=null)throw new InvalidOperationException("Original C19 dispatch error boundary changed");
             var acks=call.Frames.Where(frame=>frame[0]==1&&BitConverter.ToUInt16(frame,1)==19).ToArray();if(acks.Length!=1||acks[0][16]!=(expected?1:0)||call.Frames.Length!=(expected||resync?3:1))throw new InvalidOperationException("Original box TCP outcome changed");
+            if(countResyncOnly&&resync&&name=="count-resync"&&(!rawMatches||!Equals(oldToken,freshToken)||call.Frames[0][0]!=1||BitConverter.ToUInt16(call.Frames[0],1)!=19||call.Frames[0][16]!=0||call.Frames[1][0]!=0||BitConverter.ToUInt16(call.Frames[1],1)!=13||call.Frames[1][16]!=0||call.Frames[2][0]!=0||BitConverter.ToUInt16(call.Frames[2],1)!=13||call.Frames[2][16]!=12))throw new InvalidOperationException("Original current-owner count-resync order changed");
             var beforeView=JsonSerializer.SerializeToNode(before)!;var afterView=JsonSerializer.SerializeToNode(after)!;
             if(afterView["Revision"]!.GetValue<long>()!=beforeView["Revision"]!.GetValue<long>()+(expected?1:0)||!expected&&!JsonNode.DeepEquals(beforeView,afterView))throw new InvalidOperationException("Original TCP purchase persistence changed");
-            var cacheAfter=Cache(session);for(int index=0;index<cacheBefore.Length;index++){var previous=JsonSerializer.SerializeToNode(cacheBefore[index])!;if(previous["Row"]!["Id"]!.GetValue<int>()!=current&&!JsonNode.DeepEquals(previous,JsonSerializer.SerializeToNode(cacheAfter[index])))throw new InvalidOperationException("Original C64 changed a sibling cache entry");}
+            var cacheAfter=Cache(session);for(int index=0;index<cacheBefore.Length;index++){var previous=JsonSerializer.SerializeToNode(cacheBefore[index])!;if(previous["Row"]!["Id"]!.GetValue<int>()!=current&&!JsonNode.DeepEquals(previous,JsonSerializer.SerializeToNode(cacheAfter[index])))throw new InvalidOperationException("Original C19 changed a sibling cache entry");}
             cases.Add(new{Name=name,CurrentBefore=currentBefore,Item=item,Quantity=quantity,Resync=resync,Body=Body(item,deposit,quantity,from,target),NowMillis=now,Reselect=reselect,Selection=selection,BeforeExternal=beforeExternal,ExternalSteps=steps,Before=before,After=after,Selected=selected,SelectedFixedRevision=oldToken,CurrentFixedRevision=freshToken,RawMatchesCurrent=rawMatches,CacheBefore=cacheBefore,CacheAfter=cacheAfter,Success=expected,Error=expected?(int?)null:2,Frames=call.Frames});
             await Barrier(true);
         }
@@ -83,16 +84,24 @@ internal static class NativeAccountCargoBoxNetwork
         await Check("repeat-deposit",490710858,true,1,true);
         await Check("withdraw-first",490710858,false,1,true,0,68);
         await Check("count-resync",490710858,true,9,false,resync:true);
-        await Check("stale-hidden-version",490711030,true,1,false,66,1,external:"fixed");
-        await Check("repeat-stale-hidden-version",490711030,true,1,false,66,1);
-        await Check("reselect-second-box",490711030,true,1,true,66,1,reselect:true);
-        await Check("stale-raw-wallet",490711115,true,1,false,67,2,external:"gold");
-        await Check("reselect-third-box",490711115,true,1,true,67,2,reselect:true);
-        await Check("old-header-level-rollback",490710858,true,1,true,external:"header");
-        await Check("sibling-deposit",490710858,true,1,true,65,3,selection:1);
-        await Check("empty-withdraw",490710858,false,1,false,7,69);
+        if(!countResyncOnly)
+        {
+            await Check("stale-hidden-version",490711030,true,1,false,66,1,external:"fixed");
+            await Check("repeat-stale-hidden-version",490711030,true,1,false,66,1);
+            await Check("reselect-second-box",490711030,true,1,true,66,1,reselect:true);
+            await Check("stale-raw-wallet",490711115,true,1,false,67,2,external:"gold");
+            await Check("reselect-third-box",490711115,true,1,true,67,2,reselect:true);
+            await Check("old-header-level-rollback",490710858,true,1,true,external:"header");
+            await Check("sibling-deposit",490710858,true,1,true,65,3,selection:1);
+            await Check("empty-withdraw",490710858,false,1,false,7,69);
+        }
         typeof(GameServer).GetMethod("UnregisterOnline",Private)!.Invoke(game,[session]);var afterClose=Checkpoint();
-        Console.WriteLine("CSHARP_ACCOUNT_BOXES_FD72_TCP_SOURCE_PASS commands=12");
+        if(countResyncOnly)
+        {
+            if(cases.Count!=4)throw new InvalidOperationException("Exact original count-resync prefix required");
+            Console.WriteLine("CSHARP_ACCOUNT_CARGO_COUNT_RESYNC_PASS commands=4 setup=3 rejected=1");
+        }
+        else Console.WriteLine("CSHARP_ACCOUNT_BOXES_FD72_TCP_SOURCE_PASS commands=12");
         return new{Owner=owner,InitialNowMillis=initialNow,Initial=initial,AfterRoster=afterRoster,AfterEntry=afterEntry,EntryEntropy=entryEntropy,Cases=cases,AfterClose=afterClose};
     }
 }

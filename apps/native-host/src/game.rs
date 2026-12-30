@@ -1233,6 +1233,389 @@ fn current_town_owner(session: &Session, services: &Services) -> io::Result<bool
             == Some(&session.peer))
 }
 
+// F127: a C19 failure plus a prepared row on these deposit routes is the
+// existing count-mismatch read-only resync, not a committed transfer. Use
+// the original list-36/37 normalization, never a withdrawal/swap or another
+// command's prepared result. The planner remains the sole admission source.
+fn rejected_deposit_resync_destination(
+    body: &[u8],
+    prepared: bool,
+    packets: &[crate::town_entry::EntryPacket],
+) -> Option<u8> {
+    if !prepared
+        || body.len() != 28
+        || !matches!(body[0], 0 | 36 | 37)
+        || !matches!(body[11], 2 | 12)
+        || !packets
+            .first()
+            .is_some_and(|p| p.class == 1 && p.opcode == 19 && p.body.first() == Some(&0))
+    {
+        return None;
+    }
+    Some(body[11])
+}
+
+fn resync_selected_matches(
+    phase: &str,
+    owner: Option<&str>,
+    selected: Option<&CharacterRecord>,
+    fresh: &CharacterRecord,
+    exact: bool,
+) -> bool {
+    phase == "Town"
+        && owner == Some(fresh.account_id.as_str())
+        && selected.is_some_and(|row| {
+            row.id == fresh.id && row.account_id == fresh.account_id && (!exact || row == fresh)
+        })
+}
+
+fn resync_same_durable_row(
+    before: &crate::store::NativeAccountSnapshot,
+    fresh: &CharacterRecord,
+    latest: &crate::store::NativeAccountSnapshot,
+) -> bool {
+    if before.account.id != fresh.account_id
+        || latest.account.id != fresh.account_id
+        || !before.characters.iter().any(|row| row == fresh)
+        || !latest.characters.iter().any(|row| row == fresh)
+    {
+        return false;
+    }
+    // C# FindCharacter also includes the source's logical fixed-material
+    // view/token. Compare that view without requiring unrelated world or
+    // sibling revisions to remain unchanged.
+    let Ok(old) = crate::selection_session::RequestedRoster::from_physical(before, fresh) else {
+        return false;
+    };
+    let Ok(new) = crate::selection_session::RequestedRoster::from_physical(latest, fresh) else {
+        return false;
+    };
+    old.row == new.row && old.fixed_revision == new.fixed_revision
+}
+
+fn fresh_resync_snapshot(
+    session: &Session,
+    services: &Services,
+    saved: &crate::store::PreparedSessionCommand,
+    exact: bool,
+) -> io::Result<Option<crate::store::NativeAccountSnapshot>> {
+    let selected_matches = || {
+        resync_selected_matches(
+            &session.room_runtime.phase,
+            session.account.as_deref(),
+            session.selected.as_ref(),
+            &saved.character,
+            exact,
+        )
+    };
+    if !selected_matches() || !current_town_owner(session, services)? {
+        return Ok(None);
+    }
+    let Ok(latest) = services.store.account_snapshot(&saved.character.account_id) else {
+        // A fresh read failure is not permission to publish a stale view.
+        return Ok(None);
+    };
+    if !resync_same_durable_row(&saved.snapshot, &saved.character, &latest)
+        || !selected_matches()
+        || !current_town_owner(session, services)?
+    {
+        return Ok(None);
+    }
+    Ok(Some(latest))
+}
+
+struct RejectedCargoPublication<'a> {
+    body: &'a [u8],
+    saved: Option<&'a crate::store::PreparedSessionCommand>,
+    packets: &'a [crate::town_entry::EntryPacket],
+    source_aware: bool,
+    publication_failure: Option<StoreError>,
+    now: i64,
+}
+
+/// The existing planner proved a read-only oversized deposit mismatch.
+/// Source publishes the failure ACK first, adopts the fresh same-owner row
+/// only while current, sends main N13 (and its existing protection replay),
+/// then revalidates before personal/account cargo N13. No transaction,
+/// retry, shared broadcast, eligibility change or asset permission here.
+fn publish_rejected_deposit_resync(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    publication: RejectedCargoPublication<'_>,
+) -> io::Result<bool> {
+    let RejectedCargoPublication {
+        body,
+        saved,
+        packets,
+        source_aware,
+        publication_failure,
+        now,
+    } = publication;
+    let Some(destination) = rejected_deposit_resync_destination(body, saved.is_some(), packets)
+    else {
+        return Ok(false);
+    };
+    let saved = saved.expect("prepared mismatch view");
+    let first = &packets[0];
+    writer.write_packet(
+        MessageKey {
+            class: first.class,
+            opcode: first.opcode,
+        },
+        &first.body,
+        first.compressed,
+    )?;
+    if fresh_resync_snapshot(session, services, saved, false)?.is_none() {
+        return Ok(true);
+    }
+    if source_aware {
+        crate::gold_contract_purchase::adopt_current_cache(
+            &saved.snapshot,
+            &saved.character,
+            &mut session.roster,
+            &mut session.roster_authority,
+        )
+        .map_err(db)?;
+        session.room_runtime.accepted_quests =
+            crate::quests::accepted_ids(&saved.character.state().map_err(db)?).map_err(db)?;
+    } else {
+        session.adopt_roster_snapshot(&saved.snapshot);
+    }
+    session.selected = Some(saved.character.clone());
+    session.owner_snapshot = Some(saved.snapshot.clone());
+
+    // The planner may have a valid main-only prefix if its later getter
+    // failed; preserve that original prefix and error for a current owner.
+    if let Some(main) = packets.get(1) {
+        if !(main.class == 0 && main.opcode == 13 && main.body.first() == Some(&0)) {
+            return Ok(true);
+        }
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 13,
+            },
+            &main.body,
+            main.compressed,
+        )?;
+        if source_aware {
+            replay_custody_main(
+                writer,
+                session,
+                crate::custody_replay::Route::Storage,
+                false,
+                main,
+            )?;
+        }
+        let Some(latest) = fresh_resync_snapshot(session, services, saved, true)? else {
+            return Ok(true);
+        };
+        if let Some(cargo) = packets.get(2) {
+            if !(cargo.class == 0 && cargo.opcode == 13 && cargo.body.first() == Some(&destination))
+            {
+                return Ok(true);
+            }
+            if destination == 12 {
+                // Original AccountCargo13 reads the current actor's shared
+                // warehouse at this boundary. Never reuse a stale prebuilt
+                // account view if another legitimate same-account write
+                // happened while the selected role itself stayed unchanged.
+                let fresh =
+                    crate::account_cargo::account_cargo_body(&latest, &saved.character, now)
+                        .map_err(db)?;
+                writer.write_packet(
+                    MessageKey {
+                        class: 0,
+                        opcode: 13,
+                    },
+                    &fresh,
+                    cargo.compressed,
+                )?;
+            } else {
+                writer.write_packet(
+                    MessageKey {
+                        class: 0,
+                        opcode: 13,
+                    },
+                    &cargo.body,
+                    cargo.compressed,
+                )?;
+            }
+        }
+    }
+    if let Some(error) = publication_failure {
+        return Err(db(error));
+    }
+    Ok(true)
+}
+
+#[cfg(test)]
+mod rejected_deposit_resync_tests {
+    use super::*;
+    use crate::{
+        store::{AccountRecord, NativeAccountSnapshot},
+        town_entry::EntryPacket,
+    };
+    use serde_json::json;
+
+    fn row(id: u16, owner: &str) -> CharacterRecord {
+        CharacterRecord {
+            id,
+            account_id: owner.into(),
+            slot: id,
+            name: format!("role-{id}"),
+            level: 1,
+            job: 0,
+            state_json: json!({"inventory":[]}).to_string(),
+            favorite_slot: 0,
+            other: BTreeMap::new(),
+        }
+    }
+    fn snapshot(fresh: &CharacterRecord) -> NativeAccountSnapshot {
+        NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({
+                "AccountFixedMaterials":{
+                    (fresh.account_id.clone()):{"Version":1,"Revision":3,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+                }
+            }),
+            account: AccountRecord {
+                id: fresh.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![fresh.clone(), row(2, &fresh.account_id)],
+        }
+    }
+
+    #[test]
+    fn only_prepared_deposit_count_failure_uses_resync_boundary() {
+        let mut body = [0; 28];
+        let fail = EntryPacket {
+            class: 1,
+            opcode: 19,
+            body: vec![0, 2, 0, 12],
+            compressed: false,
+        };
+        let success = EntryPacket {
+            class: 1,
+            opcode: 19,
+            body: vec![1],
+            compressed: false,
+        };
+        for (from, to) in [(0, 2), (0, 12), (36, 2), (37, 12)] {
+            body[0] = from;
+            body[11] = to;
+            assert_eq!(
+                rejected_deposit_resync_destination(&body, true, std::slice::from_ref(&fail)),
+                Some(to)
+            );
+            assert_eq!(
+                rejected_deposit_resync_destination(&body, false, std::slice::from_ref(&fail)),
+                None
+            );
+            assert_eq!(
+                rejected_deposit_resync_destination(&body, true, std::slice::from_ref(&success)),
+                None
+            );
+            assert_eq!(rejected_deposit_resync_destination(&body, true, &[]), None);
+        }
+        for (from, to) in [(2, 0), (12, 0), (2, 2), (12, 12), (0, 0), (7, 2)] {
+            body[0] = from;
+            body[11] = to;
+            assert_eq!(
+                rejected_deposit_resync_destination(&body, true, std::slice::from_ref(&fail)),
+                None
+            );
+        }
+        assert_eq!(
+            rejected_deposit_resync_destination(&body[..27], true, &[fail]),
+            None
+        );
+    }
+
+    #[test]
+    fn resync_first_identity_and_second_exact_durable_view_are_distinct() {
+        let fresh = row(1, "local-owner");
+        let before = snapshot(&fresh);
+        let mut old_selected = fresh.clone();
+        old_selected.state_json = json!({"inventory":[],"gold":7}).to_string();
+        // Stale same-role identity may adopt a fresh row at the first
+        // publication boundary. The second requires that exact selection.
+        assert!(resync_selected_matches(
+            "Town",
+            Some("local-owner"),
+            Some(&old_selected),
+            &fresh,
+            false
+        ));
+        assert!(!resync_selected_matches(
+            "Town",
+            Some("local-owner"),
+            Some(&old_selected),
+            &fresh,
+            true
+        ));
+        assert!(resync_selected_matches(
+            "Town",
+            Some("local-owner"),
+            Some(&fresh),
+            &fresh,
+            true
+        ));
+        assert!(!resync_selected_matches(
+            "Dungeon",
+            Some("local-owner"),
+            Some(&fresh),
+            &fresh,
+            true
+        ));
+        assert!(!resync_selected_matches(
+            "Town",
+            Some("another-owner"),
+            Some(&fresh),
+            &fresh,
+            true
+        ));
+        assert!(!resync_selected_matches(
+            "Town",
+            Some("local-owner"),
+            Some(&row(2, "local-owner")),
+            &fresh,
+            false
+        ));
+        assert!(!resync_selected_matches(
+            "Town",
+            Some("local-owner"),
+            None,
+            &fresh,
+            false
+        ));
+
+        assert!(resync_same_durable_row(&before, &fresh, &before));
+        let mut unrelated = before.clone();
+        unrelated.revision += 1;
+        unrelated.characters[1].state_json = json!({"inventory":[],"gold":11}).to_string();
+        // A legitimate unchanged role must not be suppressed just because
+        // another same-account role or unrelated world revision advanced.
+        assert!(resync_same_durable_row(&before, &fresh, &unrelated));
+        let mut changed = before.clone();
+        changed.characters[0] = old_selected;
+        assert!(!resync_same_durable_row(&before, &fresh, &changed));
+        let mut hidden = before.clone();
+        hidden.globals["AccountFixedMaterials"]["local-owner"]["Revision"] = json!(4);
+        assert!(!resync_same_durable_row(&before, &fresh, &hidden));
+        let mut wrong = before.clone();
+        wrong.account.id = "another-owner".into();
+        assert!(!resync_same_durable_row(&before, &fresh, &wrong));
+        let mut absent = before.clone();
+        absent.characters.remove(0);
+        assert!(!resync_same_durable_row(&before, &fresh, &absent));
+    }
+}
+
 /// These source services take the logical Selected view, while the native
 /// host keeps its exact physical SQL row. Use only the old session snapshot;
 /// projecting a fresh database view would erase a stale hidden-version fence.
@@ -7937,6 +8320,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?
                         .expect("confirmed box scope");
+                        if publish_rejected_deposit_resync(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            RejectedCargoPublication {
+                                body: &packet.body,
+                                saved: outcome.prepared.as_ref(),
+                                packets: &outcome.packets,
+                                source_aware: true,
+                                publication_failure: outcome.publication_failure,
+                                now: (now / 1000) as i64,
+                            },
+                        )? {
+                            continue;
+                        }
                         let committed = outcome.packets.first().is_some_and(|packet| {
                             packet.class == 1
                                 && packet.opcode == 19
@@ -8045,6 +8443,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                         .map_err(db)?;
                         if let Some(result) = result {
+                            if publish_rejected_deposit_resync(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                RejectedCargoPublication {
+                                    body: &packet.body,
+                                    saved: result.prepared.as_ref(),
+                                    packets: &result.packets,
+                                    source_aware: true,
+                                    publication_failure: result.publication_failure,
+                                    now: (now / 1000) as i64,
+                                },
+                            )? {
+                                continue;
+                            }
                             let accepted = result.packets.first().is_some_and(|p| {
                                 p.class == 1 && p.opcode == 19 && p.body.first() == Some(&1)
                             });
@@ -8181,6 +8594,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         None
                     };
                     if let Some(result) = result {
+                        if publish_rejected_deposit_resync(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            RejectedCargoPublication {
+                                body: &packet.body,
+                                saved: result.prepared.as_ref(),
+                                packets: &result.packets,
+                                source_aware: false,
+                                publication_failure: None,
+                                now: (now / 1000) as i64,
+                            },
+                        )? {
+                            continue;
+                        }
                         let ordinary_main =
                             crate::main_bag_moves::parse_request(&packet.body).is_some();
                         let accepted = result.packets.first().is_some_and(|p| {
