@@ -1,0 +1,148 @@
+name: Original level shop 600x purchase-use observation
+
+on:
+  push:
+    branches: ['feat/prd-level600x-source']
+    paths:
+      - 'tools/csharp-level-gold-shop-oracle/**'
+      - '.github/workflows/csharp-source-level600x-use.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: level600x-source-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  SOURCE_COMMIT: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  original-shop-use-observation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: 68d38fbd5e2a26e6cbef6a500325a27299ddac1f
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify pinned source checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          source_root=".csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          # The original shop, bag and potion resource definitions are the
+          # exact validated source; the newer C44 core only added a disjoint
+          # jar-contract guard. No unsupported item or event is introduced.
+          test "$(git -C .csharp-reference rev-parse HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Bag.cs)" = b4ca7e527c8e0766fa1117c7499dab8945ea894f
+          test "$(git -C .csharp-reference rev-parse HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/RegularPotions.Pvf.cs)" = 3f88e01eff53e71ca8dc9ae985491392235a9fd3
+          test "$(git -C .csharp-reference rev-parse HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/ExpertSupplies.Pvf.cs)" = 2cb84a8fb211927fd1d6adbd9fcfffbbc4897a3a
+          test "$(git -C .csharp-reference rev-parse HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/LevelShops.Pvf.cs)" = 52c6ed326e6041b075d722f8aab966e566865f85
+          test "$(git -C .csharp-reference rev-parse HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.cs)" = fce742fff85d5d569a4af362c414192d2cbeaa03
+          test -f "$source_root/FreshRoot.csproj"
+      - name: Observe exactly the twelve original purchased items
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="level600x-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          private_dir="$(mktemp -d "$RUNNER_TEMP/level600x-log-XXXXXX")"
+          source_dir=''
+          phase=database-start
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then
+              docker rm -fv "$target" >/dev/null 2>&1 || status=1
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            if [[ "$private_dir" == "$RUNNER_TEMP"/level600x-log-* && -d "$private_dir" ]]; then
+              rm -rf -- "$private_dir" || status=1
+            else
+              status=1
+            fi
+            if [[ -n "$source_dir" ]]; then
+              if [[ "$source_dir" == "$RUNNER_TEMP"/level-gold-600x-* && -d "$source_dir" ]]; then
+                rm -rf -- "$source_dir" || status=1
+              else
+                status=1
+              fi
+            fi
+            if (( status != 0 )); then printf 'LEVEL600X_SOURCE_FAILURE phase=%s exit=%d\n' "$phase" "$status"; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          source_dir="$(mktemp -d "$RUNNER_TEMP/level-gold-600x-XXXXXX")"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$MYSQL_ROOT_PASSWORD"
+          echo "::add-mask::$password"
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_game_source_$suffix"
+          echo "::add-mask::$source_db"
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD \
+            -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private_dir/docker.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          phase=database-ready
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          phase=database-initialize
+          {
+            printf "CREATE USER 'cn100_audit'@'%%' IDENTIFIED BY '%s';\n" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO 'cn100_audit'@'%%';\n" "$source_db" "$source_db"
+          } | sql >"$private_dir/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=cn100_audit;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          phase=source-observation
+          if ! dotnet run --project tools/csharp-level-gold-shop-oracle/Oracle.csproj \
+            "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" \
+            -- --ordinary-shop-600x-use "$source_dir" >"$private_dir/source.log" 2>&1; then
+            echo 'LEVEL600X_SOURCE_EXECUTION_FAILED'
+            grep -oE 'error CS[0-9]{4}' "$private_dir/source.log" | sort -u | head -20 || true
+            exit 1
+          fi
+          phase=aggregate-validation
+          # The C# mode writes no exported fixture. Only an exact bounded
+          # aggregate marker may leave the private log; a nonordinary result
+          # remains a valid observation, never authority to admit an item.
+          pattern='^CSHARP_LEVEL_GOLD_600X_USE_OBSERVED sku=12 paid=12 ordinary=([0-9]|1[0-2]) refused=([0-9]|1[0-2]) other=([0-9]|1[0-2])$'
+          mapfile -t markers < <(grep -E "$pattern" "$private_dir/source.log" || true)
+          test "${#markers[@]}" = 1
+          [[ "${markers[0]}" =~ $pattern ]]
+          ordinary="${BASH_REMATCH[1]}"
+          refused="${BASH_REMATCH[2]}"
+          other="${BASH_REMATCH[3]}"
+          (( ordinary + refused + other == 12 ))
+          printf 'CSHARP_LEVEL_GOLD_600X_USE_OBSERVED sku=12 paid=12 ordinary=%s refused=%s other=%s\n' "$ordinary" "$refused" "$other"
+          phase=complete
+      - name: Recover only this run's disposable MySQL container
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="level600x-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then
+            docker rm -fv "$label" >/dev/null 2>&1
+          fi
