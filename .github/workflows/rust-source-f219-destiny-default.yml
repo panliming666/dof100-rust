@@ -1,7 +1,7 @@
 name: Original fd72 Destiny default own account overview
 on:
   push:
-    branches: ['feat/prd-f219-destiny-default-source-20261230']
+    branches: ['hold/prd-f219-destiny-default-source-20261230']
     paths:
       - 'tools/csharp-destiny-default-profile-oracle/**'
       - '.github/workflows/rust-source-f219-destiny-default.yml'
