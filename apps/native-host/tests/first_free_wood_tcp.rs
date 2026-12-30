@@ -444,8 +444,54 @@ fn positive(frames: &[Vec<u8>], context: Positive<'_>) {
         ),
         (0, 2134, used),
     ];
+    let actual_frames = relevant(frames);
+    if actual_frames != expected_frames {
+        // Diagnostic only: fixed scoped packet metadata, not payload bytes,
+        // item IDs, owner/account/role identity or physical document.
+        println!(
+            "A072_NATIVE_POSITIVE_COUNT:actual={} expected=6 capped={}",
+            actual_frames.len().min(16),
+            actual_frames.len() > 16
+        );
+        for (index, (class, opcode, body)) in actual_frames.iter().take(12).enumerate() {
+            let kind = match (*class, *opcode, body.first().copied()) {
+                (0, 488, Some(2)) => "detail",
+                (0, 488, Some(3)) => "short",
+                (1, 680, Some(1)) => "success",
+                (1, 680, Some(0)) => "failure",
+                (0, 488, _) | (1, 680, _) => "other",
+                _ => "none",
+            };
+            println!(
+                "A072_NATIVE_POSITIVE_FRAME:index={index} class={class} opcode={opcode} length={} capped={} kind={kind}",
+                body.len().min(2048),
+                body.len() > 2048
+            );
+        }
+        let first = (0..actual_frames.len().max(expected_frames.len()))
+            .find(|&index| actual_frames.get(index) != expected_frames.get(index))
+            .expect("known unequal scoped sequence");
+        let field = match (actual_frames.get(first), expected_frames.get(first)) {
+            (None, Some(_)) => "missing",
+            (Some(_), None) => "extra",
+            (Some((ac, ao, ab)), Some((ec, eo, eb))) => {
+                if ac != ec || ao != eo {
+                    "class-op"
+                } else if ab.len() != eb.len() {
+                    "length"
+                } else {
+                    "body"
+                }
+            }
+            _ => "other",
+        };
+        println!(
+            "A072_NATIVE_POSITIVE_DIFF:index={} field={field}",
+            first.min(16)
+        );
+    }
     assert!(
-        relevant(frames) == expected_frames,
+        actual_frames == expected_frames,
         "actual source-equivalent current own positive sequence"
     );
 }

@@ -1,7 +1,7 @@
 name: Native isolated own first free wood draw
 on:
   push:
-    branches: ['draft/prd-a072-free-wood-native-20261230']
+    branches: ['hold/prd-a072-free-wood-native-20261230']
     paths:
       - 'apps/native-host/src/jar_free_wood.rs'
       - 'apps/native-host/src/store/jar_free_wood.rs'
@@ -164,6 +164,7 @@ jobs:
           same_day_window
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test first_free_wood_tcp --locked --offline actual_native_own_first_free_wood_single_draw -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
             grep -Ex 'A072_NATIVE_STAGE:(rollback|actual-free)' "$native_private/native.log" | tail -4 || true
+            grep -oE 'A072_NATIVE_POSITIVE_COUNT:actual=[0-9]{1,2} expected=6 capped=(true|false)|A072_NATIVE_POSITIVE_FRAME:index=[0-9]{1,2} class=[01] opcode=(99|488|680|2134) length=[0-9]{1,4} capped=(true|false) kind=(detail|short|success|failure|other|none)|A072_NATIVE_POSITIVE_DIFF:index=[0-9]{1,2} field=(missing|extra|class-op|length|body|other)' "$native_private/native.log" | tail -14 || true
             grep -oE 'error\[E[0-9]{4}\]|(first_free_wood_tcp|jar_free_wood|game_jar_free_wood)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
             echo 'Native own real first free wood draw failed (private log withheld)'
             exit 1
