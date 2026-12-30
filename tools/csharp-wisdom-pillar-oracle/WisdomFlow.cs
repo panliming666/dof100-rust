@@ -20,7 +20,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -41,7 +41,9 @@ internal static class WisdomFlow
         var file=typeof(CharStore).GetField("_file",Instance)!;
         JsonElement Runtime(GameSession s)=>JsonSerializer.SerializeToElement(new{s.Phase,s.Town,s.Area,s.X,s.Y,s.Dir,s.PreDungeonTown,s.PreDungeonArea,s.PreDungeonX,s.PreDungeonY,s.PreDungeonDir,s.NeedTownAvatarResend,s.TownAvatarRefreshPending,s.AcceptedQuests,s.DungeonId,s.DungeonDifficulty,s.MapId,s.Room,PendingRoom=s.PendingRoom is {} pending?new uint[]{pending.X,pending.Y,pending.Map}:null,LoadedRooms=s.LoadedRooms.Select(p=>new uint[]{p.Key.X,p.Key.Y,p.Value}).ToArray(),DungeonEnteredAtTicks=s.DungeonEnteredAt.UtcTicks,s.WisdomBossMap,s.WisdomPillarInitialized,s.WisdomLootGranted,WisdomRewardPlan=s.WisdomRewardPlan is {} p?new{p.NativeType,p.PillarType,Rewards=p.Rewards.Select(r=>new[]{r.Item,r.Count}).ToArray()}:null,WisdomLootPlan=s.WisdomLootPlan?.Select(r=>new[]{r.Item,r.Count}).ToArray(),s.Kills,s.RoomKills,s.KilledByMap,s.GroundDrops,s.SettlementStarted,s.SettlementPublished,s.PlayerDead,PaidRevivalEntryTicks=s.PaidRevivalEntry.UtcTicks,s.PotionReadyAt,s.TransportFailed,s.BackpackInitSent,RoomLoad=s.RoomLoad!=null,s.EntryPetSerial,s.PetFatiguePaid,s.MaterialRunPaid,s.PcRoomBuff,s.PrivilegeBuffEntry});
         var families=new List<object>();object? pickupFacts=null;
-        var scenarios=lifeFlow
+        var scenarios=lifePublication
+            ? Enumerable.Range(0,5).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"lifeio")).ToArray()
+            : lifeFlow
             ? Enumerable.Range(0,3).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"life")).ToArray()
             : inventoryBoundary
             ? Enumerable.Range(0,2).Select(index=>(Difficulty:(byte)0,Stop:index,Target:"inv")).ToArray()
@@ -73,7 +75,7 @@ internal static class WisdomFlow
             var state=JsonNode.Parse(created.StateJson)!.AsObject();
             state["tutorial_finished"]=true;state["completed_quests"]=new JsonArray(12173,12177);state["accepted_quests"]=new JsonArray();
             state["inventory"]=new JsonArray(new JsonArray(3,10312874,36));
-            if(lifeFlow&&scenario.Stop>0){state["inventory"]!.AsArray().Add(new JsonArray(1,1,scenario.Stop==1?2:1));if(scenario.Stop==2)state["inventory"]!.AsArray().Add(new JsonArray(65,1,1));}
+            if(lifeFlow&&(scenario.Stop>0||lifeFaults)){state["inventory"]!.AsArray().Add(new JsonArray(1,1,scenario.Stop==1||lifeFaults?2:1));if(scenario.Stop==2||lifePublication&&scenario.Stop==4)state["inventory"]!.AsArray().Add(new JsonArray(65,1,1));}
             state["fatigue"]=156;state["fatigue_day"]=CharStore.FatigueDay(DateTimeOffset.UtcNow);
             if(hostFlow){state["level"]=96;state["exp"]=CharStore.TotalExpForLevel(96);}
             if(guildFlow)state["gold"]=500000;
@@ -118,7 +120,7 @@ internal static class WisdomFlow
                 if((publication||roomPublication||settlementPublication)&&name==scenario.Target){wire.Armed=true;wire.Stop=scenario.Stop;wire.Written=0;}
                 var a=new object?[dispatch.GetParameters().Length];a[0]=wire;a[1]=actor;a[2]="wisdom-source-flow";a[3]=op;a[4]=body;
                 string? error=null;
-                try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(pickupPublication&&name==scenario.Target)&&!guildFaults&&(!(publication||roomPublication||settlementPublication||settlementFaults)||name!=scenario.Target))throw;}
+                try{await(Task)dispatch.Invoke(game,a)!;}catch(Exception e){error=e.GetBaseException().GetType().Name;if(!(lifePublication&&name=="life-publication")&&!(pickupPublication&&name==scenario.Target)&&!guildFaults&&(!(publication||roomPublication||settlementPublication||settlementFaults)||name!=scenario.Target))throw;}
                 finally{wire.Observe=null;}
                 using var input=new MemoryStream(wire.ToArray(),false);var frames=new List<byte[]>();while(input.Position<input.Length)frames.Add(await Wire.ReadServerFrameAsync(input,CancellationToken.None));
                 steps.Add(new{Name=name,Opcode=op,Body=body,Now=now,ClockBefore=clockBefore,ClockAfter=DateTimeOffset.UtcNow.UtcTicks,Error=error,RawMatchesCurrent=rawMatchesCurrent,Before=before,After=Snapshot(),Row=beforeRow,SelectedAfter=actor.Selected,RuntimeBefore=beforeRuntime,RuntimeAfter=Runtime(actor),AdventureBefore=beforeAdventure,AdventureAfter=Adventure(actor),Frames=frames,Published=wire.Published.ToArray()});
@@ -146,6 +148,39 @@ internal static class WisdomFlow
             if(roomPublication&&scenario.Target=="first-load"&&RoomFailure())continue;
             if(lifeFlow){
                 long Coins()=>CharStore.GetInventory(actor.Selected!).Where(i=>i.ItemId==1).Sum(i=>i.Count);
+                if(lifePublication){
+                    bool death=scenario.Stop==0;
+                    if(!death)await Step("life-death",40,new byte[6]);
+                    int stop=death?0:scenario.Stop-1;
+                    wire.Armed=true;wire.Stop=stop;wire.Written=0;
+                    await Step("life-publication",death?(ushort)40:(ushort)41,death?new byte[6]:BitConverter.GetBytes((ushort)created.Id));
+                    var observed=JsonSerializer.SerializeToElement(steps[^1]);
+                    long delta=observed.GetProperty("After").GetProperty("Revision").GetInt64()-observed.GetProperty("Before").GetProperty("Revision").GetInt64();
+                    if(delta!=(death?0:1)||actor.PlayerDead!=death||observed.GetProperty("Frames").GetArrayLength()!=stop||actor.TransportFailed!=(death||scenario.Stop==2))throw new InvalidDataException("Original life publication durable/runtime prefix");
+                    if((observed.GetProperty("Error").ValueKind!=JsonValueKind.Null)!=!death)throw new InvalidDataException("Original life SendToSession catch boundary");
+                    families.Add(new{Difficulty=difficulty,LifeStop=stop,LifeDeath=death,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
+                }
+                if(lifeFaults){
+                    await Step("life-death",40,new byte[6]);
+                    if(scenario.Stop<2){
+                        string trigger=scenario.Stop==0?$"BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF NEW.character_id={created.Id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated wisdom life role'; END IF; END":"AFTER UPDATE ON cn100_world FOR EACH ROW BEGIN IF NEW.revision<>OLD.revision THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated wisdom life world'; END IF; END";
+                        using var q=new MySqlCommand("CREATE TRIGGER wisdom_life_fault "+trigger,sql);q.ExecuteNonQuery();
+                    }else{
+                        var current=store.FindCharacter(created.Id)!;
+                        var indented=current with{StateJson=JsonNode.Parse(current.StateJson)!.ToJsonString(new JsonSerializerOptions{WriteIndented=true})};
+                        var rows=(System.Collections.IEnumerable)file.GetValue(store)!.GetType().GetProperty("Characters")!.GetValue(file.GetValue(store))!;
+                        save.Invoke(store,[rows.Cast<CharRow>().ToList().FindIndex(r=>r.Id==created.Id),indented]);
+                        if(store.FindCharacter(created.Id)!.StateJson==actor.Selected!.StateJson||!JsonNode.DeepEquals(JsonNode.Parse(store.FindCharacter(created.Id)!.StateJson),JsonNode.Parse(actor.Selected.StateJson)))throw new InvalidDataException("Original life literal CAS witness");
+                    }
+                    long faultCoins=Coins();
+                    try{await Step("life-store-fault",41,BitConverter.GetBytes((ushort)created.Id));}
+                    finally{if(scenario.Stop<2){using var q=new MySqlCommand("DROP TRIGGER wisdom_life_fault",sql);q.ExecuteNonQuery();}}
+                    var observed=JsonSerializer.SerializeToElement(steps[^1]);
+                    if(observed.GetProperty("After").GetProperty("Revision").GetInt64()!=observed.GetProperty("Before").GetProperty("Revision").GetInt64()||!actor.PlayerDead||Coins()!=faultCoins||observed.GetProperty("Error").ValueKind!=JsonValueKind.Null)throw new InvalidDataException("Original caught coin save or raw CAS");
+                    await Step("life-store-retry",41,BitConverter.GetBytes((ushort)created.Id));
+                    if(actor.PlayerDead!=(scenario.Stop==2)||Coins()!=faultCoins-(scenario.Stop==2?0:1))throw new InvalidDataException("Original coin retry once");
+                    families.Add(new{Difficulty=difficulty,LifeFault=scenario.Stop,Owner=owner,Created=created,Seed=staged,Commands=steps});continue;
+                }
                 await Step("life-alive-revive",41,BitConverter.GetBytes((ushort)created.Id));
                 await Step("life-short-death",40,new byte[5]);if(actor.PlayerDead)throw new InvalidDataException("Original short death ignored");
                 await Step("life-death",40,new byte[6]);if(!actor.PlayerDead||actor.PotionReadyAt.Count!=0)throw new InvalidDataException("Original death state and cooldown clear");
@@ -300,7 +335,7 @@ internal static class WisdomFlow
         }
 
         if(pickupFlow&&(guildFlow||petFlow||families.Count!=(pickupFaults?3:pickupPublication?4:2)))throw new InvalidDataException("Dedicated original pickup family count");
-        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),LifeFlow=lifeFlow,PickupFlow=pickupFlow,InventoryBoundary=inventoryBoundary,PickupFaults=pickupFaults,PickupPublication=pickupPublication,PickupFacts=pickupFacts,GuildFlow=guildFlow,GuildFaults=guildFaults,PetFlow=petFlow,PublicationKind=settlementPublication?"settlement-io":settlementFaults?"settlement-faults":"normal",GuildFacts=guildFlow?GuildClearMetadata.Read():null,CombatFacts=hostFlow?CombatMetadata.Read():null,SettlementFacts=hostFlow?SettlementMetadata.Read():null,WisdomFlow=new{Families=families}}));
-        Console.WriteLine(lifeFlow?"CSHARP_FD72_WISDOM_LIFE_FLOW_PASS families=3 actual-paid-entry=true actual-death=true actual-revival=true actual-reenter=true":inventoryBoundary?"CSHARP_FD72_WISDOM_INVENTORY_BOUNDARY_PASS cases=2 original-positive-pool=true original-full-materials=true":pickupFaults?"CSHARP_FD72_WISDOM_PICKUP_FAULT_PASS cases=3 actual-trigger=true literal-cas=true retry=true":pickupPublication?"CSHARP_FD72_WISDOM_PICKUP_IO_PASS cases=4 actual-paid-ground=true committed-prefix=true":pickupFlow?"CSHARP_FD72_WISDOM_PICKUP_FLOW_PASS families=2 actual-pillar-ground=true actual-repeat=true old-map=true":guildFaults?"CSHARP_FD72_WISDOM_GUILD_FAULT_PASS cases=3 actual-trigger=true actual-feedback=true":guildFlow?"CSHARP_FD72_WISDOM_GUILD_FLOW_PASS families=3 actual-create=true actual-clear=true":petFlow && settlementPublication?"CSHARP_FD72_WISDOM_PET_IO_PASS cases=15 actual-entry=true actual-prefix=true":petFlow && settlementFaults?"CSHARP_FD72_WISDOM_PET_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":petFlow?"CSHARP_FD72_WISDOM_PET_FLOW_PASS families=4 actual-entry=true actual-pet-fatigue=true":settlementFaults?"CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":settlementPublication?"CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true":hostFlow?"CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true":roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),LifeFaults=lifeFaults,LifePublication=lifePublication,LifeFlow=lifeFlow,PickupFlow=pickupFlow,InventoryBoundary=inventoryBoundary,PickupFaults=pickupFaults,PickupPublication=pickupPublication,PickupFacts=pickupFacts,GuildFlow=guildFlow,GuildFaults=guildFaults,PetFlow=petFlow,PublicationKind=settlementPublication?"settlement-io":settlementFaults?"settlement-faults":"normal",GuildFacts=guildFlow?GuildClearMetadata.Read():null,CombatFacts=hostFlow?CombatMetadata.Read():null,SettlementFacts=hostFlow?SettlementMetadata.Read():null,WisdomFlow=new{Families=families}}));
+        Console.WriteLine(lifePublication?"CSHARP_FD72_WISDOM_LIFE_IO_PASS families=5 original-caught32=true committed-prefix=true":lifeFaults?"CSHARP_FD72_WISDOM_LIFE_FAULT_PASS families=3 actual-trigger=true raw-cas=true retry=true":lifeFlow?"CSHARP_FD72_WISDOM_LIFE_FLOW_PASS families=3 actual-paid-entry=true actual-death=true actual-revival=true actual-reenter=true":inventoryBoundary?"CSHARP_FD72_WISDOM_INVENTORY_BOUNDARY_PASS cases=2 original-positive-pool=true original-full-materials=true":pickupFaults?"CSHARP_FD72_WISDOM_PICKUP_FAULT_PASS cases=3 actual-trigger=true literal-cas=true retry=true":pickupPublication?"CSHARP_FD72_WISDOM_PICKUP_IO_PASS cases=4 actual-paid-ground=true committed-prefix=true":pickupFlow?"CSHARP_FD72_WISDOM_PICKUP_FLOW_PASS families=2 actual-pillar-ground=true actual-repeat=true old-map=true":guildFaults?"CSHARP_FD72_WISDOM_GUILD_FAULT_PASS cases=3 actual-trigger=true actual-feedback=true":guildFlow?"CSHARP_FD72_WISDOM_GUILD_FLOW_PASS families=3 actual-create=true actual-clear=true":petFlow && settlementPublication?"CSHARP_FD72_WISDOM_PET_IO_PASS cases=15 actual-entry=true actual-prefix=true":petFlow && settlementFaults?"CSHARP_FD72_WISDOM_PET_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":petFlow?"CSHARP_FD72_WISDOM_PET_FLOW_PASS families=4 actual-entry=true actual-pet-fatigue=true":settlementFaults?"CSHARP_FD72_WISDOM_SETTLEMENT_SQL_FAULT_PASS cases=3 actual-trigger=true retry=true":settlementPublication?"CSHARP_FD72_WISDOM_SETTLEMENT_IO_PASS cases=7 actual-entry=true actual-prefix=true":hostFlow?"CSHARP_FD72_WISDOM_HOST_FLOW_PASS families=2 actual-entry=true publication-observed=true":roomPublication?"CSHARP_FD72_WISDOM_ROOM_IO_PASS cases=9 actual-entry=true actual-prefix=true":publication?"CSHARP_FD72_WISDOM_ENTRY_IO_PASS cases=6 actual-paid-prefix=true":"CSHARP_FD72_WISDOM_FLOW_PASS families=2 actual-entry=true actual-kills=true");
     }
 }
