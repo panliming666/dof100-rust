@@ -186,6 +186,7 @@ pub mod quest_complete;
 pub mod quest_progress;
 mod quest_shared_cube;
 pub mod quests;
+pub mod random_gift;
 mod reinforce_fixed;
 mod repair_catalog;
 pub mod revival_refill;
