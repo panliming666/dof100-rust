@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "source": "PRD_RUST_CSHARP.md per-leaf latest status",
-  "rust_dev": "0412c73a79fd5e790200c4bc058bc5f5cc5257da",
+  "rust_dev": "fed2e402fed8a2e2b563f439ae80a566e7c2a164",
   "target_source": "fd72e69992bcdf9cf46257469944832420df8a28",
   "source_delta_manifest": "PRD_SOURCE_DELTA_FD72_20261229.md",
-  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward. F074 actual original store/native ordinary own founder initial 1004 common crystal production and before-due cancellation, 10k paid guild balance/no refund, actual rollback/replay/reselect; no timer, crystal, reward, other benefits or permission. R014 #489 target-only metadata actual native ordinary C1409 is existing fd72 differential scope, not a 613 leaf; #490 source-only adjacent3150 is no additional native leaf. F115 actual ordinary recipe2600074 crafts two held kept potion2600020, native C44 one consumed with cooldown354+1200000 and title6579 counter+1, no title award/all potion effect. #492 stable same-owner deposit rejection resync (F127), #499 actual ordinary paid recruit C1801 (F184), #498 ordinary controlled3150 adjacent second room safe incomplete return (F159) are existing narrow leaf extensions only. F082 actual genuine same-owner weekly contribution, original-compatible explicit service week claim #510, real native owner guild hall round-trip zero write #514, and actual original/native five fixed paid product exchanges #517, 300 coins to zero/product5 isolated SQL; no live C17 weekly claim/C21 paid shop or natural runtime week evidence; all remaining variants and full leaf pending. F005 actual original/native isolated current-owner ordinary authenticated local reconnect test, existing authorization one-use/normal exit/stale denial and no-write/reauth, no auth or permission change, not cross-instance/full channel/UDP or F049/F055. O011 #527 explicit initial own ordinary local account CLI actual authentication and refusal, no auto schema/reset or existing account changes. D035 #515 source SirocoQuestChain.Layouts includes epic3150 dungeon8 second room76172, actual one actor event progress plus XP/growth/wear/ground/N1337, duplicate zero and incomplete return. Separate room/event slice from F159 prior entry; D034 prior entry already counted in F159; D036 no independent settlement/reward/recovery closure; neither newly counted. O008 #532 显式自有私有运行目录锁与规范新路径，本地现有 MySQL 的 REPEATABLE READ READ ONLY 一致性源格式 ZIP，原始物理行交由 O009 检查；真实生成隔离库的并发快照、无 SQL 写、拒绝非法路径/锁/已存在/坏记录和不覆盖发布，专项 run52682960420/job163041243336 全绿。open→narrow；不含可选 solo-profile、真实数据操作、恢复或远程入口。 #535 F028 genuine faction prerequisite and #534 F080 source-only are not new Rust leaves. G003 #537 显式本地受控现有库读取单一客户端展示设置，只输出原 typed Revision 与 HideStory，固定原源码默认值、6 个持久化场景、9 个合法 JSON 但类型/结构错误 CLI 拒绝及 1 个非法 JSON 被原生数据库 CHECK 拒绝，均无写入、不自动建库；专项 run52685175803/job163048468609 全绿。open→narrow；无远程 GM、跨角色资料、G004 修改权限，未宣称全部 GM 入口。 #538 original-only middle cells evidence adds no Rust leaf. F095 #536 在受控生成的普通当前本人50级及130点合法测试余额，实际原版 C64 SKU105955 支付取得一件喇叭并原生 C17 单次正常消耗，真实原版/原生同运行的当前本地已选普通角色回显与仅一个允许的本地生成收件角色收到 N118，方向屏蔽和名册角色零收到；称号进度+1、写失败回滚、重复/耗尽零写、重选重登、其他物理状态不变，专项 run52685219525/job163048598301 全绿。open→narrow；不含其他频道/地城/消息类型/跨实例或真实外部收件人，无自然等级/余额或全功能结论。 #533 existing D035 extension and #541 F028 prerequisite do not add new Rust leaves.",
+  "counts_scope": "613 unique existing leaves; fixed fd72 target, original pins retained; D010-012 and F169 historical narrow evidence separately mapped, not new implementation; seven detached models component-only. F142 ordinary fixed SKU120002 actual isolated service SQL narrow, no full client acceptance. F159 exact normal 3149→3150 prior real receipt+current C31/C4 acceptance and reselect, not C16 or settlement. F184 source+native verified actual existing intro award and one ordinary paid draw service SQL, not full client recruit. F188 exact current owner ordinary first-floor start, stop, failure and exit/disconnect cleanup, actual original/native TCP/SQL; no win, rewards or next floor. F073 genuine original own founder, 60k ordinary donation and 3k fixed Lv1 facility contract actual native TCP/SQL, no other facility/member rights. F185 actual native first held paid-duplicate capsule C1802 and isolated original/native service milestone; other grades/levels and full card pending. F159 #481 expands same leaf to ordinary 3150 first entry/zero-enemy first room and incomplete return/roster/reselect only, no downstream combat/settlement/reward. F074 actual original store/native ordinary own founder initial 1004 common crystal production and before-due cancellation, 10k paid guild balance/no refund, actual rollback/replay/reselect; no timer, crystal, reward, other benefits or permission. R014 #489 target-only metadata actual native ordinary C1409 is existing fd72 differential scope, not a 613 leaf; #490 source-only adjacent3150 is no additional native leaf. F115 actual ordinary recipe2600074 crafts two held kept potion2600020, native C44 one consumed with cooldown354+1200000 and title6579 counter+1, no title award/all potion effect. #492 stable same-owner deposit rejection resync (F127), #499 actual ordinary paid recruit C1801 (F184), #498 ordinary controlled3150 adjacent second room safe incomplete return (F159) are existing narrow leaf extensions only. F082 actual genuine same-owner weekly contribution, original-compatible explicit service week claim #510, real native owner guild hall round-trip zero write #514, and actual original/native five fixed paid product exchanges #517, 300 coins to zero/product5 isolated SQL; no live C17 weekly claim/C21 paid shop or natural runtime week evidence; all remaining variants and full leaf pending. F005 actual original/native isolated current-owner ordinary authenticated local reconnect test, existing authorization one-use/normal exit/stale denial and no-write/reauth, no auth or permission change, not cross-instance/full channel/UDP or F049/F055. O011 #527 explicit initial own ordinary local account CLI actual authentication and refusal, no auto schema/reset or existing account changes. D035 #515 source SirocoQuestChain.Layouts includes epic3150 dungeon8 second room76172, actual one actor event progress plus XP/growth/wear/ground/N1337, duplicate zero and incomplete return. Separate room/event slice from F159 prior entry; D034 prior entry already counted in F159; D036 no independent settlement/reward/recovery closure; neither newly counted. O008 #532 显式自有私有运行目录锁与规范新路径，本地现有 MySQL 的 REPEATABLE READ READ ONLY 一致性源格式 ZIP，原始物理行交由 O009 检查；真实生成隔离库的并发快照、无 SQL 写、拒绝非法路径/锁/已存在/坏记录和不覆盖发布，专项 run52682960420/job163041243336 全绿。open→narrow；不含可选 solo-profile、真实数据操作、恢复或远程入口。 #535 F028 genuine faction prerequisite and #534 F080 source-only are not new Rust leaves. G003 #537 显式本地受控现有库读取单一客户端展示设置，只输出原 typed Revision 与 HideStory，固定原源码默认值、6 个持久化场景、9 个合法 JSON 但类型/结构错误 CLI 拒绝及 1 个非法 JSON 被原生数据库 CHECK 拒绝，均无写入、不自动建库；专项 run52685175803/job163048468609 全绿。open→narrow；无远程 GM、跨角色资料、G004 修改权限，未宣称全部 GM 入口。 #538 original-only middle cells evidence adds no Rust leaf. F095 #536 在受控生成的普通当前本人50级及130点合法测试余额，实际原版 C64 SKU105955 支付取得一件喇叭并原生 C17 单次正常消耗，真实原版/原生同运行的当前本地已选普通角色回显与仅一个允许的本地生成收件角色收到 N118，方向屏蔽和名册角色零收到；称号进度+1、写失败回滚、重复/耗尽零写、重选重登、其他物理状态不变，专项 run52685219525/job163048598301 全绿。open→narrow；不含其他频道/地城/消息类型/跨实例或真实外部收件人，无自然等级/余额或全功能结论。 #533 existing D035 extension and #541 F028 prerequisite do not add new Rust leaves. F079 #540 真实原版与原生同跑：受控当前本人普通单成员会长，合法测试余额5000，实际原版 C64 固定 SKU103941 支付5000取得一枚合法持有红包，真实 C1297 消耗一枚并按原版锁定4000、5份/24小时，三次正常持久写、两次回滚、错误/重复/重选及原版 list/history 对齐，未领取红包。合并时仅保留另已验 F095 与 F079 不同固定 SKU 两条互斥 C64 入口，本地对应两个目标 fmt/check 通过，合并冲突后的实际原版/原生专项 run52686909195/job163054128428 全绿。open→narrow；不含多成员、其他档位/钱包路径、领取 F080 或跨实例，不宣称全部功能。 #545/#547/#549 original-only source panel proofs add no native leaf.",
   "additional_merged_prs": [
     371,
     372,
@@ -127,13 +127,17 @@
     538,
     533,
     536,
-    541
+    541,
+    540,
+    545,
+    547,
+    549
   ],
   "additional_evidence": "PRD_LOCAL_DELIVERIES_20261229.md; PRD_LOCAL_DELIVERIES_20261230.md; scope extensions do not add requirement leaves; PRD_SIX_WORKER_RESUME_20261230.md",
   "new_evidence_source": "c1a8d2be81b08db83ca07f8595bc9188253f1f09",
   "counts": {
-    "narrow_evidence": 211,
-    "open": 334,
+    "narrow_evidence": 212,
+    "open": 333,
     "component_or_static": 49,
     "card_evidence": 16,
     "historical_failure": 3
@@ -550,6 +554,17 @@
       "run": 52685219525,
       "job": 163048598301,
       "scope": "Controlled generated ordinary own Lv50/Cera130 original/native real paid C64 SKU105955 then one actual local C17 kind62, source N118 own echo and one generated authorized local current peer only, blocked/roster zero, title progression only +1, rollback/duplicate/depleted/reselect/relogin and unrelated physical state unchanged. No generic messaging/real external peers or full type/channel matrix."
+    },
+    {
+      "id": "F-079",
+      "from": "open",
+      "to": "narrow_evidence",
+      "pr": 540,
+      "head": "1efcd9ae3fea283c1b0d1eab3e1a832668571c8e",
+      "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+      "run": 52686909195,
+      "job": 163054128428,
+      "scope": "Controlled generated current own ordinary sole founder wallet5000, true C64 fixed SKU103941 cost5000 -> one held item, actual C1297 held debit and five shares, locked4000/24h, 3 writes/2 rollback, source list/history/reselection/replay. Reconciled independent exact F095 and F079 C64 routes, local two-target check and actual focused source/native green. No multi-member, recipient claim, broader product/wallet or external paths."
     }
   ],
   "requirements": [
@@ -867,7 +882,7 @@
     },
     {
       "id": "F-079",
-      "category": "open"
+      "category": "narrow_evidence"
     },
     {
       "id": "F-080",
