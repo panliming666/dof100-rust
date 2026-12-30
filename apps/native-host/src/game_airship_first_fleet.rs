@@ -4,7 +4,8 @@
 #[path = "game_airship_formation.rs"]
 mod formation_proposal;
 use formation_proposal::navigation_preview as navigation_delivery;
-pub(crate) use formation_proposal::{FormationWrite, NavigationWrite};
+use formation_proposal::purchase_delivery as trade_delivery;
+pub(crate) use formation_proposal::{FormationWrite, NavigationWrite, TradeWrite};
 
 use super::{Services, Session, db};
 use crate::{
@@ -99,10 +100,12 @@ struct PriorLogin {
 pub(super) struct SelectionProfile {
     profile: Profile,
     prior: Option<PriorLogin>,
+    trade_exact_selection: bool,
 }
 struct Selected {
     id: u16,
     captured: SelectionProfile,
+    trade_fresh_account: Option<String>,
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -112,14 +115,25 @@ pub(super) struct State {
     formation_published: Option<formation_proposal::FormationPublished>,
     formation_ready: Option<formation_proposal::FormationReady>,
     navigation_published: Option<navigation_delivery::NavigationPublished>,
+    trade_auth_seen: bool,
+    trade_fresh_account: Option<String>,
+    trade_pending_sale: Option<trade_delivery::TradePublished>,
+    trade_published: Option<trade_delivery::TradePublished>,
 }
 
 impl State {
     /// Only successful staged completed C4 or ordinary prepared adoption
     /// can call this. Failed C4 must never erase an existing baseline.
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<SelectionProfile>) {
+        let trade_auth_seen = self.trade_auth_seen;
+        let trade_fresh_account = self.trade_fresh_account.take();
         *self = Self::default();
-        self.pending = captured.map(|captured| Selected { id, captured });
+        self.trade_auth_seen = trade_auth_seen;
+        self.pending = captured.map(|captured| Selected {
+            id,
+            captured,
+            trade_fresh_account,
+        });
     }
     pub(super) fn tracking(&self) -> bool {
         self.pending.is_some() || self.active_verified.is_some()
@@ -127,7 +141,24 @@ impl State {
     /// Only actual selected actor retirement (C7, disconnect, replacement)
     /// may clear the current selection. No client input invokes it directly.
     pub(super) fn retire(&mut self) {
+        let trade_auth_seen = self.trade_auth_seen;
         *self = Self::default();
+        self.trade_auth_seen = trade_auth_seen;
+    }
+    /// First actual successful C1 on this connection only. Repeating C1
+    /// after same-connection C7/selection or retirement is not fresh.
+    pub(super) fn observe_authenticated_for_trade(&mut self, session: &Session) {
+        if self.trade_auth_seen {
+            return;
+        }
+        self.trade_auth_seen = true;
+        if !session.rejected
+            && !session.channel_reconnect
+            && session.selected.is_none()
+            && session.verified_mac.is_some()
+        {
+            self.trade_fresh_account = session.account.clone().filter(|owner| !owner.is_empty());
+        }
     }
     /// Invalid actual profile destroys proof; merely reading configuration
     /// must not imitate an observed closed C1715 or cause a new publication.
@@ -160,6 +191,20 @@ impl State {
         {
             self.navigation_published = None;
         }
+        if self
+            .trade_pending_sale
+            .as_ref()
+            .is_some_and(|p| !p.matches_observed_profile(profile))
+        {
+            self.trade_pending_sale = None;
+        }
+        if self
+            .trade_published
+            .as_ref()
+            .is_some_and(|p| !p.matches_observed_profile(profile))
+        {
+            self.trade_published = None;
+        }
         if profile.is_none() {
             self.retire();
         }
@@ -181,6 +226,7 @@ pub(super) fn capture_selection(
     session: &Session,
     services: &Services,
     target: &CharacterRecord,
+    trade_exact_selection: bool,
 ) -> Option<SelectionProfile> {
     let profile = capture_profile(services)?;
     if session.verified_mac.is_none()
@@ -208,6 +254,7 @@ pub(super) fn capture_selection(
         return Some(SelectionProfile {
             profile,
             prior: None,
+            trade_exact_selection,
         });
     }
     // This read happens before C4. The current C4 itself cannot satisfy it.
@@ -233,6 +280,7 @@ pub(super) fn capture_selection(
     }
     Some(SelectionProfile {
         profile,
+        trade_exact_selection,
         prior: Some(PriorLogin {
             account: target.account_id.clone(),
             role: target.id,
@@ -446,6 +494,21 @@ pub(super) fn publish_selection(
             writer, session, services, &identity, &initial, true,
         )? {
             state.active_verified = Some(identity);
+        } else if let Some(publication) = trade_delivery::publish_retained_trade(
+            writer,
+            session,
+            services,
+            &identity,
+            &initial,
+            true,
+            selected.captured.trade_exact_selection
+                && selected.trade_fresh_account.as_deref()
+                    == Some(identity.binding.account.as_str()),
+        )? {
+            state.active_verified = Some(identity);
+            if let trade_delivery::RetainedPublication::BoughtFresh(pending) = publication {
+                state.trade_pending_sale = Some(*pending);
+            }
         }
         return Ok(());
     };
@@ -522,6 +585,7 @@ pub(super) fn publish_ready(
     session: &Session,
     services: &Services,
     state: &mut State,
+    trade_exact_ready: bool,
 ) -> io::Result<()> {
     if state.active_verified.is_none() {
         return Ok(());
@@ -560,6 +624,10 @@ pub(super) fn publish_ready(
         state.formation_ready =
             formation_proposal::observe_actual_ready(session, services, state, published);
     }
+    if trade_exact_ready && let Some(pending) = state.trade_pending_sale.take() {
+        state.trade_published =
+            trade_delivery::confirm_actual_sale_ready(session, services, state, pending);
+    }
     if state.active_seen {
         return Ok(());
     }
@@ -593,9 +661,11 @@ pub(super) fn publish_ready(
                     .map_err(|_| db(StoreError::InvalidRecord))?;
                 send_panel(writer, body)?;
             }
-        } else {
-            navigation_delivery::publish_docked_readonly(
-                writer, session, services, &identity, &initial, false,
+        } else if !navigation_delivery::publish_docked_readonly(
+            writer, session, services, &identity, &initial, false,
+        )? {
+            trade_delivery::publish_retained_trade(
+                writer, session, services, &identity, &initial, false, false,
             )?;
         }
         return Ok(());
@@ -690,6 +760,9 @@ pub(super) fn try_formation(
                     navigation_delivery::observe_actual_formation_publication(
                         session, services, state, &context, &known, &dock, &ack,
                     );
+                state.trade_published = trade_delivery::observe_actual_formation_for_purchase(
+                    session, services, state, &context, &known, &dock, &ack,
+                );
             }
             Ok(true)
         }
@@ -731,7 +804,54 @@ pub(super) fn try_navigation(
     };
     match services.store.commit_navigation_current(opaque) {
         Ok(known) => {
+            state.trade_published = None;
+            state.trade_pending_sale = None;
             state.navigation_published = navigation_delivery::publish_known_navigation(
+                writer, session, services, state, &context, &known,
+            )?;
+            Ok(true)
+        }
+        Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => Ok(true),
+    }
+}
+
+pub(super) fn trade_exact_request(request: &[u8]) -> bool {
+    trade_delivery::trade_request(request)
+}
+
+pub(super) fn try_first_trade(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    if !trade_exact_request(request)
+        || !state
+            .trade_published
+            .as_ref()
+            .is_some_and(|p| p.accepts(request))
+    {
+        return Ok(false);
+    }
+    let Some(published) = state.trade_published.take() else {
+        return Ok(false);
+    };
+    if published.sold() {
+        return trade_delivery::publish_empty_refusal(
+            writer, session, services, state, published, request,
+        );
+    }
+    let context = published.context();
+    let Some(opaque) = trade_delivery::seal_trade(session, services, state, published, request)
+    else {
+        return Ok(true);
+    };
+    match services.store.commit_first_trade_current(opaque) {
+        Ok(known) => {
+            state.navigation_published = None;
+            state.trade_published = trade_delivery::publish_known_trade(
                 writer, session, services, state, &context, &known,
             )?;
             Ok(true)
@@ -764,6 +884,7 @@ mod tests {
         // Synthetic marker purely tests invalidation; never used as live proof.
         let candidate = SelectionProfile {
             profile: profile.clone(),
+            trade_exact_selection: false,
             prior: Some(PriorLogin {
                 account: "fixture".into(),
                 role: 1,
@@ -784,5 +905,20 @@ mod tests {
         state.completed_selection(1, Some(candidate));
         state.observe_profile(None);
         assert!(!state.tracking());
+    }
+    #[test]
+    fn trade_fresh_auth_is_consumed_on_selection_and_not_reissued_by_retirement() {
+        // Synthetic lifecycle marker only; not live authentication or a
+        // document/positive action witness.
+        let mut state = State {
+            trade_auth_seen: true,
+            trade_fresh_account: Some("fixture".to_owned()),
+            ..State::default()
+        };
+        state.completed_selection(1, None);
+        assert!(state.trade_auth_seen && state.trade_fresh_account.is_none());
+        state.retire();
+        assert!(state.trade_auth_seen && state.trade_fresh_account.is_none());
+        assert!(state.trade_pending_sale.is_none() && state.trade_published.is_none());
     }
 }
