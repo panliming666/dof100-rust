@@ -6009,6 +6009,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     continue;
                 }
             }
+            // A057 exact current ordinary owner no-qualification refusal only.
+            if packet.key.class == 1
+                && packet.key.opcode == 681
+                && packet.body.as_slice() == 2370u32.to_le_bytes()
+                && flower_default_delivery::try_default_daily_refusal(
+                    &mut writer,
+                    &session,
+                    services,
+                    &session.flower_default,
+                    packet.key,
+                    &packet.body,
+                )?
+            {
+                drop(command_guard.take());
+                continue;
+            }
             // Exact source paid decoration placement/removal for the current owner only.
             // Before generic mutation/post hooks; otherwise the old unsupported path remains.
             if packet.key.class == 1

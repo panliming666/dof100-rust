@@ -2,6 +2,10 @@
 //! Actual successful closed C4/ready then same-day active Added pulse.
 //! No generic event visibility, no daily/bouquet claim or qualifying clear,
 //! no persisted FlowerTasks03.At(day) or new store/query.
+#[path = "game_flower_daily_refusal.rs"]
+mod daily_refusal;
+pub(super) use daily_refusal::try_default_daily_refusal;
+
 use super::{Services, Session};
 use crate::{
     activity_control::ActivitySnapshot,
