@@ -1,7 +1,7 @@
 name: Original owned Pixel active trip relogin projection and next entry
 on:
   push:
-    branches: ['feat/prd-a095-pixel-active-relogin-source']
+    branches: ['feat/prd-a095-pixel-active-relogin-source-draft']
     paths:
       - 'tools/csharp-pixel-dispatch-return-source-oracle/**'
       - '.github/workflows/csharp-pixel-active-relogin-source.yml'
