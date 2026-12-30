@@ -1,0 +1,43 @@
+{
+  "Schema": 1,
+  "SourceCommit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "AssemblySha256": "05146a9e9e767a53fef809ceb43fafd24a27571b5d8a7da7b7d789a6decf98df",
+  "SourceSha256": "924eff18254963554b6e969b33353185276c6b8642b8c17223ed5a5a05eea69d",
+  "Box": 8111,
+  "Type": "`[booster]` 0",
+  "Name": "",
+  "Minimum": "1",
+  "Maximum": "",
+  "Pools": [
+    {
+      "Kind": "etc",
+      "Draws": 1,
+      "Rewards": [
+        {
+          "Item": 8107,
+          "Weight": 1000,
+          "Count": 1,
+          "Stack": 2147483647,
+          "Range": [
+            65,
+            96
+          ],
+          "Durability": 0,
+          "Contains": false
+        },
+        {
+          "Item": 8108,
+          "Weight": 1000,
+          "Count": 1,
+          "Stack": 2147483647,
+          "Range": [
+            65,
+            96
+          ],
+          "Durability": 0,
+          "Contains": false
+        }
+      ]
+    }
+  ]
+}

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
+if(args.Length==2&&args[0]=="--host"){await RandomGiftHost.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--probe"){try{RandomGiftProbe.Run(args[1]);}catch(Exception error){Console.Error.WriteLine("RANDOM_GIFT_PROBE_FAILURE type="+error.GetBaseException().GetType().Name);Console.Error.WriteLine(error);Environment.ExitCode=1;}return;}
 try{
  const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
