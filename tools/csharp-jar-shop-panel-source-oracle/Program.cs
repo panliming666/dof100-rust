@@ -12,12 +12,14 @@ using System.Text.RegularExpressions;
 
 // Original source only. A genuinely generated legal ordinary owner and real
 // local source auth/selection/ready. Actual source operator configuration is
-// changed only in this disposable fixture. Never request purchase, draw, drop or item.
+// changed only in this disposable fixture. Historical modes never request purchase.
+// Optional stale-quote mode requests only an unfunded paid nonfree slot, proving original refusal.
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original Danjin jar shop display invariant: "+stage);}
 bool revisionOnly=args.Length==2&&args[1]=="--revision-only";
-Need((args.Length==1||revisionOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool quoteOnly=args.Length==2&&args[1]=="--stale-paid-quote";
+Need((args.Length==1||revisionOnly||quoteOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -27,6 +29,15 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("jar-shop-panel-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(quoteOnly){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    string runner=Env("RUNNER_TEMP");
+    Need(Path.IsPathFullyQualified(runner)&&Directory.Exists(runner),"actual absolute private runner root");
+    string temp=Path.GetFullPath(runner);
+    Need(new DirectoryInfo(temp).LinkTarget is null&&Path.GetDirectoryName(dir)==temp&&Regex.IsMatch(Path.GetFileName(dir),"^jar-shop-panel-[A-Za-z0-9]{6}$")&&
+        new DirectoryInfo(dir).LinkTarget is null&&File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),"private direct generated receipt directory");
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -91,12 +102,15 @@ ActivityControl.Snapshot Configure(bool open){
     Console.WriteLine("CSHARP_JAR_SHOP_PANEL_STAGE:"+(open?"operator-enable":"operator-close"));
     var before=Capture();var prior=game.Activities.Read();var jar=prior.Events.Single(e=>e.Id==Event);
     // Original operator method on its own disposable file; source dates are
-    // preserved. Other optional entries off when open, initial settings on close.
-    var changes=open?prior.Events.Select(e=>e with{Enabled=e.Id==Event}).ToArray():initial.Events;
+    // preserved. Historical modes restore initial settings on close.
+    // A074 keeps every other raw flag explicitly off even when master is closed,
+    // exactly matching the independently isolated native test profile.
+    var changes=open||quoteOnly?prior.Events.Select(e=>e with{Enabled=open&&e.Id==Event}).ToArray():initial.Events;
     var next=game.Activities.Update(prior.Revision,open,changes);
     var now=next.Events.Single(e=>e.Id==Event);
     Need(next.Revision==prior.Revision+1&&next.MasterEnabled==open&&now.Enabled==open&&now.StartUtc==jar.StartUtc&&now.EndUtc==jar.EndUtc,"actual original operator settings");
     if(open)Need(next.Events.Where(e=>e.Enabled).All(e=>e.Id==Event),"only original 615 enabled");
+    if(quoteOnly)Need(next.Events.Any(e=>e.Id==2403&&!e.Enabled)&&next.Events.All(e=>e.Enabled==(open&&e.Id==Event)),"exact isolated source paid-quote raw flags");
     Need(game.Activities.VisibleEventIds().Contains(Event)==open,"actual source visibility");
     Same(before,Capture());return next;
 }
@@ -126,13 +140,85 @@ async Task Exit(Peer peer){
     while(online.ContainsKey(role.Id)&&Environment.TickCount64-retirement<5000)await Task.Delay(20);
     Need(online.Count==0,"normal owner retired");
 }
+// Optional source refusal mode never submits the free wood slot.
+void NoCoin(){
+    var row=Current().Selected!;
+    Need(FestivalRules.Jars[1] is {Id:2,Unlimited:false,Coins:2}&&
+        store.AdventureMaterials(owner).Festival.DanjinCoin==0&&
+        !CharStore.GetInventory(row).Any(i=>i.ItemId==FestivalRules.Coin),"actual ordinary owner owns no paid-jars currency");
+}
+byte[] Feedback(string message,byte kind){
+    var raw=Encoding.GetEncoding(54936).GetBytes(message);
+    return [kind,..BitConverter.GetBytes(raw.Length),..raw];
+}
+var observations=new List<object>();
+async Task RefusePaid(Peer peer,string stage,string reason,bool visible,long schedule,int day){
+    Console.WriteLine("CSHARP_JAR_SHOP_PANEL_STAGE:"+stage);
+    var actor=Current();NoCoin();
+    Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&DayNow()==day,"current genuine same-day ready role");
+    var before=Capture();
+    byte[] request=[..BitConverter.GetBytes((int)Event),..BitConverter.GetBytes(1),..BitConverter.GetBytes(1)];
+    var frames=await peer.Exchange(680,request);
+    var filtered=frames.Where(f=>Key(f,1,680)||Key(f,0,488)||Key(f,0,2134)).ToArray();
+    var message="土罐商店 · 本次未扣特制金币。"+reason;
+    Need(filtered.Length==(visible?4:3)&&Key(filtered[0],1,680)&&Key(filtered[1],0,488)&&Key(filtered[2],0,488)&&
+        filtered.All(f=>f[15]==0)&&filtered[0].AsSpan(16).SequenceEqual(new byte[]{0,19,0,0x67,2,0,0})&&
+        filtered[1].AsSpan(16).SequenceEqual(Feedback(message,2))&&filtered[2].AsSpan(16).SequenceEqual(Feedback(message,3)),
+        "exact source paid refusal ACK then two private feedback");
+    if(visible){
+        Need(Key(filtered[3],0,2134)&&filtered[3].AsSpan(16).SequenceEqual(new byte[28]),"actual source refreshed zero default panel");
+        var view=actor.JarsShown??throw new InvalidOperationException("Original refreshed own view required");
+        Need(view.Character==role.Id&&view.Day==day&&view.Schedule==schedule&&view.Revision==0&&view.Free,"exact refreshed current source quote");
+    }else Need(actor.JarsShown==null,"actual closed source request retires old quote");
+    Need(!frames.Any(f=>Key(f,0,13)||Key(f,0,14)||Key(f,0,53)||Key(f,0,99)),"no source bag/currency/mail output");
+    Need(ReferenceEquals(Current(),actor)&&DayNow()==day,"same genuine owner and service day");NoCoin();Same(before,Capture());
+    observations.Add(new{Stage=stage,Frames=filtered.Select(f=>new{Kind=f[0],Op=Op(f),Body=Convert.ToHexString(f.AsSpan(16))}).ToArray()});
+}
+void WriteQuoteReceipt(int day){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    Need(observations.Count==4&&DayNow()==day,"actual four refusals on same real day");
+    var body=JsonSerializer.SerializeToUtf8Bytes(new{Source=Pin,Native=Env("RUST_COMMIT"),Day=day,Slot=1,Cost=2,Refusals=observations});
+    Need(body.Length<=8192,"bounded public source receipt");
+    using var f=new FileStream(Path.Combine(dir,"stale-paid-quote.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+    f.Write(body);
+}
 try{
+    if(quoteOnly)Configure(false);
     using var peer=await Authenticate("closed-auth");
     await SelectClosed(peer);
     var open=Configure(true);
     await Refresh(peer,"enabled-heartbeat",true,true,open.Revision);
     int day=Current().JarsShown!.Day;
     await Refresh(peer,"same-day-heartbeat",true,false,open.Revision,day);
+    if(quoteOnly){
+        NoCoin();
+        var first=Current().JarsShown!;
+        var firstClosed=Configure(false);
+        Need(ReferenceEquals(Current().JarsShown,first),"actual previously published quote still resident before any next request");
+        await RefusePaid(peer,"closed-old-quote","商店未开启。",false,firstClosed.Revision,day);
+        var fresh=Configure(true);
+        await Refresh(peer,"reopened-fresh-heartbeat",true,true,fresh.Revision,day);
+        var oldQuote=Current().JarsShown!;
+        Configure(false);var reopened=Configure(true);
+        Need(ReferenceEquals(Current().JarsShown,oldQuote)&&oldQuote.Schedule!=reopened.Revision,"actual older published quote preserved through operator-only close/reopen");
+        await RefusePaid(peer,"reopened-stale-quote","商店状态已更新，请重新选择袖珍罐。",true,reopened.Revision,day);
+        await RefusePaid(peer,"refreshed-insufficient","需要土罐的特制金币 ×2，请检查可用数量和道具锁。",true,reopened.Revision,day);
+        await RefusePaid(peer,"refreshed-repeat","需要土罐的特制金币 ×2，请检查可用数量和道具锁。",true,reopened.Revision,day);
+        var lastClosed=Configure(false);
+        await Refresh(peer,"quote-final-closed",false,false,lastClosed.Revision,day);
+        await Exit(peer);
+        using(var freshPeer=await Authenticate("quote-fresh-auth")){
+            await SelectClosed(freshPeer);NoCoin();
+            var finalOpen=Configure(true);
+            await Refresh(freshPeer,"quote-fresh-ready",true,true,finalOpen.Revision,day);
+            var finalClose=Configure(false);
+            await Refresh(freshPeer,"quote-fresh-closed",false,false,finalClose.Revision,day);
+            await Exit(freshPeer);
+        }
+        WriteQuoteReceipt(day);
+        Console.WriteLine("CSHARP_JAR_SHOP_STALE_QUOTE_PASS actual_auth=2 paid_slot=1 cost=2 actual_C680_refusals=4 closed=1 stale=1 insufficient=2 exact_private_feedback=4 refreshed_panels=3 no_player_write=true no_draw_debit_reward=true");
+        return;
+    }
     if(revisionOnly){
         var sameActor=Current();
         var renewed=Configure(true);
