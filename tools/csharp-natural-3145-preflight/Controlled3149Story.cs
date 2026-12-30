@@ -168,7 +168,7 @@ internal static class Controlled3149Story
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
         Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
         bool captureNext3150Directory = false, bool observeNext3150Cleanup = false,
-        bool observeNext3150FirstReturn = false)
+        bool observeNext3150FirstReturn = false, bool observeNext3150Adjacent = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -454,15 +454,15 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
-                quest, area, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn)
+                quest, area, move, phase, captureNext3150Directory, observeNext3150Cleanup, observeNext3150FirstReturn, observeNext3150Adjacent)
         };
     }
 
     static async Task<object> ObserveNext3150Async(
         GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
-        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Action<string> phase,
-        bool captureDirectory, bool observeCleanup, bool observeFirstReturn)
+        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move, Action<string> phase,
+        bool captureDirectory, bool observeCleanup, bool observeFirstReturn, bool observeAdjacent)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -566,6 +566,7 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory};
 
         object? firstReturn=null;
+        object? adjacent=null;
         if(observeFirstReturn)
         {
             // Actual source first-room loading is not the target ready/clear.
@@ -584,6 +585,54 @@ internal static class Controlled3149Story
                 && active.LoadedRooms.TryGetValue((0,0),out uint firstMap)&&firstMap==76171
                 && !active.SettlementStarted&&!active.SettlementPublished&&!active.Op31Sent
                 && CharStore.GetFatigue(loaded)==CharStore.GetFatigue(entered));
+            if(observeAdjacent)
+            {
+                // Source-only one adjacent cell after the authentic current
+                // first room. Never create combat, clear or reward state.
+                var next=layout.Rooms.Single(r=>r.Id==76172);
+                var nonadjacent=layout.Rooms.Single(r=>r.Id==76173);
+                var ticks=active.DungeonEnteredAt.UtcTicks;
+                Require((next.X,next.Y)==(0,1)&&(nonadjacent.X,nonadjacent.Y)==(1,1)
+                    && StoryRouteDoors.CanMove(active,layout,next)
+                    && !StoryRouteDoors.CanMove(active,layout,nonadjacent));
+                phase("controlled-3150-nonadjacent");
+                var rejected=await step("controlled-3150-nonadjacent",45,move(nonadjacent.X,nonadjacent.Y),true);
+                Require(Reply(rejected,45,false)&&!Notice(rejected,29)
+                    && Live().Phase=="Dungeon"&&Live().MapId==76171
+                    && Live().DungeonEnteredAt.UtcTicks==ticks);
+                SameClosedHistory(Row());
+                phase("controlled-3150-adjacent");
+                var moved=await step("controlled-3150-adjacent",45,move(next.X,next.Y),true);
+                var pending=Live();
+                Require(Reply(moved,45)&&Notice(moved,29)&&pending.MapId==76172
+                    && pending.Phase=="DungeonSelect"&&pending.ActiveDungeonRoute?.Quest==Next
+                    && pending.DungeonEnteredAt.UtcTicks==ticks
+                    && !pending.SettlementStarted&&!pending.SettlementPublished&&!pending.Op31Sent
+                    && pending.LoadedRooms.TryGetValue((0,0),out uint cachedFirst)&&cachedFirst==76171
+                    && CharStore.GetFatigue(Row())==CharStore.GetFatigue(entered));
+                SameClosedHistory(Row());
+                var nextFrame=moved.Single(f=>f[0]==0&&Opcode(f)==29);
+                Require(nextFrame.Length>16&&nextFrame[15] is 0 or 1);
+                var nextBody=nextFrame[15]==1?Wire.ZlibDecompress(nextFrame[16..]):nextFrame[16..];
+                Require(nextBody.SequenceEqual(Packets.StartMap(next.Id,523124044u))
+                    && Packets.RoomMonsterCount(next.Id)==5);
+                phase("controlled-3150-second-load");
+                var secondLoaded=await step("controlled-3150-second-load",37,[],true);
+                var currentSecond=Live();
+                Require(Reply(secondLoaded,37)&&!Notice(secondLoaded,31)
+                    && !Notice(secondLoaded,34)&&!Notice(secondLoaded,35)
+                    && currentSecond.Phase=="Dungeon"&&currentSecond.MapId==76172
+                    && currentSecond.PendingRoom==null&&currentSecond.DungeonEnteredAt.UtcTicks==ticks
+                    && currentSecond.LoadedRooms.TryGetValue((0,0),out uint retained)&&retained==76171
+                    && currentSecond.LoadedRooms.TryGetValue((0,1),out uint actualSecond)&&actualSecond==76172
+                    && !currentSecond.SettlementStarted&&!currentSecond.SettlementPublished&&!currentSecond.Op31Sent);
+                var secondRow=Row();SameClosedHistory(secondRow);
+                Require(JsonNode.DeepEquals(State(secondRow),State(loaded)));
+                adjacent=new {NonadjacentZero=1,NextCell=76172,NextEnemies=5,MoveZero=1,SecondLoadZero=1,
+                    Body29Length=nextBody.Length,
+                    Body29Sha256=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(nextBody)).ToLowerInvariant(),
+                    RejectOps=PacketKeys(rejected),MoveOps=PacketKeys(moved),SecondLoadOps=PacketKeys(secondLoaded)};
+            }
             var beforeReturn=capture();
             phase("controlled-3150-incomplete-return");
             var returnedFrames=await step("controlled-3150-incomplete-return",42,[],false);
@@ -623,6 +672,11 @@ internal static class Controlled3149Story
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
             Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         Require(CharStore.RestSeconds(restored)==600);
+        if(observeAdjacent)return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
+            FirstReturn=firstReturn,Adjacent=adjacent,
+            Cleanup=new {RosterReturn=1,Reselect=1,PaidFatiguePreserved=true,NoReward=true}};
         return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,Directory=directory,
