@@ -1,7 +1,7 @@
 name: Native isolated own Pixel missing jar and no active trip refusals
 on:
   push:
-    branches: ['hold/prd-a099-a101-pixel-refusal-native']
+    branches: ['draft/prd-a099-a101-pixel-refusal-native']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/lib.rs'
