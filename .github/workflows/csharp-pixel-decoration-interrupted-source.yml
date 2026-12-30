@@ -127,7 +127,7 @@ jobs:
           if ! dotnet run --project tools/csharp-pixel-decoration-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --interrupted-placement > "$private_dir/source.log" 2>&1; then
             grep -Ex 'CSHARP_PIXEL_DECORATION_STAGE:(closed-auth|closed-entry|closed-pulse|operator-enable|enabled-prior-view|actual-entry|actual-paid-decoration|duplicate-place-denied|wrong-coordinate-remove-denied|placed-recovery-auth|placed-recovery-entry|actual-remove-no-refund|duplicate-remove-denied|fresh-enabled-auth|fresh-enabled-entry|operator-close|closed-again-pulse)' "$private_dir/source.log" | tail -8 || true
             grep -Ex 'CSHARP_PIXEL_DECORATION_CHECK:[A-Za-z0-9 -]{1,120}' "$private_dir/source.log" | tail -1 || true
-            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
             echo 'Original own Pixel decoration placement/removal failed (private log withheld)'
             exit 1
           fi
