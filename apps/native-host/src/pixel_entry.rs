@@ -6,6 +6,8 @@
 pub(crate) mod decoration;
 #[path = "pixel_entry_dispatch.rs"]
 pub(crate) mod dispatch;
+#[path = "pixel_entry_free_shop.rs"]
+pub(crate) mod free_shop;
 
 use crate::{
     festival::NativeFestivalCatalog,
