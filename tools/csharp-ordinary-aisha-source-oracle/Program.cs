@@ -58,7 +58,7 @@ try{
     var pending=new AuthPending();var stop=new CancellationTokenSource();var auth=new AuthHttpHost(store,log,pending,IPAddress.Loopback);var authLoop=auth.RunAsync(stop.Token);
     var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();var game=new GameServer(config,store,log,pending);var gameLoop=game.RunAsync(listener,stop.Token);
     var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Hidden)!.GetValue(game)!;
-    var cases=new List<object>();LessonClient? peer=null;
+    var initial=Capture();var cases=new List<object>();LessonClient? peer=null;
     bool Key(byte[] frame,byte cls,ushort op)=>frame[0]==cls&&BitConverter.ToUInt16(frame,1)==op;
     GameSession Current(string label){
         Need(online.Count==1&&online.TryGetValue(roles[label],out var session)&&session.Account==owners[label]&&session.Selected?.Id==roles[label]);
@@ -87,19 +87,19 @@ async Task<LessonClient> Join(string label){
         Need(current.Phase=="Town"&&current.Selected?.Id==original.Id&&!CharStore.IsTutorialFinished(original)&&current.BackpackInitSent);
         var route=TutorialCatalog.For(original);
         Need(route.Job==original.Job&&route.Grow==0&&!route.EventOnly&&route.Dungeon==7115);
-        var priorBag=CharStore.GetInventory(original).ToArray();var priorDone=CharStore.GetCompletedQuests(original).ToArray();
+        var before=Capture();var priorBag=CharStore.GetInventory(original).ToArray();var priorDone=CharStore.GetCompletedQuests(original).ToArray();
         int priorGold=CharStore.GetGold(original),priorCera=CharStore.GetCera(original);ulong priorExp=CharStore.GetExp(original);
         bool NoReward(byte[][] frames)=>!frames.Any(f=>Key(f,0,31)||Key(f,0,34)||Key(f,0,35)||Key(f,0,38)||Key(f,0,39)||Key(f,1,46)||Key(f,1,43));
         phase="tutorial-bootstrap";var entered=await peer!.Exchange(120,[]);
         current=Current(label);
         Need(current.Phase=="DungeonSelect"&&current.DungeonId==route.Dungeon&&current.MapId==Packets.DungeonFirstRoom(route.Dungeon)
             && entered.Any(f=>Key(f,1,16)&&f[16]==1)&&entered.Any(f=>Key(f,0,29))&&NoReward(entered));
-        phase="tutorial-load";var loaded=await peer.Exchange(37,[]);
+        var enteredState=Capture();phase="tutorial-load";var loaded=await peer.Exchange(37,[]);
         current=Current(label);
         Need(current.Phase=="Dungeon"&&current.DungeonId==route.Dungeon&&current.MapId==Packets.DungeonFirstRoom(route.Dungeon)
             && current.RoomKills.Count==0&&current.Kills==0&&current.PickedDrops.Count==0&&!current.Op31Sent&&!current.SettlementStarted&&!current.SettlementPublished
             && !CharStore.IsTutorialFinished(Row(label))&&NoReward(loaded));
-        phase="tutorial-incomplete-exit";long revision=Revision();var returned=await peer.Exchange(42,[]);
+        var loadedState=Capture();phase="tutorial-incomplete-exit";long revision=Revision();var returned=await peer.Exchange(42,[]);
         current=Current(label);var saved=Row(label);
         Need(returned.Any(f=>Key(f,1,42)&&f[16]==1)&&returned.Any(f=>Key(f,0,23))&&NoReward(returned)
             && current.Phase=="Town"&&current.Town==route.Town[0]&&current.Area==route.Town[1]
@@ -109,7 +109,7 @@ async Task<LessonClient> Join(string label){
             && CharStore.GetGold(saved)==priorGold&&CharStore.GetCera(saved)==priorCera&&CharStore.GetInventory(saved).SequenceEqual(priorBag)
             && CharStore.GetCompletedQuests(saved).SequenceEqual(priorDone)&&!CharStore.GetCompletedQuests(saved).Contains(3156u)
             && !TownResume.RegionAccessAllowed(saved,39,0));
-        cases.Add(new{Label=label+"-tutorial",ActualOriginalEntry=true,ActualIncompleteReturn=true,NoKillOrReward=true,Entered=entered,Loaded=loaded,Returned=returned,After=Capture()});
+        cases.Add(new{Label=label+"-tutorial",ActualOriginalEntry=true,ActualIncompleteReturn=true,NoKillOrReward=true,Before=before,Entered=entered,EnteredState=enteredState,Loaded=loaded,LoadedState=loadedState,Returned=returned,After=Capture()});
     }
     async Task Past(string label){
         var row=Row(label);var old=Physical();long rev=Revision();var physicalBefore=JsonSerializer.SerializeToElement(Capture());
@@ -130,7 +130,7 @@ async Task<LessonClient> Join(string label){
         for(int i=0;i<oldRows.Length;i++)
             if(JsonSerializer.Deserialize<CharRow>(oldRows[i])!.Id!=row.Id)Need(oldRows[i]==newRows[i]);
         Need(plan.All(id=>CharStore.GetCompletedQuests(saved).Contains(id)));
-        cases.Add(new{Label=label+"-past",Plan3156=true,Preview=preview,Clear=clear,After=Capture()});
+        cases.Add(new{Label=label+"-past",Plan3156=true,Before=physicalBefore,Preview=preview,Clear=clear,After=Capture()});
     }
     async Task Area(string label,uint town,byte area,ushort x,ushort y){
         phase="travel-source-gate";var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
@@ -202,7 +202,7 @@ async Task<LessonClient> Join(string label){
         phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
         await TutorialReturn("LOW");phase="past-low";await Past("LOW");
         phase="low-level";await Plaza("LOW");phase="low-level";await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
-        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
+        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owners=owners,Initial=initial,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
     }
     finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
     Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
