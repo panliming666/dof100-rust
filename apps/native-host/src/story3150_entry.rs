@@ -1,8 +1,8 @@
-//! Source-proven first two cells of the ordinary 3150 story only.
+//! Source-proven first three cells and second-room events of 3150 only.
 //! Historical receipts are observed for unchanged state; no live receipt,
-//! combat, reward, or settlement authority is constructed by this module.
+//! reward or settlement authority is constructed by this module.
 //! The source-proven first load and ordinary incomplete return are separate
-//! from entry; only the original adjacent first-to-second move is supported.
+//! from entry; only the original first→second→third edges are supported.
 use crate::{
     ordinary3_entry::Ordinary3Layout,
     room_loading::{RoomGroundDrop, RoomRuntime},
@@ -110,6 +110,25 @@ fn second_room_body() -> Result<Vec<u8>, StoreError> {
             (408, 7, 15, 0, 0, 255),
         ],
         enemies: vec![404, 405, 406, 407, 408],
+    })
+}
+
+// Fixed fd72 original third-cell N29 proven by source run 52681998607.
+// These actors are presentation-only; no third-cell combat is admitted.
+fn third_room_body() -> Result<Vec<u8>, StoreError> {
+    serialize_room(&FirstRoom {
+        id: 76173,
+        x: 1,
+        y: 1,
+        monsters: vec![
+            (409, 13, 15, 0, 0, 255),
+            (410, 11, 15, 0, 0, 255),
+            (411, 11, 15, 0, 0, 255),
+            (412, 11, 15, 0, 0, 255),
+            (413, 13, 15, 0, 0, 255),
+            (414, 11, 15, 0, 0, 255),
+        ],
+        enemies: vec![409, 410, 411, 412, 413, 414],
     })
 }
 
@@ -353,7 +372,10 @@ fn cell_scope(
         || !first_slice_active(runtime)
         || runtime.dungeon_difficulty != 0
         || runtime.accepted_quests.as_slice() != [3150]
-        || !matches!((runtime.map_id, runtime.room), (76171, 0) | (76172, 1))
+        || !matches!(
+            (runtime.map_id, runtime.room),
+            (76171, 0) | (76172, 1) | (76173, 2)
+        )
         || runtime.active_dungeon_route.as_ref()
             != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
         || !runtime.material_run_paid
@@ -400,9 +422,11 @@ fn cell_scope(
     }
     const FIRST: [u32; 3] = [0, 0, 76171];
     const SECOND: [u32; 3] = [0, 1, 76172];
+    const THIRD: [u32; 3] = [1, 1, 76173];
     let (cell, prior, loaded): (_, &[[u32; 3]], &[[u32; 3]]) = match runtime.map_id {
         76171 => (FIRST, &[], &[FIRST]),
         76172 => (SECOND, &[FIRST], &[FIRST, SECOND]),
+        76173 => (THIRD, &[FIRST, SECOND], &[FIRST, SECOND, THIRD]),
         _ => return Ok(false),
     };
     let pending = runtime.phase == "DungeonSelect"
@@ -416,7 +440,7 @@ fn cell_scope(
     Ok(ready || !require_loaded && pending)
 }
 
-// Nonserialized observation of the *actual successful* single event.
+// Nonserialized observation of the *actual successful* second-room events.
 // A report, static room metadata or a serialized kill flag cannot create it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifiedStory3150Event {
@@ -426,15 +450,30 @@ pub struct VerifiedStory3150Event {
     revision: i64,
     entered: i64,
     ground: BTreeMap<u32, RoomGroundDrop>,
+    actors: BTreeSet<u32>,
 }
 
-fn one_event_shape(runtime: &RoomRuntime) -> bool {
-    runtime.map_id == 76172
-        && runtime.kills == 1
-        && runtime.room_kills == BTreeSet::from([404])
+pub(super) fn second_room_actor(actor: u32) -> bool {
+    matches!(actor, 404..=408)
+}
+
+// Actual source kill set and retained ground from this one second cell.
+// Moving into the third clears RoomKills, not KilledByMap or GroundDrops.
+fn second_event_shape(runtime: &RoomRuntime) -> bool {
+    let Some(actors) = runtime.killed_by_map.get(&76172) else {
+        return false;
+    };
+    matches!(runtime.map_id, 76172 | 76173)
+        && !actors.is_empty()
+        && actors.iter().all(|&actor| second_room_actor(actor))
+        && usize::try_from(runtime.kills).ok() == Some(actors.len())
         && runtime.killed_by_map.len() == 1
-        && runtime.killed_by_map.get(&76172) == Some(&runtime.room_kills)
-        && runtime.ground_drops.len() <= 9
+        && (if runtime.map_id == 76172 {
+            &runtime.room_kills == actors
+        } else {
+            runtime.room_kills.is_empty()
+        })
+        && runtime.ground_drops.len() <= 9 * actors.len()
         && runtime
             .ground_drops
             .iter()
@@ -470,16 +509,18 @@ fn committed_event_scope(
     runtime: &RoomRuntime,
     now: i64,
     current_owner: bool,
+    require_loaded: bool,
 ) -> Result<bool, StoreError> {
     let Some(proof) = runtime.story3150_event.as_ref() else {
         return Ok(false);
     };
-    Ok(one_event_shape(runtime)
+    Ok(second_event_shape(runtime)
+        && runtime.killed_by_map.get(&76172) == Some(&proof.actors)
         && proof.row == serde_json::to_value(row).map_err(|_| invalid())?
         && proof.entered == runtime.dungeon_entered_at_ticks
         && same_event_revision(snapshot.revision, proof.revision)
         && proof.ground == runtime.ground_drops
-        && cell_scope(snapshot, row, runtime, current_owner, now, true)?)
+        && cell_scope(snapshot, row, runtime, current_owner, now, require_loaded)?)
 }
 
 // An ordinary first wear must not enter the unproven break/auto-repair path.
@@ -528,21 +569,44 @@ pub(super) fn event_request_scope(
     now: i64,
     current_owner: bool,
 ) -> Result<bool, StoreError> {
-    if body.len() != 38
-        || body[4..].iter().any(|&b| b != 0)
-        || u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?) != 404
-        || runtime.map_id != 76172
-    {
+    if body.len() != 38 || body[4..].iter().any(|&b| b != 0) || runtime.map_id != 76172 {
         return Ok(false);
     }
-    if committed_event_scope(snapshot, row, runtime, now, current_owner)? {
+    let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
+    if !second_room_actor(actor) {
+        return Ok(false);
+    }
+    let observed = committed_event_scope(snapshot, row, runtime, now, current_owner, true)?;
+    if observed && runtime.room_kills.contains(&actor) {
         return Ok(true);
     }
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
-    Ok(row.level < 17
-        && !premium.active(84, now)
-        && first_room_scope(snapshot, row, runtime, current_owner, now, true)?
-        && safe_wear(row, now)?)
+    Ok((if observed {
+        row.level < 70
+    } else {
+        row.level < 17
+    }) && !premium.active(84, now)
+        && (observed || first_room_scope(snapshot, row, runtime, current_owner, now, true)?)
+        && (observed || safe_wear(row, now)?))
+}
+
+/// Duplicate recognition is bound to the durable current witness. Its replay
+/// has no modifier/provider effects; a new actor must recheck those guards.
+pub(super) fn observed_duplicate(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    now: i64,
+    current_owner: bool,
+) -> Result<bool, StoreError> {
+    Ok(body.len() == 38
+        && body[4..].iter().all(|&b| b == 0)
+        && runtime.map_id == 76172
+        && runtime.room_kills.contains(&u32::from_le_bytes(
+            body[..4].try_into().map_err(|_| invalid())?,
+        ))
+        && committed_event_scope(snapshot, row, runtime, now, current_owner, true)?)
 }
 
 /// The only creator is the successful existing source XP/wear commit chain.
@@ -557,11 +621,19 @@ pub(super) fn record_event_after_commit(
     runtime: &mut RoomRuntime,
     now: i64,
 ) -> Result<(), StoreError> {
-    if !first_room_scope(before, old, original, true, now, true)?
+    let prior = committed_event_scope(before, old, original, now, true, true)?;
+    if !(prior || first_room_scope(before, old, original, true, now, true)?)
         || original.map_id != 76172
+        || runtime.map_id != 76172
         || runtime.dungeon_entered_at_ticks != original.dungeon_entered_at_ticks
-        || runtime.story3150_event.is_some()
-        || !one_event_shape(runtime)
+        || runtime.story3150_event != original.story3150_event
+        || !second_event_shape(runtime)
+        || !original.room_kills.is_subset(&runtime.room_kills)
+        || runtime.room_kills.len() != original.room_kills.len() + 1
+        || !original
+            .ground_drops
+            .iter()
+            .all(|(key, drop)| runtime.ground_drops.get(key) == Some(drop))
         || !cell_scope(after, row, runtime, true, now, true)?
         || before.account.id != after.account.id
         || before.account.created != after.account.created
@@ -602,7 +674,7 @@ pub(super) fn record_event_after_commit(
     }
     let growth = changed.iter().any(|k| k.as_str() != "durability");
     let wear = changed.iter().any(|k| k.as_str() == "durability");
-    if after.revision - before.revision != i64::from(growth) + i64::from(wear) {
+    if (prior && wear) || after.revision - before.revision != i64::from(growth) + i64::from(wear) {
         return Err(invalid());
     }
     runtime.story3150_event = Some(VerifiedStory3150Event {
@@ -610,6 +682,7 @@ pub(super) fn record_event_after_commit(
         revision: after.revision,
         entered: runtime.dungeon_entered_at_ticks,
         ground: runtime.ground_drops.clone(),
+        actors: runtime.room_kills.clone(),
     });
     Ok(())
 }
@@ -623,7 +696,31 @@ pub(super) fn retreat_scope(
 ) -> Result<bool, StoreError> {
     Ok(
         first_room_scope(snapshot, row, runtime, current_owner, now, true)?
-            || committed_event_scope(snapshot, row, runtime, now, current_owner)?,
+            || committed_event_scope(snapshot, row, runtime, now, current_owner, true)?,
+    )
+}
+
+/// The current owner may load a pending first/second/third cell. A third
+/// cell with events retains the exact same earlier nonserialized proof.
+pub(super) fn loading_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    now: i64,
+    require_loaded: bool,
+) -> Result<bool, StoreError> {
+    Ok(
+        first_room_scope(snapshot, row, runtime, current_owner, now, require_loaded)?
+            || (runtime.map_id == 76173
+                && committed_event_scope(
+                    snapshot,
+                    row,
+                    runtime,
+                    now,
+                    current_owner,
+                    require_loaded,
+                )?),
     )
 }
 
@@ -648,23 +745,28 @@ pub(super) fn plan_move(
         body: if accepted { vec![1] } else { vec![0, 20, 0] },
         compressed: false,
     };
-    if !first_room_scope(snapshot, row, runtime, current_owner, now, true)?
-        || runtime.map_id != 76171
-        || body.len() != 64
-        || body[10] != 0
-        || body[..2] != [0, 1]
-    {
+    let source_current = first_room_scope(snapshot, row, runtime, current_owner, now, true)?
+        || committed_event_scope(snapshot, row, runtime, now, current_owner, true)?;
+    let destination = match (runtime.map_id, body.get(..2)) {
+        (76171, Some([0, 1])) => Some((76172, 1, second_room_body()?)),
+        (76172, Some([1, 1])) => Some((76173, 2, third_room_body()?)),
+        _ => None,
+    };
+    // Original 3150 does not require full clear to move. The current proof
+    // only ties existing committed events to this owner; zero is valid too.
+    if !source_current || body.len() != 64 || body[10] != 0 || destination.is_none() {
         out.packets.push(reply(false));
         return Ok(out);
     }
+    let (map_id, room, map_body) = destination.ok_or_else(invalid)?;
     let next = &mut out.runtime;
-    next.map_id = 76172;
-    next.room = 1;
+    next.map_id = map_id;
+    next.room = room;
     next.room_kills.clear();
     next.phase = "DungeonSelect".into();
     next.room_load = true;
-    let map = crate::ordinary3_room::visit(next, second_room_body()?);
-    if !first_room_scope(snapshot, row, next, current_owner, now, false)? {
+    let map = crate::ordinary3_room::visit(next, map_body);
+    if !loading_scope(snapshot, row, next, current_owner, now, false)? {
         return Err(invalid());
     }
     out.packets.push(reply(true));
@@ -736,6 +838,22 @@ mod tests {
         for op in [16, 37, 42, 45, 4, 7] {
             assert!(!downstream_blocked(op));
         }
+    }
+
+    #[test]
+    fn source_current_actor_set_excludes_third_room_and_unknowns() {
+        assert!((404..=408).all(second_room_actor));
+        for actor in [0, 403, 409, 414, u32::MAX] {
+            assert!(!second_room_actor(actor));
+        }
+        let bad = RoomRuntime {
+            map_id: 76173,
+            kills: 1,
+            room_kills: BTreeSet::from([409]),
+            killed_by_map: BTreeMap::from([(76173, BTreeSet::from([409]))]),
+            ..Default::default()
+        };
+        assert!(!second_event_shape(&bad));
     }
 
     #[test]

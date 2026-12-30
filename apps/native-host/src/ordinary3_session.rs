@@ -752,7 +752,7 @@ fn one_event_partial_wear_failure_is_not_complete() {
 }
 
 // Original C39's progress-only owner N1337; never run the mutable
-// shared full-dispatch suffix for this verified one-event slice.
+// shared full-dispatch suffix for these verified second-cell events.
 fn story3150_progress_only(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -765,7 +765,7 @@ fn story3150_progress_only(
     if cache.owner != row.id
         || row.id != before.id
         || row.account_id != before.account_id
-        || row.level != before.level
+        || row.level >= 70
         || cache.day != crate::journey::service_day(now)?
         || (context.arad_refresh_at > 0 && now >= context.arad_refresh_at)
     {
