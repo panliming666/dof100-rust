@@ -57,6 +57,8 @@ mod flower_default_delivery;
 pub(crate) mod forest_first_display_delivery;
 #[path = "game_forest_title.rs"]
 mod forest_title_delivery;
+#[path = "game_fruit_welfare_first.rs"]
+pub(crate) mod fruit_welfare_first_delivery;
 #[path = "game_golden_capsule.rs"]
 mod golden_capsule_delivery;
 #[path = "game_growth_equip_ticket.rs"]
@@ -71,8 +73,6 @@ mod guild_creation_delivery;
 mod guild_hall_delivery;
 #[path = "game_honey_first.rs"]
 mod honey_first_delivery;
-#[path = "game_fruit_welfare_first.rs"]
-pub(crate) mod fruit_welfare_first_delivery;
 #[path = "game_jar_contract.rs"]
 mod jar_contract_delivery;
 #[path = "game_jar_free_wood.rs"]
@@ -3449,7 +3449,9 @@ fn try_staged_selection(
             session
                 .jar_free_wood
                 .completed_selection(row.id, wood_profile.as_ref().cloned());
-            session.fruit_welfare.completed_selection(row.id, fruit_profile.as_ref().cloned());
+            session
+                .fruit_welfare
+                .completed_selection(row.id, fruit_profile.as_ref().cloned());
         }
         cache_selected_resume_view(session, &result.state.snapshot);
         session.options_sent = true;
@@ -10357,7 +10359,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .jar_free_wood
                             .completed_selection(row.id, wood_profile);
-                        session.fruit_welfare.completed_selection(row.id, fruit_profile);
+                        session
+                            .fruit_welfare
+                            .completed_selection(row.id, fruit_profile);
                     }
                     session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
@@ -13216,12 +13220,28 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         } else {
                             false
                         };
-                    let fruit_handled = if packet.key.class == 1 && packet.body == [0u8;16] && activity_current && !panda_delivery::shown(&session) && !pixel_handled && !forest_handled && session.fruit_welfare.tracking() {
+                    let fruit_handled = if packet.key.class == 1
+                        && packet.body == [0u8; 16]
+                        && activity_current
+                        && !panda_delivery::shown(&session)
+                        && !pixel_handled
+                        && !forest_handled
+                        && session.fruit_welfare.tracking()
+                    {
                         let mut fruit = std::mem::take(&mut session.fruit_welfare);
-                        let result = fruit_welfare_first_delivery::publish_actual_pulse(&mut writer, &mut session, services, &mut fruit, &packet.body, &heartbeat_ack);
+                        let result = fruit_welfare_first_delivery::publish_actual_pulse(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &mut fruit,
+                            &packet.body,
+                            &heartbeat_ack,
+                        );
                         session.fruit_welfare = fruit;
                         result?
-                    } else { false };
+                    } else {
+                        false
+                    };
                     let portal_handled = if activity_current
                         && !panda_delivery::shown(&session)
                         && !pixel_handled
@@ -13347,9 +13367,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         honey_first_delivery::observe_ready(&session, services, &mut honey);
                     session.honey_first = honey;
                     result?;
-                    if packet.key.class == 1 && packet.body == [0u8;16] && heartbeat_ack == [1u8,0,0,0,0] {
+                    if packet.key.class == 1
+                        && packet.body == [0u8; 16]
+                        && heartbeat_ack == [1u8, 0, 0, 0, 0]
+                    {
                         let mut fruit = std::mem::take(&mut session.fruit_welfare);
-                        fruit_welfare_first_delivery::observe_closed_ready(&session, services, &mut fruit);
+                        fruit_welfare_first_delivery::observe_closed_ready(
+                            &session, services, &mut fruit,
+                        );
                         session.fruit_welfare = fruit;
                     }
                     let mut flower = std::mem::take(&mut session.flower_default);

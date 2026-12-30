@@ -65,8 +65,11 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     };
     session.honey_first.observe_profile(honey_profile.as_ref());
     if session.fruit_welfare.tracking() {
-        let fruit_profile = super::fruit_welfare_first_delivery::capture_profile(services).filter(|p|p.matches_view(&view));
-        session.fruit_welfare.observe_profile(fruit_profile.as_ref());
+        let fruit_profile = super::fruit_welfare_first_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .fruit_welfare
+            .observe_profile(fruit_profile.as_ref());
     }
     let jar_quote_profile =
         if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {

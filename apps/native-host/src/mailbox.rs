@@ -452,13 +452,22 @@ fn prepare_mail_inner(
         // Only the temporary support clone changes; no C95 or durable mutation.
         if let Some(raw_owner) = saved_festival {
             let defaults = catalog.normalize_account(None)?;
-            if raw_owner.get("WelfareTime").is_some_and(|v|v != &defaults["WelfareTime"])
-                || raw_owner.get("FruitTime03").is_some_and(|v|v != &defaults["FruitTime03"])
+            if raw_owner
+                .get("WelfareTime")
+                .is_some_and(|v| v != &defaults["WelfareTime"])
+                || raw_owner
+                    .get("FruitTime03")
+                    .is_some_and(|v| v != &defaults["FruitTime03"])
             {
                 let day = crate::journey::service_day(now)?;
-                if raw_owner != &festival || !document.is_some_and(|original| {
-                    original == &doc && crate::fruit_welfare_first::exact_first_archive(row, original, day, now)
-                }) {
+                if raw_owner != &festival
+                    || !document.is_some_and(|original| {
+                        original == &doc
+                            && crate::fruit_welfare_first::exact_first_archive(
+                                row, original, day, now,
+                            )
+                    })
+                {
                     return Err(invalid());
                 }
                 support["WelfareTime"] = defaults["WelfareTime"].clone();

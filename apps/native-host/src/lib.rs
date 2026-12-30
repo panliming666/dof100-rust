@@ -103,6 +103,7 @@ mod forest_first_display;
 mod forest_first_display_profile;
 pub mod forest_title_bead;
 mod forge_zero;
+mod fruit_welfare_first;
 pub mod game;
 #[cfg(test)]
 mod game_emblem_ordinary_proof;
@@ -132,7 +133,6 @@ pub mod inventory;
 pub mod item_options_source_read;
 pub mod jar_contract;
 mod jar_free_wood;
-mod fruit_welfare_first;
 mod jar_progress_panel;
 mod jar_shop_display;
 mod jar_shop_quote_refusal;
