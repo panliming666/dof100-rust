@@ -1,7 +1,7 @@
 name: Original and native isolated current-owner default Jewel wrong-town refusal
 on:
   push:
-    branches: ['hold/prd-a123-jewel-wrong-town-native']
+    branches: ['draft/prd-a123-jewel-wrong-town-live']
     paths:
       - 'tools/csharp-jewel-default-pulse-source-oracle/**'
       - 'apps/native-host/src/jewel_default_panel.rs'
