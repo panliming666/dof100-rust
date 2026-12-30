@@ -194,6 +194,10 @@ byte[] AckBody(byte[][] frames,ushort op){
 byte[] MailRequest(ulong claim)=>[..BitConverter.GetBytes(1u),..BitConverter.GetBytes(claim)];
 byte[] MailAck(ulong claim,ulong mail)=>[1,..BitConverter.GetBytes(1u),..BitConverter.GetBytes(mail),..BitConverter.GetBytes(claim),0,0,0,0];
 byte[] Use(ushort slot,uint item)=>[..BitConverter.GetBytes(slot),..BitConverter.GetBytes(123u),..BitConverter.GetBytes(item)];
+byte[] UseRejected(byte[] request){
+    Need(request.Length==10,"exact original compact use request");
+    return [0,20,0,0,..request.AsSpan(2)];
+}
 byte[] Open(ushort slot)=>[..BitConverter.GetBytes(slot),..BitConverter.GetBytes(1u)];
 JsonNode RoleImage(JsonNode image){
     var rows=image["Characters"]!.AsArray();Need(rows.Count==1,"only one actual generated ordinary role");
@@ -257,8 +261,9 @@ try{
     var repeatMail=await peer.Exchange(95,MailRequest(visible.Claim));
     Need(AckBody(repeatMail,95).SequenceEqual(new byte[]{1,0,0,0,0})&&JsonNode.DeepEquals(held,Capture()),"duplicate original attachment no new gift");
     Console.WriteLine("CSHARP_ASSAULT_HELD_GIFT_STAGE:direct-use-refusal");
-    var wrongUse=await peer.Exchange(44,Use(slot,490024725));
-    Need(AckBody(wrongUse,44).SequenceEqual(new byte[]{0,20,0}),"actual source direct use refusal");
+    var wrongRequest=Use(slot,490024725);
+    var wrongUse=await peer.Exchange(44,wrongRequest);
+    Need(AckBody(wrongUse,44).SequenceEqual(UseRejected(wrongRequest)),"actual source direct use refusal");
     NoBagFeedback(wrongUse);Same(held,Capture());
     Configure(false,role);await peer.Exchange(1715,new byte[16]);
     var closed=await peer.Exchange(160,Open(slot));
@@ -293,8 +298,9 @@ try{
     Same(JsonNode.Parse(passive.StateJson)!,JsonNode.Parse(potionRole.StateJson)!);
     Need(Current(role).AssaultPotionClears==0,"no actual potion effect");
     var heldPotion=CharStore.GetInventory(potionRole).Single(i=>i.ItemId==490024726&&i.Count==1);
-    var wrongClass=await peer.Exchange(44,Use((ushort)heldPotion.Slot,490024726));
-    Need(AckBody(wrongClass,44).SequenceEqual(new byte[]{0,20,0})&&Current(role).AssaultPotionClears==0,"actual original non-Assault role denied potion use");
+    var wrongClassRequest=Use((ushort)heldPotion.Slot,490024726);
+    var wrongClass=await peer.Exchange(44,wrongClassRequest);
+    Need(AckBody(wrongClass,44).SequenceEqual(UseRejected(wrongClassRequest))&&Current(role).AssaultPotionClears==0,"actual original non-Assault role denied potion use");
     NoBagFeedback(wrongClass);Same(potion,Capture());
     var repeatOpen=await peer.Exchange(160,Open(slot));
     Need(AckBody(repeatOpen,160).SequenceEqual(Packets.CeraPackageFailed510(4)),"actual old box request rejected");
