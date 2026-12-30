@@ -234,6 +234,23 @@ fn local_operating_profile_read() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn local_client_view_read() -> Result<(), Box<dyn Error>> {
+    let config = local_database_config()
+        .map_err(|_| "native client view read: invalid local database configuration")?;
+    let store = NativeMysqlStore::open(config)
+        .map_err(|_| "native client view read: selected local database unavailable")?;
+    let view = store
+        .read_client_view_settings()
+        .map_err(|error| match error {
+            StoreError::InvalidRecord => "native client view read: malformed settings",
+            _ => "native client view read: selected local database unavailable",
+        })?;
+    let response =
+        serde_json::to_string(&view).map_err(|_| "native client view read: malformed settings")?;
+    println!("{response}");
+    Ok(())
+}
+
 fn local_storage_check() -> Result<(), Box<dyn Error>> {
     local_storage_target().map_err(|_| "native storage check: invalid local target")?;
     println!("Native storage configuration: ok (local 100 edition MySQL target; no connection)");
@@ -385,6 +402,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         [command] if command == "--read-operating-profile" => {
             return local_operating_profile_read();
+        }
+        [command] if command == "client-view-read" || command == "--client-view-read" => {
+            return local_client_view_read();
         }
         [command] if command == "--initialize-db" || command == "initialize-db" => {
             return local_initialize_database();
