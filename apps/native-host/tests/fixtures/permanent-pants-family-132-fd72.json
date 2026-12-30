@@ -1,0 +1,2796 @@
+{
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blob_ids": {
+    "CashShopCatalog.cs": "894dd655b8cf18c6de77276e1e83b88f58f05e6f",
+    "avatar-option-rules.json": "3fe5187db0d42c68add3104f27480f9b747afb01",
+    "avatar-model-jobs.json.gz": "9b8813adc2bd914e85fbde083b0aceed80b570d3",
+    "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
+    "AvatarOptionRules.cs": "880c0452132d4ccf44723e378e9a8a35d4bfbd82",
+    "GiftCatalog.cs": "e0916ed72d44dc7a85c616514237e9dbe4743c48",
+    "NativeCashCart.cs": "f0bb794eb53357ff9485e267f5a3a88a50d7fd75",
+    "GameServer.CashCart.cs": "1cdcf2c984e8d8d5f48db4654eb21ff42758da93",
+    "GameServer.cs": "de4cea8fa043b27da61222537c6a95024a78d05a",
+    "CharStore.BagReceipts.cs": "ff372ddf4cde3a9c748c4bdb9aa696ff047b1918",
+    "CharStore.AppearanceShop.cs": "43582d86403995c17e6e942e91437da8834fc052",
+    "Packets.cs": "dc9d839474025f6e1ba04986c0215c1ce7ea3185"
+  },
+  "family": [
+    {
+      "product": 145002,
+      "item": 41089,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145005,
+      "item": 41090,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145008,
+      "item": 41091,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145011,
+      "item": 41092,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145014,
+      "item": 41093,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145017,
+      "item": 41094,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145020,
+      "item": 41095,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145023,
+      "item": 41096,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145026,
+      "item": 41100,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145029,
+      "item": 41101,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145032,
+      "item": 41102,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145035,
+      "item": 41103,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145086,
+      "item": 41108,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145089,
+      "item": 41109,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145092,
+      "item": 41110,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145095,
+      "item": 41111,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145110,
+      "item": 41120,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145113,
+      "item": 41121,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145116,
+      "item": 41122,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145119,
+      "item": 41123,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145134,
+      "item": 41116,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145137,
+      "item": 41117,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145140,
+      "item": 41118,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145143,
+      "item": 41119,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145158,
+      "item": 41124,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145161,
+      "item": 41125,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145164,
+      "item": 41126,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145167,
+      "item": 41127,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145182,
+      "item": 41112,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145185,
+      "item": 41113,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145188,
+      "item": 41114,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145191,
+      "item": 41115,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145206,
+      "item": 41134,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145209,
+      "item": 41135,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145212,
+      "item": 41136,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145215,
+      "item": 41137,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145230,
+      "item": 41138,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145233,
+      "item": 41139,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145236,
+      "item": 41140,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145239,
+      "item": 41141,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145254,
+      "item": 41153,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145257,
+      "item": 41154,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145260,
+      "item": 41155,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145263,
+      "item": 41156,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145290,
+      "item": 41142,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145293,
+      "item": 41143,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145296,
+      "item": 41144,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145299,
+      "item": 41145,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145314,
+      "item": 41129,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145317,
+      "item": 41130,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145320,
+      "item": 41131,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145323,
+      "item": 41132,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145326,
+      "item": 2684642,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145329,
+      "item": 2684643,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145332,
+      "item": 2684644,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145335,
+      "item": 2684645,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145362,
+      "item": 41176,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145365,
+      "item": 41177,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145368,
+      "item": 41178,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145371,
+      "item": 41179,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145374,
+      "item": 41168,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145377,
+      "item": 41169,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145380,
+      "item": 41170,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145383,
+      "item": 41171,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145410,
+      "item": 41207,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145413,
+      "item": 41208,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145416,
+      "item": 2684662,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145419,
+      "item": 41210,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145422,
+      "item": 41184,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145425,
+      "item": 41185,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145428,
+      "item": 41186,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145431,
+      "item": 41187,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145446,
+      "item": 41191,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145449,
+      "item": 41192,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145452,
+      "item": 41193,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145455,
+      "item": 41194,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145470,
+      "item": 41213,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145473,
+      "item": 41214,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145476,
+      "item": 41215,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145479,
+      "item": 41216,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145482,
+      "item": 41228,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145485,
+      "item": 41229,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145488,
+      "item": 41230,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145491,
+      "item": 41231,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145506,
+      "item": 41238,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145509,
+      "item": 41239,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145512,
+      "item": 41240,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145515,
+      "item": 41241,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145530,
+      "item": 41247,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145533,
+      "item": 41248,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145536,
+      "item": 41249,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145539,
+      "item": 41250,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145554,
+      "item": 2684697,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145557,
+      "item": 2684698,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145560,
+      "item": 2684699,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145563,
+      "item": 2684700,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145566,
+      "item": 2684701,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145569,
+      "item": 2684702,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145572,
+      "item": 2684703,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145575,
+      "item": 2684704,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145590,
+      "item": 2684723,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145593,
+      "item": 2684724,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145596,
+      "item": 2684725,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145599,
+      "item": 2684726,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145614,
+      "item": 2684737,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145617,
+      "item": 2684738,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145620,
+      "item": 2684739,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145623,
+      "item": 2684740,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145638,
+      "item": 2684754,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145641,
+      "item": 2684755,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145644,
+      "item": 2684756,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145647,
+      "item": 2684757,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145650,
+      "item": 101510859,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145653,
+      "item": 101510860,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145656,
+      "item": 101510861,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145659,
+      "item": 101510862,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145674,
+      "item": 101510890,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145677,
+      "item": 101510891,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145680,
+      "item": 101510892,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145683,
+      "item": 101510893,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145698,
+      "item": 101510907,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145701,
+      "item": 101510908,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145704,
+      "item": 101510909,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145707,
+      "item": 101510910,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145722,
+      "item": 101511020,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145725,
+      "item": 101511019,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145728,
+      "item": 101511018,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145731,
+      "item": 101511017,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145734,
+      "item": 401510071,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145737,
+      "item": 401510072,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145740,
+      "item": 401510073,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    },
+    {
+      "product": 145743,
+      "item": 401510074,
+      "price_cera": 6500,
+      "period": 3,
+      "quantity": 1,
+      "jobs": [
+        0,
+        9
+      ],
+      "options": [
+        0,
+        1,
+        2
+      ],
+      "native_model_job_mask": 513,
+      "equipment_kind": "[pants avatar]",
+      "worn_kind_index": 4,
+      "ordinary_offer_overlap": false,
+      "package_commodity": false
+    }
+  ],
+  "family_count": 132,
+  "excluded_original_timed_product_count": 264,
+  "cart_scope": "ordinary plain current-Town one-line purchase, no special/mixed/timed products",
+  "fixture_scope": "source metadata only; not application/transport/SQL verification",
+  "test_plan": "792 pure combinations; two separate disposable synthetic owner cases of 66 paid pants each, independently preexisting 429000 Cera wallets; no capacity extension"
+}
