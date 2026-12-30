@@ -36,6 +36,9 @@ pub struct JourneySchedule {
     /// Isolated original 4182 first same-day own fact/default panel only.
     pub(crate) world_tree_isolated_active: bool,
     pub(crate) world_tree_isolated_closed: bool,
+    /// Explicit isolated original 601 current-owner default entry only.
+    pub(crate) pixel_isolated_active: bool,
+    pub(crate) pixel_isolated_closed: bool,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -157,6 +160,18 @@ impl JourneySchedule {
                     })
                     && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
                     && snapshot.events.iter().all(|e| !e.enabled || e.id == 4182),
+                pixel_isolated_active: snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 601 && e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled || e.id == 601),
+                pixel_isolated_closed: !snapshot.master_enabled
+                    && snapshot.events.iter().any(|e| {
+                        e.id == 601 && !e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
+                    })
+                    && snapshot.events.iter().any(|e| e.id == 2403 && !e.enabled)
+                    && snapshot.events.iter().all(|e| !e.enabled),
                 world_tree_isolated_closed: !snapshot.master_enabled
                     && snapshot.events.iter().any(|e| {
                         e.id == 4182 && !e.enabled && e.start_utc.is_none() && e.end_utc.is_none()
@@ -233,6 +248,8 @@ impl JourneySchedule {
             growth_refusal_profile: crate::growth_gate_denial::RefusalProfile::Unsupported,
             world_tree_isolated_active: false,
             world_tree_isolated_closed: false,
+            pixel_isolated_active: false,
+            pixel_isolated_closed: false,
         })
     }
     pub(crate) fn weekly_mission_profile(
@@ -255,12 +272,16 @@ impl JourneySchedule {
     /// A read-only account-specific roster view never enables the generic
     /// activity packet or an unimplemented selected-character action.
     pub(crate) fn visibility_for_roster(&self, owned: bool) -> std::io::Result<Vec<u8>> {
-        self.visibility_with(owned, false)
+        self.visibility_with(owned, false, false)
     }
     pub(crate) fn panda_visibility(&self) -> std::io::Result<Vec<u8>> {
-        self.visibility_with(false, self.panda_first_chance)
+        self.visibility_with(false, self.panda_first_chance, false)
     }
-    fn visibility_with(&self, owned: bool, panda: bool) -> std::io::Result<Vec<u8>> {
+    /// Only the dedicated actual current-owner Pixel selected/ready caller.
+    pub(crate) fn pixel_visibility(&self) -> std::io::Result<Vec<u8>> {
+        self.visibility_with(false, false, self.pixel_isolated_active)
+    }
+    fn visibility_with(&self, owned: bool, panda: bool, pixel: bool) -> std::io::Result<Vec<u8>> {
         let mut ids = vec![414u16, 462, 482, 2449];
         if self.enabled {
             ids.extend([312, 389]);
@@ -276,6 +297,9 @@ impl JourneySchedule {
         }
         if panda {
             ids.push(2637);
+        }
+        if pixel {
+            ids.push(601);
         }
         ids.sort_unstable();
         let mut raw = Vec::new();
@@ -508,6 +532,54 @@ mod world_tree_isolated_profile_tests {
             profile(true, vec![tree(false), dust(false)]),
         ] {
             assert!(!denied.world_tree_isolated_active && !denied.world_tree_isolated_closed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod pixel_isolated_profile_tests {
+    use super::*;
+    use serde_json::{Value, json};
+    fn profile(master: bool, events: Vec<Value>) -> JourneySchedule {
+        JourneySchedule::from_shared_json(
+            &json!({"Revision":1,"MasterEnabled":master,"Events":events}).to_string(),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn pixel_metadata_isolated_only_and_not_generic_visibility() {
+        let pixel = |enabled| json!({"Id":601,"Name":"Pixel","Enabled":enabled});
+        let dust = |enabled| json!({"Id":2403,"Name":"Dust","Enabled":enabled});
+        let closed = profile(false, vec![pixel(false), dust(false)]);
+        let active = profile(true, vec![pixel(true), dust(false)]);
+        assert!(closed.pixel_isolated_closed && !closed.pixel_isolated_active);
+        assert!(active.pixel_isolated_active && !active.pixel_isolated_closed);
+        assert_eq!(closed.visibility().unwrap(), active.visibility().unwrap());
+        assert_ne!(
+            active.visibility().unwrap(),
+            active.pixel_visibility().unwrap()
+        );
+        for denied in [
+            profile(true, vec![pixel(true)]),
+            profile(true, vec![pixel(true), dust(true)]),
+            profile(
+                true,
+                vec![
+                    pixel(true),
+                    dust(false),
+                    json!({"Id":4182,"Name":"Tree","Enabled":true}),
+                ],
+            ),
+            profile(
+                true,
+                vec![
+                    json!({"Id":601,"Name":"Pixel","Enabled":true,"StartUtc":"2026-01-01T00:00:00Z"}),
+                    dust(false),
+                ],
+            ),
+            profile(false, vec![pixel(true), dust(false)]),
+        ] {
+            assert!(!denied.pixel_isolated_active && !denied.pixel_isolated_closed);
         }
     }
 }

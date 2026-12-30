@@ -1,0 +1,870 @@
+//! Exact narrow source default current-owner Pixel601 entry.
+//! No building, visitor construction, sale, trip, claim or reward route.
+//! The first real committed entry starts its source visitor deadline; after
+//! a due heartbeat the unimplemented A094 portion fails closed.
+use super::{Services, Session, db};
+use crate::{
+    activity_control::ActivitySnapshot,
+    live_activity_schedule::LiveActivityView,
+    online_delivery::{OwnerBinding, SharedWriter},
+    pixel_entry,
+    store::{CharacterRecord, JourneyDocument, NativeAccountSnapshot, StoreError},
+    town_entry::EntryPacket,
+};
+use dof100_wire::MessageKey;
+use std::{
+    fs::File,
+    io::{self, Read},
+};
+
+const CONFIG_LIMIT: u64 = 1_048_576;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Closed,
+    Active,
+}
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct ExactProfile {
+    raw: ActivitySnapshot,
+    live: LiveActivityView,
+    kind: Kind,
+}
+pub(super) fn profile(services: &Services) -> io::Result<Option<ExactProfile>> {
+    let observed = services.journey_schedule.current();
+    if !observed.pixel_isolated_active && !observed.pixel_isolated_closed {
+        return Ok(None);
+    }
+    let Some(path) = services.activity_file.as_ref() else {
+        return Ok(None);
+    };
+    let live = services.journey_schedule.refresh()?;
+    if live.rejected {
+        return Ok(None);
+    }
+    // Bound the actual opened file and read from that very handle. A
+    // replaced or concurrently extended file cannot bypass the size cap.
+    let Ok(file) = File::open(path) else {
+        return Ok(None);
+    };
+    let Ok(metadata) = file.metadata() else {
+        return Ok(None);
+    };
+    if !metadata.is_file() || metadata.len() > CONFIG_LIMIT {
+        return Ok(None);
+    }
+    let mut raw_json = String::new();
+    if file
+        .take(CONFIG_LIMIT + 1)
+        .read_to_string(&mut raw_json)
+        .is_err()
+        || raw_json.len() as u64 > CONFIG_LIMIT
+    {
+        return Ok(None);
+    }
+    let Ok(raw) = ActivitySnapshot::parse(&raw_json) else {
+        return Ok(None);
+    };
+    // Strict original isolated only601 default-date profile from #584.
+    // The shared queue must additionally implement its dedicated owner
+    // visibility; this is not a generic activity gate.
+    let Some(entry) = raw.events.iter().find(|event| event.id == 601) else {
+        return Ok(None);
+    };
+    if raw.revision != live.schedule.revision
+        || entry.start_utc.is_some()
+        || entry.end_utc.is_some()
+        || !raw.events.iter().any(|e| e.id == 2403 && !e.enabled)
+        || raw.events.iter().any(|e| e.enabled && e.id != 601)
+    {
+        return Ok(None);
+    }
+    let kind = match (
+        raw.master_enabled,
+        entry.enabled,
+        live.schedule.pixel_isolated_closed,
+        live.schedule.pixel_isolated_active,
+    ) {
+        (false, false, true, false) => Kind::Closed,
+        (true, true, false, true) => Kind::Active,
+        _ => return Ok(None),
+    };
+    if services.journey_schedule.refresh()? != live {
+        return Ok(None);
+    }
+    Ok(Some(ExactProfile { raw, live, kind }))
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Identity {
+    binding: OwnerBinding,
+    day: i32,
+}
+
+struct Shown {
+    identity: Identity,
+    profile: ExactProfile,
+}
+#[derive(Default)]
+pub(super) struct State {
+    pending: Option<(u16, ExactProfile)>,
+    closed_selection: Option<(Identity, ExactProfile)>,
+    closed_ready: Option<Identity>,
+    active_selection: Option<Identity>,
+    active_seen: bool,
+    shown: Option<Shown>,
+    // Exact source timer started only on a durable real own entry. A094
+    // natural visitor generation is intentionally not implemented here.
+    market: Option<(Identity, i64)>,
+    visitor_due_unverified: bool,
+}
+impl State {
+    pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
+        *self = Self::default();
+        self.pending = captured.map(|p| (id, p));
+    }
+    pub(super) fn retire(&mut self) {
+        *self = Self::default();
+    }
+    fn observe(&mut self, profile: Option<&ExactProfile>) {
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|(_, p)| profile != Some(p))
+        {
+            self.pending = None;
+        }
+        if self
+            .closed_selection
+            .as_ref()
+            .is_some_and(|(_, p)| profile != Some(p))
+        {
+            self.closed_selection = None;
+        }
+        if self
+            .shown
+            .as_ref()
+            .is_some_and(|s| profile != Some(&s.profile))
+        {
+            self.shown = None;
+        }
+        match profile.map(|p| p.kind) {
+            // Source clears its market only when a real changed visibility
+            // publication is observed in C1715, never a config read alone.
+            Some(Kind::Active | Kind::Closed) => {}
+            None => {
+                self.pending = None;
+                self.closed_selection = None;
+                self.closed_ready = None;
+                self.active_selection = None;
+                self.active_seen = true;
+                self.shown = None;
+                // Rejection/IO cannot establish a source close pulse.
+                // Retain any armed obligation and conservatively block it.
+                self.visitor_due_unverified |= self.market.is_some();
+            }
+        }
+    }
+}
+impl ExactProfile {
+    pub(super) fn matches_view(&self, view: &LiveActivityView) -> bool {
+        &self.live == view
+    }
+}
+pub(super) fn observe_profile(state: &mut State, observed: Option<&ExactProfile>) {
+    state.observe(observed);
+}
+
+fn now_seconds(services: &Services) -> io::Result<i64> {
+    i64::try_from(services.clock.unix_millis()? / 1000).map_err(|_| db(StoreError::InvalidRecord))
+}
+fn day(seconds: i64) -> io::Result<i32> {
+    crate::journey::service_day(seconds).map_err(db)
+}
+
+fn owner_binding(
+    session: &Session,
+    services: &Services,
+    selection: bool,
+) -> io::Result<Option<OwnerBinding>> {
+    let room = &session.room_runtime;
+    if session.verified_mac.is_none()
+        || (selection && session.town_login_ready_since.is_none())
+        || (!selection && session.entry_quest_pending)
+        || !room.backpack_init_sent
+        || room.phase != "Town"
+        || room.town != 38
+        || room.area != 1
+        || !room.in_login_room
+        || room.dungeon_id != 0
+        || room.map_id != 0
+        || room.active_dungeon_route.is_some()
+        || room.pending_story_walk.is_some()
+        || room.wisdom.is_some()
+        || room.player_dead
+        || room.room_load
+        || room.pending_room.is_some()
+        || !super::story3147_current_town_owner(session, services)?
+    {
+        return Ok(None);
+    }
+    let Some(binding) = super::sole_ordinary_hero_owner(session, services, None) else {
+        return Ok(None);
+    };
+    if services
+        .town_presence
+        .lock()
+        .map_err(|_| io::Error::other("town presence"))?
+        .current_party(&binding)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(binding))
+}
+fn current(
+    session: &Session,
+    services: &Services,
+    initial: &ExactProfile,
+    row: &CharacterRecord,
+    identity: &Identity,
+    selection: bool,
+) -> io::Result<bool> {
+    Ok(profile(services)?.as_ref() == Some(initial)
+        && session.selected.as_ref() == Some(row)
+        && owner_binding(session, services, selection)?.as_ref() == Some(&identity.binding)
+        && day(now_seconds(services)?)? == identity.day)
+}
+fn checked_snapshot(
+    session: &Session,
+    services: &Services,
+    row: &CharacterRecord,
+    binding: &OwnerBinding,
+) -> Result<Option<NativeAccountSnapshot>, StoreError> {
+    let snapshot = services.store.pixel_entry_owner_snapshot(&row.account_id)?;
+    if snapshot.account.id != row.account_id
+        || snapshot.characters.len() != 1
+        || snapshot.characters[0].id != row.id
+        || super::sole_ordinary_hero_owner(session, services, Some(&snapshot)).as_ref()
+            != Some(binding)
+    {
+        return Ok(None);
+    }
+    let physical = &snapshot.characters[0];
+    if physical != row
+        && crate::selection_switch::source_selected_runtime(&snapshot, physical)? != *row
+    {
+        return Ok(None);
+    }
+    Ok(Some(snapshot))
+}
+// A captured actual C4 publication may use dedicated N108 metadata only for
+// this exact private ordinary owner scope. This metadata check is not a
+// current-ready entry proof; the post-C4 publisher revalidates everything.
+pub(super) fn selection_visibility(
+    session: &Session,
+    services: &Services,
+    captured: Option<&ExactProfile>,
+    snapshot: &NativeAccountSnapshot,
+) -> Option<Vec<u8>> {
+    let captured = captured?;
+    if captured.kind != Kind::Active
+        || profile(services).ok().flatten().as_ref() != Some(captured)
+        || session.verified_mac.is_none()
+        || session.account.as_deref() != Some(snapshot.account.id.as_str())
+        || snapshot.characters.len() != 1
+    {
+        return None;
+    }
+    let row = &snapshot.characters[0];
+    let selected = session.selected.as_ref()?;
+    if row.id != selected.id
+        || row.account_id != snapshot.account.id
+        || row.slot != 0
+        || row.level != 1
+        || row.job != 2
+        || row
+            .state()
+            .ok()
+            .and_then(|state| state.get("grow_type").and_then(serde_json::Value::as_u64))
+            != Some(1)
+        || (row != selected
+            && crate::selection_switch::source_selected_runtime(snapshot, row)
+                .ok()
+                .as_ref()
+                != Some(selected))
+    {
+        return None;
+    }
+    let current = services
+        .store
+        .pixel_entry_owner_snapshot(&row.account_id)
+        .ok()?;
+    if !same_physical(snapshot, &current)
+        || profile(services).ok().flatten().as_ref() != Some(captured)
+    {
+        return None;
+    }
+    captured.live.schedule.pixel_visibility().ok()
+}
+/// Exact source own first/repeated same-day book for normal C4 support
+/// clone only; raw whole image checked before any other activity adjustment.
+pub(crate) fn exact_current_archive(
+    row: &CharacterRecord,
+    raw: &serde_json::Value,
+    normalized: &serde_json::Value,
+    seconds: i64,
+) -> bool {
+    row.id != 0
+        && !row.account_id.is_empty()
+        && row.slot == 0
+        && row.level == 1
+        && row.job == 2
+        && row
+            .state()
+            .ok()
+            .and_then(|state| state.get("grow_type").and_then(serde_json::Value::as_u64))
+            == Some(1)
+        && raw == normalized
+        && crate::journey::service_day(seconds)
+            .ok()
+            .is_some_and(|day| pixel_entry::exact_entered_archive(raw, day))
+}
+fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
+    shared.as_ref().is_none_or(|cache| {
+        cache == saved
+            || (saved.revision == 0
+                && saved.document.is_none()
+                && cache.revision == 0
+                && cache.document.as_ref() == Some(&crate::mailbox::default_document()))
+    })
+}
+fn same_physical(a: &NativeAccountSnapshot, b: &NativeAccountSnapshot) -> bool {
+    a.revision == b.revision
+        && a.globals == b.globals
+        && a.characters == b.characters
+        && a.account.id == b.account.id
+        && a.account.created == b.account.created
+        && a.account.password_hash == b.account.password_hash
+        && a.account.other == b.account.other
+}
+
+fn visibility(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    profile: &ExactProfile,
+) -> io::Result<bool> {
+    let body = if profile.kind == Kind::Closed {
+        crate::live_activity_schedule::visibility_body(&profile.live.schedule)?
+    } else {
+        profile.live.schedule.pixel_visibility()?
+    };
+    if session.live_activity.display_changed(&body) {
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 108,
+            },
+            &body,
+            true,
+        )?;
+        session.live_activity.display_published(body);
+        return Ok(true);
+    }
+    Ok(false)
+}
+fn panel(writer: &mut SharedWriter, body: &[u8]) -> io::Result<()> {
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 1940,
+        },
+        body,
+        false,
+    )
+}
+
+// Successful C4 source projection happens after real peer binding. Active
+// C4 shows read-only exact current canonical state, never mints ready proof.
+pub(super) fn publish_selection(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    state: &mut State,
+) -> io::Result<()> {
+    let Some((id, captured)) = state.pending.take() else {
+        return Ok(());
+    };
+    let Some(initial) = profile(services)? else {
+        return Ok(());
+    };
+    if captured != initial {
+        return Ok(());
+    }
+    state.active_seen = initial.kind == Kind::Active;
+    let Some(row) = session.selected.clone() else {
+        return Ok(());
+    };
+    if row.id != id {
+        return Ok(());
+    }
+    let Some(binding) = owner_binding(session, services, true)? else {
+        return Ok(());
+    };
+    let Some(snapshot) = checked_snapshot(session, services, &row, &binding).map_err(db)? else {
+        return Ok(());
+    };
+    let identity = Identity {
+        binding,
+        day: day(now_seconds(services)?)?,
+    };
+    if !current(session, services, &initial, &row, &identity, true)? {
+        return Ok(());
+    }
+    if initial.kind == Kind::Closed {
+        state.closed_selection = Some((identity, initial));
+        return Ok(());
+    }
+    let shared = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let pending = services
+        .pending_mail_headers
+        .lock()
+        .map_err(|_| io::Error::other("mail header cache"))?;
+    if !pending.is_empty() {
+        return Ok(());
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(());
+    };
+    if !cache_equal(&saved, &shared) {
+        return Ok(());
+    }
+    let Some(body) = pixel_entry::projection(&saved, &row.account_id, identity.day).map_err(db)?
+    else {
+        return Ok(());
+    };
+    if !current(session, services, &initial, &row, &identity, true)? {
+        return Ok(());
+    }
+    let Some(fresh) = checked_snapshot(session, services, &row, &identity.binding).map_err(db)?
+    else {
+        return Ok(());
+    };
+    if !same_physical(&snapshot, &fresh) {
+        return Ok(());
+    }
+    visibility(writer, session, &initial)?;
+    if !current(session, services, &initial, &row, &identity, true)? {
+        return Ok(());
+    }
+    panel(writer, &body)?;
+    state.active_selection = Some(identity);
+    Ok(())
+}
+
+// Actual C1715 only. Returns true when the dedicated source visibility is
+// handled, so the existing generic publisher cannot erase its current list.
+pub(super) fn publish_ready(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    state: &mut State,
+) -> io::Result<bool> {
+    let Some(initial) = profile(services)? else {
+        state.observe(None);
+        return Ok(false);
+    };
+    state.observe(Some(&initial));
+    if initial.kind == Kind::Closed
+        && state.closed_selection.is_none()
+        && !(state.active_seen
+            && (state.closed_ready.is_some() || state.active_selection.is_some()))
+    {
+        return Ok(false);
+    }
+    if initial.kind == Kind::Active
+        && state.closed_ready.is_none()
+        && state.active_selection.is_none()
+    {
+        return Ok(false);
+    }
+    let Some(row) = session.selected.clone() else {
+        return Ok(false);
+    };
+    let Some(binding) = owner_binding(session, services, false)? else {
+        return Ok(false);
+    };
+    let Some(snapshot) = checked_snapshot(session, services, &row, &binding).map_err(db)? else {
+        return Ok(false);
+    };
+    let seconds = now_seconds(services)?;
+    let identity = Identity {
+        binding,
+        day: day(seconds)?,
+    };
+    if !current(session, services, &initial, &row, &identity, false)? {
+        return Ok(false);
+    }
+    if initial.kind == Kind::Closed {
+        if state
+            .closed_selection
+            .as_ref()
+            .is_some_and(|(old, p)| old == &identity && p == &initial)
+        {
+            state.closed_ready = Some(identity.clone());
+        }
+        state.closed_selection = None;
+        let previously_active = state.active_seen
+            && (state.closed_ready.as_ref() == Some(&identity)
+                || state.active_selection.as_ref() == Some(&identity));
+        if previously_active {
+            // Only the actual verified closed C1715 changed N108 establishes
+            // source ClearPixelView. A close/reopen observed in other commands
+            // cannot clear/reset the prior timer obligation.
+            if visibility(writer, session, &initial)?
+                && current(session, services, &initial, &row, &identity, false)?
+            {
+                state.active_seen = false;
+                state.market = None;
+                state.visitor_due_unverified = false;
+            }
+            return Ok(true);
+        }
+        return Ok(false);
+    }
+    state.closed_selection = None;
+    let closed = state.closed_ready.as_ref() == Some(&identity);
+    let selected = state.active_selection.as_ref() == Some(&identity);
+    if !closed && !selected {
+        return Ok(false);
+    }
+    // Original due visitor tick requires A094. Do not fabricate a guest or
+    // acknowledge further default-only actions across this unsupported stage.
+    if state
+        .market
+        .as_ref()
+        .is_some_and(|(owner, due)| owner == &identity && seconds >= *due)
+    {
+        state.visitor_due_unverified = true;
+    }
+    if state.active_seen {
+        return Ok(true);
+    }
+    state.active_seen = true;
+    if state.visitor_due_unverified {
+        return Ok(true);
+    }
+    let shared = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let pending = services
+        .pending_mail_headers
+        .lock()
+        .map_err(|_| io::Error::other("mail header cache"))?;
+    if !pending.is_empty() {
+        return Ok(true);
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(true);
+    };
+    if !cache_equal(&saved, &shared) {
+        return Ok(true);
+    }
+    let Some(body) = pixel_entry::projection(&saved, &row.account_id, identity.day).map_err(db)?
+    else {
+        return Ok(true);
+    };
+    if !current(session, services, &initial, &row, &identity, false)? {
+        return Ok(true);
+    }
+    let Some(fresh) = checked_snapshot(session, services, &row, &identity.binding).map_err(db)?
+    else {
+        return Ok(true);
+    };
+    if !same_physical(&snapshot, &fresh) {
+        return Ok(true);
+    }
+    visibility(writer, session, &initial)?;
+    if !current(session, services, &initial, &row, &identity, false)? {
+        return Ok(true);
+    }
+    panel(writer, &body)?;
+    if closed {
+        state.shown = Some(Shown {
+            identity,
+            profile: initial,
+        });
+    }
+    Ok(true)
+}
+
+/// Opaque actual current-ready game witness, defined at the private game
+/// boundary, not mintable from a bool, source receipt, client field or test.
+pub(crate) struct VerifiedPixelEntry {
+    snapshot: NativeAccountSnapshot,
+    expected: JourneyDocument,
+    owner: String,
+    role: u16,
+    day: i32,
+}
+impl VerifiedPixelEntry {
+    pub(crate) fn snapshot(&self) -> &NativeAccountSnapshot {
+        &self.snapshot
+    }
+    pub(crate) fn document(&self) -> &JourneyDocument {
+        &self.expected
+    }
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+    pub(crate) fn role(&self) -> u16 {
+        self.role
+    }
+    pub(crate) fn day(&self) -> i32 {
+        self.day
+    }
+}
+
+// Actual success is kept private until rechecking the original owner and
+// current profile, physical row and exact returned durable document.
+enum EntryOutcome {
+    Outside,
+    Refused(EntryPacket),
+    Silent,
+    Committed(Box<CommittedEntry>),
+}
+struct CommittedEntry {
+    identity: Identity,
+    profile: ExactProfile,
+    snapshot: NativeAccountSnapshot,
+    saved: JourneyDocument,
+    server_seconds: i64,
+    packets: Vec<EntryPacket>,
+}
+
+fn commit_current_entry(
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<EntryOutcome> {
+    if !pixel_entry::exact_entry_request(body) || state.visitor_due_unverified {
+        return Ok(EntryOutcome::Outside);
+    }
+    let Some(initial) = profile(services)? else {
+        return Ok(EntryOutcome::Outside);
+    };
+    if initial.kind != Kind::Active {
+        return Ok(EntryOutcome::Outside);
+    }
+    let Some(binding) = owner_binding(session, services, false)? else {
+        return Ok(EntryOutcome::Outside);
+    };
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(EntryOutcome::Outside);
+    };
+    let mut shared = services
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("shared auction cache"))?;
+    let pending = services
+        .pending_mail_headers
+        .lock()
+        .map_err(|_| io::Error::other("mail header cache"))?;
+    let identity = Identity {
+        binding,
+        day: day(now_seconds(services)?)?,
+    };
+    if !pending.is_empty()
+        || !state
+            .shown
+            .as_ref()
+            .is_some_and(|s| s.identity == identity && s.profile == initial)
+        || state
+            .market
+            .as_ref()
+            .is_some_and(|(old, _)| old != &identity)
+        || !current(session, services, &initial, row, &identity, false)?
+    {
+        return Ok(EntryOutcome::Outside);
+    }
+    let Ok(saved) = services.store.load_journey_document() else {
+        return Ok(EntryOutcome::Outside);
+    };
+    if !cache_equal(&saved, &shared) {
+        return Ok(EntryOutcome::Outside);
+    }
+    let Some(snapshot) = checked_snapshot(session, services, row, &identity.binding).map_err(db)?
+    else {
+        return Ok(EntryOutcome::Outside);
+    };
+    if !current(session, services, &initial, row, &identity, false)? {
+        return Ok(EntryOutcome::Outside);
+    }
+    let proof = VerifiedPixelEntry {
+        snapshot,
+        expected: saved,
+        owner: row.account_id.clone(),
+        role: row.id,
+        day: identity.day,
+    };
+    let Some(plan) = pixel_entry::plan(&proof, body).map_err(db)? else {
+        return Ok(EntryOutcome::Outside);
+    };
+    if !current(session, services, &initial, row, &identity, false)? {
+        return Ok(EntryOutcome::Outside);
+    }
+    let committed = match services.store.commit_pixel_entry_current(plan.write) {
+        Ok(committed) => {
+            *shared = Some(committed.clone());
+            committed
+        }
+        Err(StoreError::CommitOutcomeUnknown) => return Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => {
+            let Ok(fresh) = services.store.load_journey_document() else {
+                return Ok(EntryOutcome::Silent);
+            };
+            let Ok(Some(physical)) = checked_snapshot(session, services, row, &identity.binding)
+            else {
+                return Ok(EntryOutcome::Silent);
+            };
+            if fresh != proof.expected
+                || !same_physical(&physical, &proof.snapshot)
+                || !current(session, services, &initial, row, &identity, false)?
+            {
+                return Ok(EntryOutcome::Silent);
+            }
+            return Ok(EntryOutcome::Refused(
+                pixel_entry::exact_entry_refusal(body).map_err(db)?,
+            ));
+        }
+    };
+    drop(pending);
+    drop(shared);
+    if !current(session, services, &initial, row, &identity, false)? {
+        return Ok(EntryOutcome::Silent);
+    }
+    let server_seconds = now_seconds(services)?;
+    if day(server_seconds)? != identity.day {
+        return Ok(EntryOutcome::Silent);
+    }
+    Ok(EntryOutcome::Committed(Box::new(CommittedEntry {
+        identity,
+        profile: initial,
+        snapshot: proof.snapshot,
+        saved: committed,
+        server_seconds,
+        packets: plan.packets,
+    })))
+}
+
+// Exact C681 601/[14,1] only. No generic activity/item/visitor operation.
+// The real source entry timer is armed after commit, before panel/ACK.
+pub(super) fn apply_entry(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<()> {
+    let outcome = commit_current_entry(session, services, state, body)?;
+    let packets = match outcome {
+        EntryOutcome::Silent => return Ok(()),
+        EntryOutcome::Outside => vec![pixel_entry::exact_entry_refusal(body).map_err(db)?],
+        EntryOutcome::Refused(packet) => vec![packet],
+        EntryOutcome::Committed(committed) => {
+            let Some(row) = session.selected.as_ref() else {
+                return Ok(());
+            };
+            if !current(
+                session,
+                services,
+                &committed.profile,
+                row,
+                &committed.identity,
+                false,
+            )? {
+                return Ok(());
+            }
+            let Some(fresh) = checked_snapshot(session, services, row, &committed.identity.binding)
+                .map_err(db)?
+            else {
+                return Ok(());
+            };
+            if !same_physical(&fresh, &committed.snapshot)
+                || services.store.load_journey_document().ok().as_ref() != Some(&committed.saved)
+                || !current(
+                    session,
+                    services,
+                    &committed.profile,
+                    row,
+                    &committed.identity,
+                    false,
+                )?
+            {
+                return Ok(());
+            }
+            if state.market.is_none() {
+                let Some(due) = committed.server_seconds.checked_add(10) else {
+                    return Err(db(StoreError::InvalidRecord));
+                };
+                state.market = Some((committed.identity, due));
+            }
+            committed.packets
+        }
+    };
+    for packet in packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn observation(enabled: bool, generation: u64) -> ExactProfile {
+        let raw_json = json!({"Revision":generation,"MasterEnabled":enabled,"Events":[
+            {"Id":601,"Name":"Pixel","Enabled":enabled},{"Id":2403,"Name":"Dust","Enabled":false}
+        ]})
+        .to_string();
+        ExactProfile {
+            raw: ActivitySnapshot::parse(&raw_json).unwrap(),
+            live: LiveActivityView {
+                schedule: crate::journey_schedule::JourneySchedule::from_shared_json(&raw_json)
+                    .unwrap(),
+                generation,
+                rejected: false,
+            },
+            kind: if enabled { Kind::Active } else { Kind::Closed },
+        }
+    }
+    #[test]
+    fn observed_close_reopen_never_clears_unverified_visitor_due() {
+        // Pure lifecycle observation, no generated guest, session, clock
+        // change, document or actual entry authority.
+        let mut state = State {
+            active_seen: true,
+            visitor_due_unverified: true,
+            ..State::default()
+        };
+        state.observe(Some(&observation(false, 1)));
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.observe(Some(&observation(true, 2)));
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.observe(None);
+        assert!(state.active_seen && state.visitor_due_unverified);
+        state.retire();
+        assert!(!state.active_seen && !state.visitor_due_unverified);
+    }
+}

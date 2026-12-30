@@ -18,6 +18,7 @@ mod panda;
 mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
+mod pixel_entry;
 mod role_order;
 mod roles;
 mod selection;
