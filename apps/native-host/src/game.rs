@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_arad_conquest_no_run_refusal.rs"]
+mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
 mod assault_gift_delivery;
 #[path = "game_awakening_ticket.rs"]
@@ -5882,6 +5884,24 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     drop(command_guard.take());
                     continue;
                 }
+            }
+            // Exact current-own F189 no-team/no-run source refusal.
+            // Never enter, cancel or settle a run. No generic post hooks.
+            if packet.key.class == 1
+                && crate::arad_conquest_no_run_refusal::exact_request(
+                    packet.key.opcode,
+                    &packet.body,
+                )
+                && arad_conquest_no_run_refusal_delivery::try_refusal(
+                    &mut writer,
+                    &session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                )?
+            {
+                drop(command_guard.take());
+                continue;
             }
             // Actual original 3151 north edge only, with the same paid
             // selected owner and physical row. No generic refresh, mutation,
