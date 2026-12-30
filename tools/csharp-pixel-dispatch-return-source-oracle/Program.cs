@@ -372,7 +372,7 @@ try{
             (active,defaultHero)=await DispatchReturn(peer,day,entered,leaveActive:!repeatedReloginOnly,leaveRepeatedActive:repeatedReloginOnly);
             if(repeatedReloginOnly){
                 Need(Environment.TickCount64-started<8000&&(DateTimeOffset.UtcNow-wall).TotalMilliseconds is >=0 and <8000,"real repeat before visitor due");
-                Need(active!["Town601"]!["Version"]!.GetValue<long>()==3&&active["Town601"]!["NextTrip"]!.GetValue<long>()==1&&active["Pixel"]!["Revision"]!.GetValue<long>()==2&&active["Pixel"]!["Today"]!["1"]!.GetValue<int>()==1,"exact actual same-route repeated active prerequisite");
+                Need(active!["Town601"]!["Version"]!.GetValue<int>()==3&&active["Town601"]!["NextTrip"]!.GetValue<int>()==1&&active["Pixel"]!["Revision"]!.GetValue<int>()==2&&active["Pixel"]!["Today"]!["1"]!.GetValue<int>()==1,"exact actual same-route repeated active prerequisite");
             }
             retained=Capture();
             Need(JsonNode.DeepEquals(active,await ReadExactSource("ReadSide03Async",Current(),PixelEvent)),"actual original own active trip before exit");
