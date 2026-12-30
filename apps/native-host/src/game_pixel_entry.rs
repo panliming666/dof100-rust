@@ -1,7 +1,10 @@
 //! Exact narrow source default current-owner Pixel601 entry.
-//! No building, visitor construction, sale, trip, claim or reward route.
-//! The first real committed entry starts its source visitor deadline; after
-//! a due heartbeat the unimplemented A094 portion fails closed.
+//! No building, sale, trip, claim or reward route.
+//! A094 permits only the first natural visitor after actual own entry;
+//! later guest-dependent actions remain conservatively blocked.
+#[path = "pixel_market_observed.rs"]
+mod first_market;
+
 use super::{Services, Session, db};
 use crate::{
     activity_control::ActivitySnapshot,
@@ -112,18 +115,31 @@ pub(super) struct State {
     active_selection: Option<Identity>,
     active_seen: bool,
     shown: Option<Shown>,
-    // Exact source timer started only on a durable real own entry. A094
-    // natural visitor generation is intentionally not implemented here.
+    // Source timer starts only on a real committed own entry. A094 permits
+    // one natural first visitor while retaining the existing mutation block.
     market: Option<(Identity, i64)>,
     visitor_due_unverified: bool,
+    // Source connection clock retains the same actor counter across actual
+    // C4/C7 and confirmed closure, not across actual different actor/new socket.
+    first_market: first_market::Market,
+    market_selection: Option<u16>,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
+        let mut first_market = std::mem::take(&mut self.first_market);
+        first_market.clear_confirmed_view();
         *self = Self::default();
+        self.first_market = first_market;
+        self.market_selection = Some(id);
         self.pending = captured.map(|p| (id, p));
     }
     pub(super) fn retire(&mut self) {
+        // Source UnregisterOnline clears current view but preserves the
+        // connection clock's counter. A real new socket initializes default.
+        let mut first_market = std::mem::take(&mut self.first_market);
+        first_market.clear_confirmed_view();
         *self = Self::default();
+        self.first_market = first_market;
     }
     fn observe(&mut self, profile: Option<&ExactProfile>) {
         if self
@@ -450,6 +466,45 @@ fn panel(writer: &mut SharedWriter, body: &[u8]) -> io::Result<()> {
     )
 }
 
+// Actual successful C4 postbinding only. Separate clock observation from
+// activity visibility: a genuine different actor may never enter Pixel.
+// Avoid extra reads for unrelated first encounters; unsupported current
+// binding leaves the previous counter retained and no active view.
+fn observe_market_selection(session: &Session, services: &Services, state: &mut State) {
+    let Some(id) = state.market_selection.take() else {
+        return;
+    };
+    if state.pending.is_none() && !state.first_market.has_verified_actor() {
+        return;
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return;
+    };
+    if row.id != id {
+        return;
+    }
+    let Ok(Some(binding)) = owner_binding(session, services, true) else {
+        return;
+    };
+    let Ok(Some(_)) = checked_optional_snapshot(session, services, row, &binding) else {
+        return;
+    };
+    let Ok(day) = now_seconds(services).and_then(day) else {
+        return;
+    };
+    if owner_binding(session, services, true)
+        .ok()
+        .flatten()
+        .as_ref()
+        != Some(&binding)
+    {
+        return;
+    }
+    state
+        .first_market
+        .observe_verified_selection(&Identity { binding, day });
+}
+
 // Successful C4 source projection happens after real peer binding. Active
 // C4 shows read-only exact current canonical state, never mints ready proof.
 pub(super) fn publish_selection(
@@ -458,6 +513,7 @@ pub(super) fn publish_selection(
     services: &Services,
     state: &mut State,
 ) -> io::Result<()> {
+    observe_market_selection(session, services, state);
     let Some((id, captured)) = state.pending.take() else {
         return Ok(());
     };
@@ -601,6 +657,7 @@ pub(super) fn publish_ready(
                 state.active_seen = false;
                 state.market = None;
                 state.visitor_due_unverified = false;
+                state.first_market.clear_confirmed_view();
             }
             return Ok(true);
         }
@@ -612,8 +669,8 @@ pub(super) fn publish_ready(
     if !closed && !selected {
         return Ok(false);
     }
-    // Original due visitor tick requires A094. Do not fabricate a guest or
-    // acknowledge further default-only actions across this unsupported stage.
+    // Actual source due clock blocks later default-only mutations. A094
+    // may publish only one genuine first natural visitor from that obligation.
     if state
         .market
         .as_ref()
@@ -622,6 +679,12 @@ pub(super) fn publish_ready(
         state.visitor_due_unverified = true;
     }
     if state.active_seen {
+        if state.visitor_due_unverified {
+            let mut market = std::mem::take(&mut state.first_market);
+            let result = market.tick_first_actual_ready(writer, session, services, state);
+            state.first_market = market;
+            let _ = result?;
+        }
         return Ok(true);
     }
     state.active_seen = true;
@@ -884,8 +947,14 @@ pub(super) fn apply_entry(
                 let Some(due) = committed.server_seconds.checked_add(10) else {
                     return Err(db(StoreError::InvalidRecord));
                 };
-                state.market = Some((committed.identity, due));
+                state.market = Some((committed.identity.clone(), due));
             }
+            let mut market = std::mem::take(&mut state.first_market);
+            // Additional visitor observation cannot mint a timer or alter the
+            // existing A091 success path. On an unavailable recheck, no guest
+            // is armed; the original due obligation still conservatively blocks.
+            let _ = market.start_after_commit(session, services, state, &committed);
+            state.first_market = market;
             committed.packets
         }
     };
