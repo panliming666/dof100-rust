@@ -286,6 +286,7 @@ mod story3150_archive;
 mod story3150_entry;
 mod story3150_globals;
 mod story3150_settlement;
+mod story3151_entry;
 pub mod switch_commands;
 mod texture_ordinary;
 pub(crate) mod town_beast;

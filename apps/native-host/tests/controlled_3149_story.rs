@@ -252,6 +252,36 @@ fn actual_source_controlled_3151_accept_reselect() {
     controlled_3149_story(true, true, true, true);
 }
 
+#[test]
+#[ignore = "actual fd72 same-owner 3151 first legal layered cell and incomplete return only"]
+fn actual_source_controlled_3151_first_room() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private original first-room 3151 fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let settlement = &source["Next3150"]["Settlement"];
+    let acceptance = &settlement["NextAcceptance"];
+    let entry = &settlement["NextEntry"];
+    assert!(
+        acceptance["Quest"] == 3151
+            && acceptance["PredecessorDenied"] == 1
+            && acceptance["ActualAccept"] == 1
+            && acceptance["RepeatZero"] == 1
+            && acceptance["Reselect"] == 1
+            && acceptance["ExactPhysical"] == true
+            && acceptance["NoEntry"] == false
+            && entry["Quest"] == 3151
+            && entry["Dungeon"] == 1000
+            && entry["First"] == 76181
+            && entry["LayeredTarget"] == 76187
+    );
+    controlled_3149_story(true, true, true, true);
+}
+
 fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
@@ -2591,6 +2621,8 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
     // The selected role is still the same current 3150-ready role.
     let next_acceptance = &settlement["NextAcceptance"];
     let observe_3151 = next_acceptance.is_object();
+    let next_entry = &settlement["NextEntry"];
+    let observe_3151_entry = next_entry.is_object();
     let mut next_request = controlled_quest(31);
     next_request[2..4].copy_from_slice(&3151u16.to_le_bytes());
     if observe_3151 {
@@ -2598,7 +2630,7 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             !ready_recovery
                 && !pending_recovery
                 && next_acceptance["PredecessorDenied"] == 1
-                && next_acceptance["NoEntry"] == true
+                && next_acceptance["NoEntry"] == !observe_3151_entry
         );
         println!("NATIVE_CONTROLLED_3151_CASE prerequisite-denied");
         let rejected = client.exchange(31, &next_request);
@@ -2754,9 +2786,14 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             &reselected,
             &next_acceptance["ReselectOps"],
         );
-        println!(
-            "NATIVE_CONTROLLED_3151_ACCEPT_PASS prerequisite-denied=1 prior3150=1 accepted=1 repeat-zero=1 reselect=1 exact-physical=1 no-entry=1"
-        );
+        if observe_3151_entry {
+            println!("NATIVE_CONTROLLED_3151_ACCEPT_BEFORE_ENTRY_PASS");
+            observe3151_first_room(next_entry, client, sql, clock, &accepted, require_order);
+        } else {
+            println!(
+                "NATIVE_CONTROLLED_3151_ACCEPT_PASS prerequisite-denied=1 prior3150=1 accepted=1 repeat-zero=1 reselect=1 exact-physical=1 no-entry=1"
+            );
+        }
     }
     if ready_recovery {
         println!(
@@ -2771,4 +2808,123 @@ fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: Complet
             "NATIVE_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 rollback=1 handin=1 repeat-zero=2 next3151=1"
         );
     }
+}
+
+fn observe3151_first_room(
+    source: &Value,
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    accepted: &CharacterRecord,
+    require_order: fn(&str, &[Vec<u8>], &Value),
+) {
+    use sha2::{Digest, Sha256};
+    assert!(
+        source["Quest"] == 3151
+            && source["Dungeon"] == 1000
+            && source["Rooms"] == 7
+            && source["LayeredTarget"] == 76187
+            && source["First"] == 76181
+            && source["WrongGateZero"] == 1
+            && source["EntryDebit"] == 1
+            && source["FirstLoadZero"] == 1
+            && source["IncompleteReturn"] == 1
+            && source["RestSeconds"] == 600
+            && source["NoReward"] == true
+            && source["ExactPhysical"] == true
+            && source["FirstRoomActors"] == 9
+            && source["FirstRoomEnemies"] == 8
+            && source["Body29Length"] == 221
+    );
+    let mut selection = [0; 25];
+    selection[..4].copy_from_slice(&1000u32.to_le_bytes());
+    println!("NATIVE_CONTROLLED_3151_ENTRY_CASE wrong-gate");
+    assert!(controlled_notice(
+        &client.exchange(36, &controlled_area(0)),
+        23
+    ));
+    let before_wrong = snapshot(sql);
+    let rejected = client.exchange(16, &selection);
+    controlled_reply(&rejected, 16, false);
+    assert!(
+        !controlled_notice(&rejected, 28)
+            && !controlled_notice(&rejected, 29)
+            && snapshot(sql) == before_wrong
+            && story_role(&before_wrong) == *accepted
+    );
+    println!("NATIVE_CONTROLLED_3151_ENTRY_CASE original-gate");
+    let gate = client.exchange(36, &controlled_area(2));
+    let origin = controlled_view(&gate, 23);
+    controlled_reply(&client.exchange(15, &[]), 15, true);
+    let before = snapshot(sql);
+    let prior = story_role(&before);
+    assert!(prior == *accepted);
+    let now = (clock.unix_millis().unwrap() / 1000) as i64;
+    let fatigue = controlled_fatigue(&prior, clock);
+    assert!(fatigue > 0);
+    let mut expected =
+        dof100_native_host::daily_fatigue::normalize_fatigue(&prior.state().unwrap(), now).unwrap();
+    expected["fatigue"] = json!(fatigue - 1);
+    println!("NATIVE_CONTROLLED_3151_ENTRY_CASE fresh-entry");
+    let entry = client.exchange(16, &selection);
+    controlled_reply(&entry, 16, true);
+    let after = snapshot(sql);
+    let paid = story_role(&after);
+    let mut identity = prior.clone();
+    identity.state_json = paid.state_json.clone();
+    assert!(
+        identity == paid
+            && paid.state().unwrap() == expected
+            && controlled_revision(&after) == controlled_revision(&before) + 1
+            && controlled_fatigue(&paid, clock) == fatigue - 1
+    );
+    controlled_unchanged_other(&before, &after);
+    let info = controlled_view(&entry, 28);
+    let map = controlled_view(&entry, 29);
+    assert!(
+        source["Body28Length"] == info.len()
+            && info[7..10] == [1, 3, 1]
+            && source["Body28Sha256"] == format!("{:x}", Sha256::digest(&info))
+            && source["Body29Length"] == map.len()
+            && map.len() == 221
+            && map[..2] == [0, 1]
+            && map[13] == 1
+            && u32::from_le_bytes(map[14..18].try_into().unwrap()) == 76181
+            && map[18] == 9
+            && source["Body29Sha256"] == format!("{:x}", Sha256::digest(&map))
+    );
+    println!("NATIVE_CONTROLLED_3151_ENTRY_CASE first-load");
+    let load = client.exchange(37, &[]);
+    controlled_reply(&load, 37, true);
+    assert!(
+        !controlled_notice(&load, 31)
+            && !controlled_notice(&load, 34)
+            && !controlled_notice(&load, 35)
+            && snapshot(sql) == after
+    );
+    println!("NATIVE_CONTROLLED_3151_ENTRY_CASE incomplete-return");
+    let returned = client.exchange(42, &[]);
+    controlled_reply(&returned, 42, true);
+    let home = snapshot(sql);
+    let restored = story_role(&home);
+    expected["town_rest_seconds"] = json!(600);
+    identity.state_json = restored.state_json.clone();
+    assert!(
+        identity == restored
+            && restored.state().unwrap() == expected
+            && controlled_revision(&home) == controlled_revision(&after) + 1
+            && controlled_fatigue(&restored, clock) == fatigue - 1
+            && controlled_view(&returned, 23) == origin
+            && !controlled_notice(&returned, 31)
+            && !controlled_notice(&returned, 34)
+            && !controlled_notice(&returned, 35)
+    );
+    controlled_unchanged_other(&after, &home);
+    require_order("3151-wrong-gate", &rejected, &source["RejectOps"]);
+    require_order("3151-entry", &entry, &source["EntryOps"]);
+    require_order("3151-first-load", &load, &source["LoadOps"]);
+    require_order("3151-incomplete-return", &returned, &source["ReturnOps"]);
+    println!(
+        "NATIVE_CONTROLLED_3151_FIRST_ROOM_PASS accepted=1 wrong-gate-zero=1 entry-debit=1 layered=1 first-load-zero=1 incomplete-return=1 rest=600 no-reward=1"
+    );
 }

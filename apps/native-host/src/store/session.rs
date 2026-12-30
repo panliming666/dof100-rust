@@ -1205,6 +1205,7 @@ impl NativeMysqlStore {
         let mut third_draft = None;
         let mut fourth_draft = None;
         let mut fifth_draft = None;
+        let mut first3151_draft = None;
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
             let story3147 = if let Some(dungeon) = body.get(..4) {
                 crate::story3147_entry::requested(
@@ -1241,6 +1242,32 @@ impl NativeMysqlStore {
                 )?
             } else {
                 false
+            };
+            let story3151 = if let Some(dungeon) = body.get(..4) {
+                crate::story3151_entry::requested(
+                    row,
+                    runtime,
+                    u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
+                )?
+            } else {
+                false
+            };
+            let first3151_observation = if story3151 && guild == (0, 0) {
+                if let Some(&difficulty) = body.get(4) {
+                    crate::story3151_entry::preflight(
+                        snapshot,
+                        row,
+                        runtime,
+                        true,
+                        difficulty,
+                        now,
+                        entered_ticks,
+                    )?
+                } else {
+                    None
+                }
+            } else {
+                None
             };
             let first3150_observation = if story3150 && guild == (0, 0) {
                 if let Some(&difficulty) = body.get(4) {
@@ -1397,6 +1424,20 @@ impl NativeMysqlStore {
                     observation,
                 });
             }
+            if story3151 && plan.admitted {
+                let observation = first3151_observation.ok_or(StoreError::InvalidRecord)?;
+                if !crate::story3151_entry::candidate_matches(
+                    &observation,
+                    row,
+                    &plan.character,
+                    &plan.runtime,
+                    entered_ticks,
+                    now,
+                )? {
+                    return Err(StoreError::InvalidRecord);
+                }
+                first3151_draft = Some((snapshot.clone(), plan.character.clone()));
+            }
             if story3150 && plan.admitted {
                 let observation = first3150_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3150_entry::candidate_matches(
@@ -1434,6 +1475,15 @@ impl NativeMysqlStore {
         if let Some(draft) = fifth_draft {
             next.story3149_entry = Some(VerifiedStory3149Entry::after_saved(
                 draft,
+                &prepared,
+                &next,
+                entered_ticks,
+            )?);
+        }
+        if let Some((before, candidate)) = first3151_draft {
+            next.story3151_entry = Some(crate::story3151_entry::after_saved(
+                &before,
+                &candidate,
                 &prepared,
                 &next,
                 entered_ticks,
@@ -1859,10 +1909,15 @@ impl NativeMysqlStore {
             let story3148 = runtime.siroco_chain_quest == 3148;
             let story3149 = runtime.siroco_chain_quest == 3149;
             let story3150 = crate::story3150_entry::first_slice_active(runtime);
-            if (story3150
-                && !crate::story3150_entry::loading_scope(
+            let story3151 = crate::story3151_entry::first_slice_active(runtime);
+            if (story3151
+                && !crate::story3151_entry::loading_scope(
                     snapshot, row, runtime, true, now, false,
                 )?)
+                || (story3150
+                    && !crate::story3150_entry::loading_scope(
+                        snapshot, row, runtime, true, now, false,
+                    )?)
                 || (story3147
                     && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?)
                 || (story3148
@@ -1898,7 +1953,18 @@ impl NativeMysqlStore {
             let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
             let mut character = row.clone();
             if plan.accepted {
-                if story3150 {
+                if story3151 {
+                    if !crate::story3151_entry::loading_scope(
+                        snapshot,
+                        row,
+                        &plan.runtime,
+                        true,
+                        now,
+                        true,
+                    )? {
+                        return Err(StoreError::InvalidRecord);
+                    }
+                } else if story3150 {
                     // Both original cells are non-target. Loading cannot
                     // create generic tutorial/clear side effects.
                     if !crate::story3150_entry::loading_scope(
@@ -1958,7 +2024,9 @@ impl NativeMysqlStore {
     ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
-            if crate::story3150_entry::first_slice_active(runtime) {
+            if crate::story3151_entry::first_slice_active(runtime)
+                || crate::story3150_entry::first_slice_active(runtime)
+            {
                 // The exact source 3150 movement is handled through the
                 // read-only current-owner path before generic command hooks.
                 return Ok((

@@ -124,6 +124,7 @@ impl RoomRuntime {
         next.story3149_terminal = None;
         next.story3149_settled = None;
         next.story3149_pickup_ledger = None;
+        next.story3151_entry = None;
         // DispatchAsync/serialized wrapper and UnregisterOnline apply these
         // even though the retained dungeon/card data belongs to an older run.
         next.room_load = false;
@@ -175,6 +176,7 @@ impl RoomRuntime {
         next.story3149_terminal = None;
         next.story3149_settled = None;
         next.story3149_pickup_ledger = None;
+        next.story3151_entry = None;
         next.room_load = false;
         next.seria_entry_town = 0;
         next.seria_door_sent_until = 0;

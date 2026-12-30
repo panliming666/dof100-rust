@@ -505,7 +505,21 @@ pub fn plan(
     let story3148 = crate::story3148_entry::requested(row, &runtime, dungeon)?;
     let story3149 = crate::story3149_entry::requested(row, &runtime, dungeon)?;
     let story3150 = crate::story3150_entry::requested(row, &runtime, dungeon)?;
-    let supported = if story3150 {
+    let story3151 = crate::story3151_entry::requested(row, &runtime, dungeon)?;
+    let supported = if story3151 {
+        context.actor.guild_id == 0
+            && context.actor.guild_group == 0
+            && crate::story3151_entry::preflight(
+                snapshot,
+                row,
+                &runtime,
+                context.current_owner,
+                body[4],
+                context.now,
+                context.entered_ticks,
+            )?
+            .is_some()
+    } else if story3150 {
         context.actor.guild_id == 0
             && context.actor.guild_group == 0
             && crate::story3150_entry::preflight(
@@ -641,7 +655,9 @@ pub fn plan(
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
-    let route = if story3150 {
+    let route = if story3151 {
+        Some(crate::story3151_entry::layout()?.clone())
+    } else if story3150 {
         Some(crate::story3150_entry::layout()?.clone())
     } else if story3149 {
         Some(crate::story3149_room::layout()?.clone())
@@ -698,6 +714,14 @@ pub fn plan(
     runtime.story3149_terminal = None;
     runtime.story3149_settled = None;
     runtime.story3149_pickup_ledger = None;
+    runtime.story3151_entry = None;
+    if story3151 {
+        // A newly committed visit may never reuse obsolete 3150 live tokens.
+        runtime.story3150_event = None;
+        runtime.story3150_terminal = None;
+        runtime.story3150_settled = None;
+        runtime.story3150_claimed = None;
+    }
     runtime.settlement_published = false;
     runtime.cards = crate::ordinary3_settlement::OrdinaryCardState::default();
     runtime.entry_pet_serial = pet_serial(&character)?;
@@ -795,7 +819,9 @@ pub fn plan(
         info[8] = boss.x;
         info[9] = boss.y;
     }
-    let map = if story3150 {
+    let map = if story3151 {
+        crate::story3151_entry::first_room_body()?
+    } else if story3150 {
         crate::story3150_entry::first_room_body()?
     } else if story3149 {
         crate::story3149_room::room_body(runtime.map_id, None)?

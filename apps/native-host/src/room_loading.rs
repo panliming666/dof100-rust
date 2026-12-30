@@ -151,6 +151,9 @@ pub struct RoomRuntime {
     pub story3150_settled: Option<crate::story3150_settlement::VerifiedStory3150Settled>,
     #[serde(skip)]
     pub story3150_claimed: Option<crate::story3150_settlement::VerifiedStory3150Claimed>,
+    /// Actual current paid 3151 first-cell observation, never deserialized.
+    #[serde(skip)]
+    pub story3151_entry: Option<crate::story3151_entry::VerifiedStory3151Entry>,
     /// Original session card state; selection changes retain the same round.
     #[serde(default)]
     pub cards: crate::ordinary3_settlement::OrdinaryCardState,
