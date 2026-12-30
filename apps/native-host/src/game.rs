@@ -6419,6 +6419,90 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         }
                     }
                 }
+                // fd72 HoneyTime: only the trusted default-closed ordinary
+                // current-owner refusal, before any time/book/claim service.
+                680 if crate::activity_routes::is_honey_time_request(
+                    packet.key.opcode,
+                    &packet.body,
+                ) =>
+                {
+                    if session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?
+                        && let Some(feedback) = crate::activity_routes::closed_honey_time_reply(
+                            packet.key.opcode,
+                            &packet.body,
+                            true,
+                            &session.room_runtime.phase,
+                            services.activity_file.as_ref().is_none_or(|path| {
+                                crate::activity_control::ActivityControl::new(path)
+                                    .read()
+                                    .is_ok_and(|activity| !activity.master_enabled)
+                            }),
+                        )
+                    {
+                        send(
+                            &mut writer,
+                            1,
+                            680,
+                            &crate::activity_routes::HONEY_TIME_CLOSED_ACK,
+                        )?;
+                        if feedback {
+                            for short in [false, true] {
+                                send(
+                                    &mut writer,
+                                    0,
+                                    488,
+                                    &crate::town_entry::activity_body(
+                                        crate::activity_routes::HONEY_TIME_CLOSED_TEXT,
+                                        short,
+                                    )
+                                    .map_err(db)?,
+                                )?;
+                            }
+                        }
+                    }
+                }
+                // fd72 SummerJuice03: the separate default master-off
+                // failure branch never calls inventory or fruit exchange.
+                680 if crate::activity_routes::is_summer_juice_request(
+                    packet.key.opcode,
+                    &packet.body,
+                ) =>
+                {
+                    if session.room_runtime.phase == "Town"
+                        && current_town_owner(&session, services)?
+                        && crate::activity_routes::closed_summer_juice_reply(
+                            packet.key.opcode,
+                            &packet.body,
+                            true,
+                            &session.room_runtime.phase,
+                            services.activity_file.as_ref().is_none_or(|path| {
+                                crate::activity_control::ActivityControl::new(path)
+                                    .read()
+                                    .is_ok_and(|activity| !activity.master_enabled)
+                            }),
+                        )
+                    {
+                        send(
+                            &mut writer,
+                            1,
+                            680,
+                            &crate::activity_routes::SUMMER_JUICE_CLOSED_ACK,
+                        )?;
+                        for short in [false, true] {
+                            send(
+                                &mut writer,
+                                0,
+                                488,
+                                &crate::town_entry::activity_body(
+                                    crate::activity_routes::SUMMER_JUICE_CLOSED_TEXT,
+                                    short,
+                                )
+                                .map_err(db)?,
+                            )?;
+                        }
+                    }
+                }
                 680 if packet.body.get(..4).is_some_and(|v| {
                     matches!(
                         u32::from_le_bytes(v.try_into().expect("four bytes")),
