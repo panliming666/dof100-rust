@@ -60,10 +60,9 @@ fn fault(stage: Stage, error: StoreError) -> Fault {
     Fault { stage, error }
 }
 fn quests(state: &State, now: i64) -> Result<Vec<EntryPacket>, StoreError> {
-    let view = crate::inventory::runtime_row(&state.snapshot, &state.selected, now)?;
     let catalog = crate::quests::NativeQuestCatalog::pinned()?;
     let active = crate::quest_progress::NativeQuestProgressView::new(
-        &view,
+        &state.selected,
         catalog,
         crate::quest_progress::NativeQuestProgressCatalog::pinned()?,
         now,
