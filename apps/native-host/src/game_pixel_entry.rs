@@ -2,6 +2,8 @@
 //! No building, sale, trip, claim or reward route.
 //! A094 permits only the first natural visitor after actual own entry;
 //! later guest-dependent actions remain conservatively blocked.
+#[path = "game_pixel_daily_claim.rs"]
+pub(crate) mod daily_claim;
 #[path = "game_pixel_decoration.rs"]
 pub(crate) mod decoration_delivery;
 #[path = "game_pixel_default_refusal.rs"]
@@ -144,6 +146,8 @@ pub(super) struct State {
     default_refusal: default_refusal_delivery::RefusalState,
     default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
     decoration: decoration_delivery::DecorationState,
+    // Actual one-use first A091 publication, separate from other Pixel paths.
+    daily_claim: Option<daily_claim::DailyClaimWitness>,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
@@ -184,6 +188,13 @@ impl State {
     fn observe(&mut self, profile: Option<&ExactProfile>) {
         self.default_refusal.observe_profile(profile);
         self.decoration.observe_profile(profile);
+        if self
+            .daily_claim
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.daily_claim = None;
+        }
         if self
             .placed_live
             .as_ref()
@@ -304,6 +315,20 @@ pub(super) fn try_decoration(
     result
 }
 
+pub(super) fn observe_daily_owner(session: &mut Session, services: &Services) {
+    daily_claim::observe_current_owner(session, services);
+}
+
+pub(super) fn try_daily_claim(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    daily_claim::try_claim(writer, session, services, state, body)
+}
+
 pub(super) fn try_free_shop(
     writer: &mut SharedWriter,
     session: &Session,
@@ -358,6 +383,16 @@ pub(super) fn try_held_product(
     dispatch_delivery::free_shop::product_commit::apply_held_product(
         writer, session, services, state, account, body,
     )
+}
+
+pub(super) fn try_boss_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::boss_refusal::try_boss_refusal(writer, session, services, state, body)
 }
 
 pub(super) fn try_default_refusal(
@@ -1006,6 +1041,14 @@ pub(super) fn publish_ready(
     if state.visitor_due_unverified {
         return Ok(true);
     }
+    // A144 exact same-day claimed archive only on actual closed-ready reopen.
+    if closed
+        && daily_claim::publish_claimed_reopen(
+            writer, session, services, state, &initial, &identity,
+        )?
+    {
+        return Ok(true);
+    }
     let shared = services
         .auction
         .lock()
@@ -1291,6 +1334,12 @@ pub(super) fn apply_entry(
                 decoration_delivery::remember_published_first(&mut decoration, state, &committed);
             state.decoration = decoration;
             result?;
+            // Optional observation cannot change the already completed A091 reply.
+            state.daily_claim = daily_claim::remember_after_published_first_entry(
+                &committed, session, services, state,
+            )
+            .ok()
+            .flatten();
             return Ok(());
         }
     };

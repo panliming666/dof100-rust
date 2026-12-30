@@ -323,6 +323,10 @@ fn prepare_mail_inner(
             {
                 if !crate::airship_first_fleet::exact_first_fleet_archive(
                     row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::formation::exact_formed_archive(
+                    row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::navigation::exact_docked_archive(
+                    row, raw_owner, &festival, now,
                 ) {
                     return Err(invalid());
                 }
@@ -346,6 +350,22 @@ fn prepare_mail_inner(
                 support["Tree"] = defaults["Tree"].clone();
             }
         }
+        // Exact first Forest same-day own archive is a source ordinary
+        // selection read. Adjust only the support clone, not durable state
+        // or a generic Forest entry/chance/claim gate.
+        if let Some(raw_owner) = saved_festival
+            && let Some(raw_forest) = raw_owner.get("Forest")
+        {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_forest != &defaults["Forest"] {
+                if !crate::forest_first_display::exact_reselect_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Forest"] = defaults["Forest"].clone();
+            }
+        }
         // Exact source current same-day own Pixel book only. Check the full
         // raw normalized image before any other support clone adjustments.
         if let Some(raw_owner) = saved_festival {
@@ -357,9 +377,15 @@ fn prepare_mail_inner(
                     .get("Pixel")
                     .is_some_and(|v| v != &defaults["Pixel"])
             {
-                if !crate::game::pixel_entry_delivery::exact_current_archive(
+                // A144 only the exact whole raw same-day unclaimed daily archive.
+                // This affects the selection support clone, never C95 or durable state.
+                let supported = crate::game::pixel_entry_delivery::exact_current_archive(
                     row, raw_owner, &festival, now,
-                ) {
+                ) || (raw_owner == &festival
+                    && document.is_some_and(|raw| {
+                        crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
+                    }));
+                if !supported {
                     return Err(invalid());
                 }
                 support["Town601"] = defaults["Town601"].clone();

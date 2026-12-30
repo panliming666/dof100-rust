@@ -26,6 +26,7 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
             None
         };
     super::pixel_entry_delivery::observe_profile(&mut session.pixel_entry, pixel_profile.as_ref());
+    super::pixel_entry_delivery::observe_daily_owner(session, services);
     let jewel_profile = if view.schedule.jewel_refusal_profile
         != crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported
     {
@@ -46,6 +47,15 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .world_tree_portal
         .observe_profile(portal_profile.as_ref());
+    let forest_profile = if session.forest_first_display.tracking() {
+        super::forest_first_display_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .forest_first_display
+        .observe_profile(forest_profile.as_ref());
     let honey_profile = if view.schedule.honey_first_profile
         != crate::honey_first_claim::HoneyProfileKind::Unsupported
     {

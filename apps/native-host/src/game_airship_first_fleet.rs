@@ -1,6 +1,11 @@
 //! A103/A142 first default Fleet and Ship login bridge.
 //! The private caller supplies only actual successful C4 selection and
 //! C1715 ready markers. No collect/sail/trade/claim/reward/other admission.
+#[path = "game_airship_formation.rs"]
+mod formation_proposal;
+use formation_proposal::navigation_preview as navigation_delivery;
+pub(crate) use formation_proposal::{FormationWrite, NavigationWrite};
+
 use super::{Services, Session, db};
 use crate::{
     activity_control::ActivitySnapshot,
@@ -104,6 +109,9 @@ pub(super) struct State {
     pending: Option<Selected>,
     active_verified: Option<OwnerDay>,
     active_seen: bool,
+    formation_published: Option<formation_proposal::FormationPublished>,
+    formation_ready: Option<formation_proposal::FormationReady>,
+    navigation_published: Option<navigation_delivery::NavigationPublished>,
 }
 
 impl State {
@@ -130,6 +138,27 @@ impl State {
             .is_some_and(|selected| profile != Some(&selected.captured.profile))
         {
             self.pending = None;
+        }
+        if self
+            .formation_published
+            .as_ref()
+            .is_some_and(|proof| !proof.matches_observed(profile))
+        {
+            self.formation_published = None;
+        }
+        if self
+            .formation_ready
+            .as_ref()
+            .is_some_and(|proof| !proof.matches_observed(profile))
+        {
+            self.formation_ready = None;
+        }
+        if self
+            .navigation_published
+            .as_ref()
+            .is_some_and(|proof| !proof.matches_observed_profile(profile))
+        {
+            self.navigation_published = None;
         }
         if profile.is_none() {
             self.retire();
@@ -398,6 +427,26 @@ pub(super) fn publish_selection(
         .store
         .first_fleet_document(&identity.binding.account, identity.binding.character)
     else {
+        // Existing actual successful C4 own prior Adventure proof above
+        // remains mandatory. Separate exact formed-only same-day read.
+        drop(headers);
+        drop(shared);
+        if let Some(formed) =
+            formation_proposal::prepare_formed_display(session, services, &identity, &initial, true)
+        {
+            if let Some(body) = formed.body_before_send(session, services) {
+                let body = <&[u8; AIRSHIP_BODY_LEN]>::try_from(body)
+                    .map_err(|_| db(StoreError::InvalidRecord))?;
+                send_panel(writer, body)?;
+                // Read-only existing A103 Added marker, never first-spend
+                // authority (the separate initial publication proof is absent).
+                state.active_verified = Some(identity);
+            }
+        } else if navigation_delivery::publish_docked_readonly(
+            writer, session, services, &identity, &initial, true,
+        )? {
+            state.active_verified = Some(identity);
+        }
         return Ok(());
     };
     if !cache_compatible(&saved, &shared) {
@@ -456,7 +505,11 @@ pub(super) fn publish_selection(
     drop(headers);
     drop(shared);
     send_panel(writer, &plan.body)?;
-    state.active_verified = Some(identity);
+    state.active_verified = Some(identity.clone());
+    // Only after the actual successful source initial N2072 output.
+    state.formation_published = formation_proposal::capture_actual_publication(
+        session, services, state, &initial, &identity, &plan.body,
+    );
     Ok(())
 }
 
@@ -501,6 +554,12 @@ pub(super) fn publish_ready(
         state.active_seen = false;
         return Ok(());
     }
+    if let Some(published) = state.formation_published.take() {
+        // This routine is only invoked after actual C1715 completion,
+        // never from a requested action or a configuration observation.
+        state.formation_ready =
+            formation_proposal::observe_actual_ready(session, services, state, published);
+    }
     if state.active_seen {
         return Ok(());
     }
@@ -522,6 +581,23 @@ pub(super) fn publish_ready(
         .store
         .first_fleet_document(&identity.binding.account, identity.binding.character)
     else {
+        // Same actual observed closed→active C1715 Added path, no second
+        // formation creation or action proof. Existing initial flow unchanged.
+        drop(headers);
+        drop(shared);
+        if let Some(formed) = formation_proposal::prepare_formed_display(
+            session, services, &identity, &initial, false,
+        ) {
+            if let Some(body) = formed.body_before_send(session, services) {
+                let body = <&[u8; AIRSHIP_BODY_LEN]>::try_from(body)
+                    .map_err(|_| db(StoreError::InvalidRecord))?;
+                send_panel(writer, body)?;
+            }
+        } else {
+            navigation_delivery::publish_docked_readonly(
+                writer, session, services, &identity, &initial, false,
+            )?;
+        }
         return Ok(());
     };
     if !cache_compatible(&saved, &shared) {
@@ -545,6 +621,124 @@ pub(super) fn publish_ready(
         return Ok(());
     }
     send_panel(writer, &body)
+}
+
+/// A104 exact four original first formation cases only. No generic
+/// airship action/other slot, second valid spend or fresh formed authority.
+pub(super) fn try_formation(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    if !airship_first_fleet::formation::exact_request(request) || state.formation_ready.is_none() {
+        return Ok(false);
+    }
+    let Some(ready) = state.formation_ready.as_ref() else {
+        return Ok(false);
+    };
+    if let Some((panel, ack)) =
+        formation_proposal::prepare_refusal(session, services, state, ready, request)
+    {
+        // Original three exact negative responses: N2072 then Fail19.
+        let body = <&[u8; AIRSHIP_BODY_LEN]>::try_from(panel.as_slice())
+            .map_err(|_| db(StoreError::InvalidRecord))?;
+        send_panel(writer, body)?;
+        writer.write_packet(
+            MessageKey {
+                class: 1,
+                opcode: 681,
+            },
+            &ack,
+            false,
+        )?;
+        return Ok(true);
+    }
+    let Some(ready) = state.formation_ready.take() else {
+        return Ok(false);
+    };
+    let context = ready.context();
+    let Some(opaque) =
+        formation_proposal::seal_first_formation(session, services, state, ready, request)
+    else {
+        return Ok(true);
+    };
+    match services.store.commit_first_formation_current(opaque) {
+        Ok(known) => {
+            if let Some((dock, ack)) = formation_proposal::verify_known_formation(
+                session, services, state, &context, &known,
+            ) {
+                // Actual first formation source order: N2073 then ACK681.
+                writer.write_packet(
+                    MessageKey {
+                        class: 0,
+                        opcode: 2073,
+                    },
+                    &dock,
+                    false,
+                )?;
+                writer.write_packet(
+                    MessageKey {
+                        class: 1,
+                        opcode: 681,
+                    },
+                    &ack,
+                    false,
+                )?;
+                state.navigation_published =
+                    navigation_delivery::observe_actual_formation_publication(
+                        session, services, state, &context, &known, &dock, &ack,
+                    );
+            }
+            Ok(true)
+        }
+        Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => Ok(true),
+    }
+}
+
+pub(super) fn navigation_exact_request(request: &[u8]) -> bool {
+    navigation_delivery::exact_request(request)
+}
+
+/// Three exact source first navigation choices, only from the private
+/// successful current-session prior publication. Unknown/replays do not
+/// create a new route, write, or blanket refusal.
+pub(super) fn try_navigation(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    if !navigation_exact_request(request)
+        || !state
+            .navigation_published
+            .as_ref()
+            .is_some_and(|p| p.accepts(request))
+    {
+        return Ok(false);
+    }
+    let Some(published) = state.navigation_published.take() else {
+        return Ok(false);
+    };
+    let context = published.context();
+    let Some(opaque) =
+        navigation_delivery::seal_navigation(session, services, state, published, request)
+    else {
+        return Ok(true);
+    };
+    match services.store.commit_navigation_current(opaque) {
+        Ok(known) => {
+            state.navigation_published = navigation_delivery::publish_known_navigation(
+                writer, session, services, state, &context, &known,
+            )?;
+            Ok(true)
+        }
+        Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => Ok(true),
+    }
 }
 
 #[cfg(test)]

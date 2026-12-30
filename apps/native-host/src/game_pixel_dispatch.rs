@@ -2,6 +2,8 @@
 //! No explicit manual return, repeat dispatch, battle, rewards or assets.
 //! Future caller must record only after successful actual A091 first-entry
 //! publication, and clear on selection/exit/changed profile or due visitor.
+#[path = "game_pixel_boss_refusal.rs"]
+pub(super) mod boss_refusal;
 #[path = "game_pixel_free_shop.rs"]
 pub(super) mod free_shop;
 pub(crate) use free_shop::{ProductCommitProposal, ProductFingerprint, ProductSqlPrior};
