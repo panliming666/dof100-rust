@@ -1,7 +1,7 @@
 name: Original and native fixed public static item options local read
 on:
   push:
-    branches: ['feat/prd-g041-native-local-item-options-20261230']
+    branches: ['hold/prd-g041-native-local-item-options-20261230']
     paths:
       - 'tools/csharp-item-options-source-oracle/**'
       - '.github/workflows/rust-native-g041-local-item-options.yml'
