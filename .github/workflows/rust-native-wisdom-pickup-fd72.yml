@@ -1,7 +1,7 @@
 name: Native fd72 paid Wisdom original ground pickup
 on:
   push:
-    branches: ['feat/prd-wisdom-loot-fd72-20261230', 'feat/prd-wisdom-pickup-candidate-20261230']
+    branches: ['feat/prd-wisdom-loot-fd72-20261230', 'feat/prd-wisdom-pickup-candidate-20261230', 'feat/prd-wisdom-host-candidate-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-wisdom-pillar-oracle/**', '.github/workflows/rust-native-wisdom-pickup-fd72.yml']
   workflow_dispatch:
 permissions:

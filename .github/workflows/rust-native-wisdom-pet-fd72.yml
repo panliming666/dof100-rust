@@ -1,7 +1,7 @@
 name: Native fd72 paid Wisdom pet growth
 on:
   push:
-    branches: ['feat/prd-wisdom-pickup-fd72-20261230', 'feat/prd-wisdom-pet-candidate-20261230']
+    branches: ['feat/prd-wisdom-pickup-fd72-20261230', 'feat/prd-wisdom-pet-candidate-20261230', 'feat/prd-wisdom-host-candidate-20261230']
     paths: ['apps/native-host/**', 'tools/csharp-wisdom-pillar-oracle/**', '.github/workflows/rust-native-wisdom-pet-fd72.yml']
   workflow_dispatch:
 permissions:

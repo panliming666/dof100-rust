@@ -36,16 +36,25 @@ Evidence:
   raw templates. Production trusted RNG remains independent: this is not
   a full C4 frame or bit-identical random reward/Arad/room-selection proof.
 
-Remaining real production work (not covered by the green factory chain):
+Follow-up evidence on this integration candidate:
 
-- Equipped-pet settlement growth stage, guild clear, and nonfactory
-  activity/service hooks. The current C46 service identifies its unfinished
-  pet stage; its tests use no equipped pet/guild. The new C16 can encounter
-  such qualified roles: final integration must keep this concrete boundary
-  visible and complete the real stages, rather than altering Source eligibility.
-- Wisdom C43 must enter the shared grant/raw-CAS/replay and independent
-  Journey path. Existing ordinary-three guard does not admit Wisdom;
-  passing a fake dungeon id is not a valid adapter.
+- Equipped-pet settlement growth and the independent guild-clear save have
+  since been implemented and verified. Their exact Source, SQL, TCP and
+  failure coverage is recorded in
+  [pet clear](WISDOM_PET_CLEAR_FD72_20261230.md) and
+  [guild clear](WISDOM_GUILD_CLEAR_FD72_20261230.md). The original factory
+  cases above remain evidence for their original no-pet/no-guild inputs.
+- The C43 paid-ground receipt, mythology-copy metadata, literal-CAS,
+  retry and publication-prefix stages now have their own Source/SQL/TCP
+  evidence in [pickup](WISDOM_PICKUP_FD72_20261230.md). System randomness
+  stays independent; the pool, assets and packet/archive agreement are
+  verified without claiming identical random sequences.
+
+Remaining production work and validation boundaries:
+
+- Nonfactory activity/service hooks and additional combinations retain
+  their own validation requirements; the pet/guild suites do not establish
+  arbitrary combinations of every activity and service.
 - Death/revival, retry UI/cards, early returns, cross-owner retirement,
   disconnect/reentry, positive fixed pools and pet/guild/activity combinations
   need their own actual source/network cases. No full-Wisdom-play claim.
