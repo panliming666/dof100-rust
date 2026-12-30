@@ -41,7 +41,8 @@ Native:
 * SQL18/254 frames/54 refusals/18 repeats passed with all role fields/raw strings, accounts, complete documents, world revision/state and current-ID-only cache adoption.
 * `private-host-runs/20261230011018475-35fd92b5/summary.json`, producer `8f5bc61435efee3a7bbf94d073c08394f4e0b425`: SQL and **real TCP** both passed; TCP selects 18 original roles and compares all 254 frames, 54 refusals and 18 repeats. ResourcesCleaned=true. TCP duration 46s.
 * The first C4's original Finished[5]/[6] timestamp precedes its mail timestamp by one second. The test Clock starts at the actual original challenge timestamp and switches to the actual mail timestamp only after observing the real corresponding commit in its own isolated world. It never changes fixtures, role qualification, hidden tokens or stored state. All world/document values and raw document bytes still compare exactly. Later ordinary entries with no new Finished fact use their observed mail clock directly. No widened time window is used.
-* Lib/bin/new three targets plus affected old slot/publication targets passed strict Rust1.88 Clippy before the final dev-lineage merge. Final merge verification is recorded separately; do not automatically attribute the earlier result to a new head.
+* After the dev-lineage merge `93ba53008e`, strict Rust1.88 Clippy passed for lib/bin/new three targets and affected old slot/publication targets (exit0, 27.14s).
+* Final merged production replay: `private-host-runs/20261230013007388-8f71b035/summary.json`, producer `3a6ba7f6656157222a79a6b5ec648d31ae748b10`, Status=passed, IncludesTcp=true, ResourcesCleaned=true. SQL18/254/54/18 and real TCP18 selections/254/54/18 all passed again with the unchanged Source/proof hashes above. This follows restoration of the original isolated MySQL UUID/datadir. A preceding preflight collided with the copied slot-ticket suite lock; only the test lock name was isolated, with no production changes.
 
 ## Replay and CI
 
