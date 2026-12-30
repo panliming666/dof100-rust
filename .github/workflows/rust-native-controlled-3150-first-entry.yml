@@ -110,33 +110,54 @@ jobs:
             exit 1
           fi
           phase=clippy
-          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test controlled_3149_story --locked --offline -- -D warnings >"$build_log" 2>&1; then
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test controlled_3149_story --locked --offline --message-format=json -- -D warnings >"$build_log" 2>&1; then
             echo "NATIVE_CONTROLLED_3150_BUILD_FAIL phase=$phase"
-            # Only compiler codes and known fixture basenames/line numbers.
+            # Report structured compiler/lint identifiers and known basenames
+            # only. Do not disclose rendered messages, snippets or paths.
             python3 - "$build_log" <<'PYRUSTDIAG'
+          import json
           import re
           import sys
-          code = None
+          allowed = {
+              "controlled_3149_story.rs",
+              "controlled_3149_observation.rs",
+              "story3150_entry.rs",
+              "ordinary3_entry.rs",
+              "session.rs",
+              "game.rs",
+              "lib.rs",
+          }
+          code_pattern = re.compile(r"(?:E[0-9]{4}|clippy::[a-z][a-z0-9_]{0,79}|dead_code|unused_[a-z][a-z0-9_]{0,60}|unreachable_code|unreachable_patterns|deprecated)")
           seen = set()
-          error = re.compile(r"^error\[(E[0-9]{4})\]:")
-          where = re.compile(r"^\s*--> (?:[^:\n]*[/\\])?(controlled_3149_story\.rs|controlled_3149_observation\.rs|story3150_entry\.rs|ordinary3_entry\.rs|session\.rs|game\.rs):([0-9]{1,5}):[0-9]{1,5}$")
           with open(sys.argv[1], encoding="utf-8", errors="replace") as log:
               for record in log:
-                  record = record.rstrip("\n")
-                  if record.startswith("error"):
-                      match = error.match(record)
-                      code = match.group(1) if match else None
-                  elif code:
-                      match = where.match(record)
-                      if match:
-                          basename, line = match.groups()
-                          key = (code, basename, line)
-                          if key not in seen:
-                              seen.add(key)
-                              print(f"NATIVE_CONTROLLED_3150_COMPILER {code} {basename}:{line}")
-                              if len(seen) >= 12:
-                                  break
-                          code = None
+                  try:
+                      item = json.loads(record)
+                  except ValueError:
+                      continue
+                  if not isinstance(item, dict) or item.get("reason") != "compiler-message":
+                      continue
+                  message = item.get("message") or {}
+                  if message.get("level") != "error":
+                      continue
+                  code = (message.get("code") or {}).get("code")
+                  if not isinstance(code, str) or not code_pattern.fullmatch(code):
+                      continue
+                  location = "other"
+                  for span in message.get("spans", []):
+                      if not span.get("is_primary"):
+                          continue
+                      basename = span.get("file_name", "").replace(chr(92), "/").rsplit("/", 1)[-1]
+                      line = span.get("line_start")
+                      if basename in allowed and isinstance(line, int) and 1 <= line <= 99999:
+                          location = f"{basename}:{line}"
+                          break
+                  key = (code, location)
+                  if key not in seen:
+                      seen.add(key)
+                      print(f"NATIVE_CONTROLLED_3150_COMPILER {code} {location}")
+                      if len(seen) >= 12:
+                          break
           PYRUSTDIAG
             exit 1
           fi

@@ -283,10 +283,10 @@ fn unprotected_rest_zero(
     now: i64,
 ) -> Result<bool, StoreError> {
     Ok(crate::town_rest::rest_seconds(row)? == 0
-        && !state
+        && state
             .get("pc_rest_guard_until")
             .and_then(Value::as_i64)
-            .is_some_and(|until| until > now.saturating_mul(1000)))
+            .is_none_or(|until| until <= now.saturating_mul(1000)))
 }
 
 /// A loaded or pending first cell is an observation of the actual current

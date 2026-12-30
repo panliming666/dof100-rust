@@ -62,7 +62,7 @@ impl Decline {
 enum RecruitPlan {
     Drawn {
         data: Value,
-        state: AradAccountState,
+        state: Box<AradAccountState>,
         pick: Pick,
     },
     Declined(Decline),
@@ -204,7 +204,7 @@ fn ordinary_ticket_recruit(
     next = challenges.observe_recruit_only(&next, &state.roster.mercenaries, catalog, now)?;
     Ok(RecruitPlan::Drawn {
         data: next,
-        state,
+        state: Box::new(state),
         pick,
     })
 }
@@ -391,7 +391,7 @@ mod tests {
             panic!("expected ordinary ticket draw")
         };
         assert!(random.0.is_empty());
-        (data, state, pick)
+        (data, *state, pick)
     }
     fn replace_state(data: &mut Value, apply: impl FnOnce(&mut AradAccountState)) {
         let mut s = AradAccountState::read_native(data["AradState"].as_str()).unwrap();
