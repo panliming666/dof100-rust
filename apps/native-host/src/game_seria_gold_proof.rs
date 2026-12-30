@@ -629,3 +629,279 @@ fn actual_csharp_seria_gold_tcp() {
         "NATIVE_SERIA_GOLD_PASS catalog=11 cases=56 commits=34 sendFaults=4 tcp=16 tcpCommits=6 tcpQuest=5 outer=1 retiredTcp=2"
     );
 }
+
+// The existing C# SKU oracle supplies the original purchase baseline for
+// all four items. The use/rollback portion exercises Rust service + MySQL;
+// it makes no claim of a C# C44 oracle or client socket execution.
+#[test]
+#[ignore = "original Seria purchase fixture and separate empty local MySQL schema, Actions only"]
+fn actual_source_seria_plain_shop_use_rollback() {
+    use crate::{ordinary_recovery as recovery, terranium_sale::Context};
+    use std::collections::BTreeMap;
+
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(std::env::var("SERIA_GOLD_SOURCE_JSON").unwrap()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        source["SourceCommit"],
+        "68d38fbd5e2a26e6cbef6a500325a27299ddac1f"
+    );
+    assert_eq!(source["RustCommit"], std::env::var("RUST_COMMIT").unwrap());
+
+    let db = std::env::var("RUST_SERIA_PLAIN_USE_DATABASE").unwrap();
+    assert!(
+        db.strip_prefix("dnf100_seria_plain_use_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    let password = std::env::var("RUST_AUTH_TEST_PASSWORD").unwrap();
+    let store = NativeMysqlStore::initialize_empty(
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &db,
+            "cn100_audit",
+            password.clone(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut sql = Conn::new(
+        OptsBuilder::new()
+            .ip_or_hostname(Some("127.0.0.1"))
+            .tcp_port(33360)
+            .prefer_socket(false)
+            .db_name(Some(db))
+            .user(Some("cn100_audit"))
+            .pass(Some(password)),
+    )
+    .unwrap();
+    let cases = source["Cases"].as_array().unwrap();
+
+    // Alter only the selected physical row's expected source snapshot by
+    // one paid consumption; all other states and raw records are compared
+    // by the existing SQL helper.
+    let after_use = |mut image: Value, selected: &CharacterRecord, slot: u16, item: i64| {
+        image["Revision"] = json!(image["Revision"].as_i64().unwrap() + 1);
+        let raw = image["Characters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| row(v).id == selected.id)
+            .unwrap();
+        let mut r = row(raw);
+        let mut state = r.state().unwrap();
+        let bag = state["inventory"].as_array_mut().unwrap();
+        let at = bag
+            .iter()
+            .position(|v| v[0] == i64::from(slot) && v[1] == item)
+            .unwrap();
+        let left = bag[at][2].as_i64().unwrap() - 1;
+        if left == 0 {
+            bag.remove(at);
+        } else {
+            bag[at][2] = json!(left);
+        }
+        r.state_json = state.to_string();
+        *raw = serde_json::to_value(r).unwrap();
+        image
+    };
+    let assert_denied = |outcome: &recovery::Outcome| {
+        assert!(outcome.prepared.is_none());
+        assert_eq!(outcome.packets.len(), 1);
+        assert_eq!(
+            (outcome.packets[0].class, outcome.packets[0].opcode),
+            (1, 44)
+        );
+        assert_eq!(&outcome.packets[0].body[..4], &[0, 20, 0, 0]);
+    };
+    let assert_used = |outcome: &recovery::Outcome| {
+        assert!(outcome.prepared.is_some());
+        assert_eq!(outcome.packets.len(), 2);
+        assert_eq!(
+            (outcome.packets[0].class, outcome.packets[0].opcode),
+            (1, 44)
+        );
+        assert_eq!(outcome.packets[0].body.first(), Some(&1));
+        assert_eq!(
+            (outcome.packets[1].class, outcome.packets[1].opcode),
+            (0, 14)
+        );
+    };
+    for (item, price) in [(1106i64, 100), (1112, 100), (1108, 400), (1114, 400)] {
+        let name = format!("sku-{item}");
+        let case = cases.iter().find(|v| v["Name"] == name).unwrap();
+        assert_eq!(case["Owner"], true);
+        assert_eq!(case["Committed"], true);
+        assert_eq!(case["SaveFault"], false);
+        assert_eq!(case["Phase"], "Town");
+        assert_eq!(
+            (case["Town"].as_u64(), case["Area"].as_u64()),
+            (Some(38), Some(1))
+        );
+        let selected = row(&case["Selected"]);
+        let initial_count = held(&selected, item);
+        let now = case["Now"].as_i64().unwrap();
+        let runtime = crate::room_loading::RoomRuntime {
+            phase: "Town".into(),
+            town: 38,
+            area: 1,
+            x: 450,
+            y: 234,
+            ..Default::default()
+        };
+        seed(&mut sql, &case["Before"]);
+        let docs = documents(&mut sql);
+        let shop_body = decode(&case["Body"]);
+        let shop = |selected: &CharacterRecord, fixed_revision| {
+            crate::seria_gold_shop::execute(
+                &store,
+                &Context {
+                    selected: Some(selected),
+                    owner: true,
+                    runtime: &runtime,
+                    window: None,
+                    now,
+                },
+                &shop_body,
+                fixed_revision,
+            )
+            .unwrap()
+        };
+        let paid = shop(&selected, case["SelectedFixedRevision"].as_i64());
+        let purchased = paid.saved.as_ref().unwrap().character.clone();
+        assert_eq!(held(&purchased, item), initial_count + 1);
+        let mut packets = Vec::new();
+        crate::seria_gold_shop::publish(paid, now, |p| {
+            packets.push(p);
+            Ok(())
+        })
+        .unwrap();
+        compare_packets(&packets, &case["Frames"], &name);
+        compare(&mut sql, &case["After"], &name);
+        assert_eq!(documents(&mut sql), docs);
+
+        let use_request = |current: &CharacterRecord| {
+            let state = current.state().unwrap();
+            let stacks: Vec<_> = crate::tutorial_flags::inventory(&state, now)
+                .into_iter()
+                .filter(|r| r.1 == item)
+                .collect();
+            assert_eq!(stacks.len(), 1);
+            let slot = u16::try_from(stacks[0].0).unwrap();
+            let mut body = slot.to_le_bytes().to_vec();
+            body.extend(1u32.to_le_bytes());
+            body.extend(u32::try_from(item).unwrap().to_le_bytes());
+            (slot, recovery::parse(&body).unwrap())
+        };
+        let fixed = |snapshot: &crate::store::NativeAccountSnapshot| {
+            crate::selection_session::fixed_view_revision(snapshot, &selected.account_id).unwrap()
+        };
+        let context = |snapshot: &crate::store::NativeAccountSnapshot, current, legal| {
+            recovery::Context {
+                current,
+                legal,
+                now,
+                // Same injected service-call tick throughout. Ordinary
+                // untimed purchases must never create or consult a group.
+                tick: 100,
+                fixed_revision: fixed(snapshot),
+            }
+        };
+        let original = store.account_snapshot(&selected.account_id).unwrap();
+        let (slot, req) = use_request(&purchased);
+        let before = physical(&mut sql);
+        // Real pre-existing runtime cooldown values are outside the scope of
+        // these no-timer items. Keep them exactly unchanged in all outcomes.
+        let timers = BTreeMap::from([(0, 10000), (1, 10000), (2, 10000)]);
+        let mut ready = timers.clone();
+        for (owner, legal) in [(false, true), (true, false)] {
+            let denied = recovery::execute(
+                &store,
+                Some(&purchased),
+                req,
+                context(&original, owner, legal),
+                &mut ready,
+            )
+            .unwrap();
+            assert_denied(&denied);
+            assert_eq!(physical(&mut sql), before);
+            assert_eq!(documents(&mut sql), docs);
+            assert_eq!(ready, timers);
+        }
+
+        sql.query_drop("CREATE TRIGGER seria_plain_use_fault BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated Seria consumption failure'").unwrap();
+        let fault = recovery::execute(
+            &store,
+            Some(&purchased),
+            req,
+            context(&original, true, true),
+            &mut ready,
+        );
+        sql.query_drop("DROP TRIGGER seria_plain_use_fault")
+            .unwrap();
+        assert_denied(&fault.unwrap());
+        assert_eq!(physical(&mut sql), before);
+        assert_eq!(documents(&mut sql), docs);
+        assert_eq!(ready, timers);
+
+        let used = recovery::execute(
+            &store,
+            Some(&purchased),
+            req,
+            context(&original, true, true),
+            &mut ready,
+        )
+        .unwrap();
+        assert_used(&used);
+        let saved = used.prepared.unwrap();
+        assert_eq!(held(&saved.character, item), initial_count);
+        let mut expected = after_use(case["After"].clone(), &selected, slot, item);
+        compare(&mut sql, &expected, &name);
+        assert_eq!(documents(&mut sql), docs);
+        assert_eq!(ready, timers);
+
+        // Repeat the same source-backed paid purchase, not a seeded item.
+        // Each use only removes one of these actual paid additions.
+        let second = shop(&saved.character, fixed(&saved.snapshot));
+        let purchased2 = second.saved.as_ref().unwrap().character.clone();
+        assert_eq!(held(&purchased2, item), initial_count + 1);
+        crate::seria_gold_shop::publish(second, now, |_| Ok(())).unwrap();
+        let (slot2, req2) = use_request(&purchased2);
+        assert_eq!(slot2, slot);
+        let mut expected_paid = case["After"].clone();
+        expected_paid["Revision"] = json!(expected["Revision"].as_i64().unwrap() + 1);
+        let raw = expected_paid["Characters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|v| row(v).id == selected.id)
+            .unwrap();
+        let mut r = row(raw);
+        let mut state = r.state().unwrap();
+        state["gold"] = json!(state["gold"].as_i64().unwrap() - price);
+        r.state_json = state.to_string();
+        *raw = serde_json::to_value(r).unwrap();
+        compare(&mut sql, &expected_paid, &name);
+        let second_snapshot = store.account_snapshot(&selected.account_id).unwrap();
+        let used2 = recovery::execute(
+            &store,
+            Some(&purchased2),
+            req2,
+            context(&second_snapshot, true, true),
+            &mut ready,
+        )
+        .unwrap();
+        assert_used(&used2);
+        assert_eq!(
+            held(&used2.prepared.unwrap().character, item),
+            initial_count
+        );
+        expected = after_use(expected_paid, &selected, slot2, item);
+        compare(&mut sql, &expected, &name);
+        assert_eq!(documents(&mut sql), docs);
+        assert_eq!(ready, timers);
+    }
+    println!(
+        "NATIVE_SERIA_PLAIN_SHOP_USE_PASS source_skus=4 paid=8 consumed=8 rollbacks=4 denied=8 untimed=true"
+    );
+}

@@ -162,10 +162,11 @@ fn unmapped(state: &Value, cargo: bool) -> bool {
     })
 }
 pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack) -> bool {
-    // The two group-2 supplies, four source ordinary alchemy products and
-    // source gold-shop skewer are held-only in this consumable route; no
-    // additional move, warehouse, or mailbox catalogs are opened here.
-    let held_only = matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117 | 10305900);
+    // Existing group-2/ordinary alchemy supplies, source gold-shop skewer
+    // and exact Seria fallback consumables are admitted only when held; no
+    // additional move, warehouse, or mailbox catalog is expanded.
+    let held_only = matches!(stack.1, 8 | 2660671 | 1110 | 1111 | 1116 | 1117 | 10305900)
+        || u32::try_from(stack.1).is_ok_and(crate::ordinary_recovery::seria_plain);
     let allowed = if held_only {
         ((3..=8).contains(&stack.0)
             || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&stack.0))
@@ -1101,6 +1102,21 @@ mod remy_move_tests {
     use super::*;
     use crate::store::AccountRecord;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn seria_plain_held_consumption_never_expands_custody() {
+        for item in [1106, 1112, 1108, 1114] {
+            assert!(!ordinary_recovery_move(item));
+            assert!(!ordinary_custody_stack(item));
+            assert!(!supported(item));
+            assert!(!merge_material(item));
+            let state = json!({"inventory":[[65,item,i32::MAX]]});
+            assert!(ordinary_recovery_consumption_safe(
+                &state,
+                (65, item, i64::from(i32::MAX))
+            ));
+        }
+    }
 
     fn fixture(inventory: Value) -> NativeAccountSnapshot {
         let owner = "remy-movement-fixture".to_owned();
