@@ -82,6 +82,35 @@ async Task<LessonClient> Join(string label){
         for(int i=0;i<100&&online.Count!=0;i++)await Task.Delay(20);
         Need(online.Count==0);
     }
+    async Task TutorialReturn(string label){
+        phase="tutorial-source-gate";var original=Row(label);var current=Current(label);
+        Need(current.Phase=="Town"&&current.Selected?.Id==original.Id&&!CharStore.IsTutorialFinished(original)&&current.BackpackInitSent);
+        var route=TutorialCatalog.For(original);
+        Need(route.Job==original.Job&&route.Grow==0&&!route.EventOnly&&route.Dungeon==7115);
+        var priorBag=CharStore.GetInventory(original).ToArray();var priorDone=CharStore.GetCompletedQuests(original).ToArray();
+        int priorGold=CharStore.GetGold(original),priorCera=CharStore.GetCera(original);ulong priorExp=CharStore.GetExp(original);
+        bool NoReward(byte[][] frames)=>!frames.Any(f=>Key(f,0,31)||Key(f,0,34)||Key(f,0,35)||Key(f,0,38)||Key(f,0,39)||Key(f,1,46)||Key(f,1,43));
+        phase="tutorial-bootstrap";var entered=await peer!.Exchange(120,[]);
+        current=Current(label);
+        Need(current.Phase=="DungeonSelect"&&current.DungeonId==route.Dungeon&&current.MapId==Packets.DungeonFirstRoom(route.Dungeon)
+            && entered.Any(f=>Key(f,1,16)&&f[16]==1)&&entered.Any(f=>Key(f,0,29))&&NoReward(entered));
+        phase="tutorial-load";var loaded=await peer.Exchange(37,[]);
+        current=Current(label);
+        Need(current.Phase=="Dungeon"&&current.DungeonId==route.Dungeon&&current.MapId==Packets.DungeonFirstRoom(route.Dungeon)
+            && current.RoomKills.Count==0&&current.Kills==0&&current.PickedDrops.Count==0&&!current.Op31Sent&&!current.SettlementStarted&&!current.SettlementPublished
+            && !CharStore.IsTutorialFinished(Row(label))&&NoReward(loaded));
+        phase="tutorial-incomplete-exit";long revision=Revision();var returned=await peer.Exchange(42,[]);
+        current=Current(label);var saved=Row(label);
+        Need(returned.Any(f=>Key(f,1,42)&&f[16]==1)&&returned.Any(f=>Key(f,0,23))&&NoReward(returned)
+            && current.Phase=="Town"&&current.Town==route.Town[0]&&current.Area==route.Town[1]
+            && current.X==route.Position[0]&&current.Y==route.Position[1]&&CharStore.IsTutorialFinished(saved)
+            && current.Kills==0&&!current.Op31Sent&&!current.SettlementStarted&&!current.SettlementPublished&&Revision()>revision);
+        Need(saved.Id==original.Id&&saved.AccountId==original.AccountId&&saved.Level==original.Level&&CharStore.GetExp(saved)==priorExp
+            && CharStore.GetGold(saved)==priorGold&&CharStore.GetCera(saved)==priorCera&&CharStore.GetInventory(saved).SequenceEqual(priorBag)
+            && CharStore.GetCompletedQuests(saved).SequenceEqual(priorDone)&&!CharStore.GetCompletedQuests(saved).Contains(3156u)
+            && !TownResume.RegionAccessAllowed(saved,39,0));
+        cases.Add(new{Label=label+"-tutorial",ActualOriginalEntry=true,ActualIncompleteReturn=true,NoKillOrReward=true,Entered=entered,Loaded=loaded,Returned=returned,After=Capture()});
+    }
     async Task Past(string label){
         var row=Row(label);var old=Physical();long rev=Revision();var physicalBefore=JsonSerializer.SerializeToElement(Capture());
         Need(!CharStore.GetCompletedQuests(row).Contains(3156u)&&!TownResume.RegionAccessAllowed(row,39,0));
@@ -161,7 +190,7 @@ async Task<LessonClient> Join(string label){
     }
     try{
         phase="selection-adult";peer=await Join("ADULT");Need(Current("ADULT").Selected!.Level==35&&!game.Activities.Read().MasterEnabled);
-        phase="past-adult";await Past("ADULT");
+        await TutorialReturn("ADULT");phase="past-adult";await Past("ADULT");
         phase="ordinary-plaza";await Plaza("ADULT");
         phase="wrong-location";await Observe("ADULT","wrong-location",phrase,false);
         phase="near-aisha";await Near("ADULT");
@@ -171,12 +200,12 @@ async Task<LessonClient> Join(string label){
         Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT");phase="reselect";await Near("ADULT");await Observe("ADULT","reselect-guide",phrase,true);
         phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT");phase="relogin";await Near("ADULT");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
         phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
-        phase="past-low";await Past("LOW");
+        await TutorialReturn("LOW");phase="past-low";await Past("LOW");
         phase="low-level";await Plaza("LOW");phase="low-level";await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
-        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,ControlledLevelsOnly=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
+        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
     }
     finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
-    Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
+    Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
 }catch(Exception ex){var kind=ex.GetType().Name.ToLowerInvariant();if(kind is not ("invaliddataexception" or "argumentexception" or "targetinvocationexception" or "nullreferenceexception" or "invalidoperationexception" or "ioexception" or "mysqlexception" or "socketexception" or "operationcanceledexception" or "jsonexception" or "typeinitializationexception"))kind="other";Console.WriteLine($"CSHARP_ORDINARY_AISHA_FAIL phase={phase} kind={kind}");Environment.ExitCode=1;}
 sealed class LessonClient:IDisposable{
     public TcpClient Client{get;}=new();ushort sequence;

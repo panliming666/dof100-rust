@@ -43,7 +43,7 @@ jobs:
           cid=""
           attempted=0
           phase=pin
-          marker="CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1"
+          marker="CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1"
           finish() {
             local status=$?
             trap - EXIT
@@ -145,7 +145,7 @@ jobs:
           # produce3156 before real ordinary area/position and own C17 guidance.
           if ! dotnet run --no-build --project "$project" "$property" -- "$raw/source.json" > "$raw/source.log" 2>&1; then
             # Allow only a fixed source phase name, never an original message.
-            for stage in arguments fixture-config source-init source-roles source-sql source-listeners selection-adult past-adult ordinary-plaza seria-exit travel-source-gate travel-precheck travel-area travel-remembered wrong-location near-aisha guide unmatched reselect relogin selection-low past-low low-level evidence; do
+            for stage in arguments fixture-config source-init source-roles source-sql source-listeners selection-adult tutorial-source-gate tutorial-bootstrap tutorial-load tutorial-incomplete-exit past-adult ordinary-plaza seria-exit travel-source-gate travel-precheck travel-area travel-remembered wrong-location near-aisha guide unmatched reselect relogin selection-low past-low low-level evidence; do
               for kind in invaliddataexception argumentexception targetinvocationexception nullreferenceexception invalidoperationexception ioexception mysqlexception socketexception operationcanceledexception jsonexception typeinitializationexception other; do
                 if grep -Fxq "CSHARP_ORDINARY_AISHA_FAIL phase=$stage kind=$kind" "$raw/source.log"; then
                   printf 'source-phase=%s exception=%s pass=0 fail=1\n' "$stage" "$kind"
