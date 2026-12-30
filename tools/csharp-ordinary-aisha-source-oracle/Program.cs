@@ -156,19 +156,29 @@ async Task<LessonClient> Join(string label){
         Need(Physical()==completedPhysical&&repeat.All(f=>!Key(f,0,14))&&repeat.Any(f=>Key(f,0,561))&&repeat.Any(f=>Key(f,0,342))&&repeat.Any(f=>Key(f,0,21)));
         cases.Add(new{Label=label+"-past",Plan3156=true,ActualFreshReselect=true,FreshRoster=roster,FreshSelection=selected,FreshReady=ready,Plan=plan,RepeatPlan=repeatPlan,Before=physicalBefore,Preview=preview,InvalidPreview=invalidPreview,InvalidSkip=invalidSkip,Rollback=rollback,Clear=clear,Repeat=repeat,After=Capture()});
     }
-    async Task Area(string label,uint town,byte area,ushort x,ushort y){
+    var travel=new List<object>();
+    async Task<byte[][]> MoveStep(string label,string visit,ushort op,byte[] body){
+        var current=Current(label);var before=Capture();
+        var from=(current.Town,current.Area,current.X,current.Y,current.Dir);
+        var frames=await peer!.Exchange(op,body);
+        var now=Current(label);
+        travel.Add(new{Label=label,Visit=visit,Opcode=op,Body=body,Before=before,After=Capture(),Frames=frames,
+            From=new{from.Town,from.Area,from.X,from.Y,from.Dir},To=new{now.Town,now.Area,now.X,now.Y,now.Dir}});
+        return frames;
+    }
+    async Task Area(string label,string visit,uint town,byte area,ushort x,ushort y){
         phase="travel-source-gate";var source=Current(label);var origin=(source.Town,source.Area);var row=Row(label);
         var destination=new TownResume(town,area,x,y,5);
         Need(TownResume.RegionAccessAllowed(row,town,area)&&destination.Allowed(row));
         byte[] pre=new byte[17];BitConverter.GetBytes(town).CopyTo(pre,0);pre[4]=area;pre[16]=3;
-        phase="travel-precheck";var check=await peer!.Exchange(745,pre);Need(check.Any(f=>Key(f,1,745)&&f[16]==1));
+        phase="travel-precheck";var check=await MoveStep(label,visit,745,pre);Need(check.Any(f=>Key(f,1,745)&&f[16]==1));
         byte[] move=new byte[20];BitConverter.GetBytes(town).CopyTo(move,0);move[4]=area;BitConverter.GetBytes(x).CopyTo(move,5);BitConverter.GetBytes(y).CopyTo(move,7);move[9]=5;
         BitConverter.GetBytes(origin.Town).CopyTo(move,10);move[14]=(byte)origin.Area;
-        phase="travel-area";var response=await peer.Exchange(36,move);
+        phase="travel-area";var response=await MoveStep(label,visit,36,move);
         var current=Current(label);Need(current.Phase=="Town"&&current.Town==town&&current.Area==area&&current.X==x&&current.Y==y);
         Need(response.Any(f=>Key(f,0,23)));
     }
-    async Task Plaza(string label){
+    async Task Plaza(string label,string visit){
         var current=Current(label);
         // The default Seria street38/0 is not a remembered-public-town
         // entry. Walk through the exact source room mat, never synthesize
@@ -176,29 +186,29 @@ async Task<LessonClient> Join(string label){
         if(current.Town==38&&current.Area==1){
             phase="seria-exit";Need(current.Phase=="Town"&&current.BackpackInitSent&&CharStore.IsTutorialFinished(Row(label)));
             byte[] door=new byte[7];BitConverter.GetBytes((ushort)450).CopyTo(door,0);BitConverter.GetBytes((ushort)340).CopyTo(door,2);door[4]=5;
-            var departed=await peer!.Exchange(35,door);current=Current(label);
+            var departed=await MoveStep(label,visit,35,door);current=Current(label);
             Need(departed.Any(f=>Key(f,0,23))&&current.Phase=="Town"&&current.Area==0
                 && (current.Town==38&&current.X==622&&current.Y==196||current.Town==39&&new TownResume(39,0,current.X,current.Y,current.Dir).Allowed(Row(label))));
         }
-        if(current.Town==38&&current.Area==0)await Area(label,39,0,582,188);
+        if(current.Town==38&&current.Area==0)await Area(label,visit,39,0,582,188);
         else{
             phase="travel-remembered";Need(current.Town==39&&current.Area==0&&new TownResume(39,0,582,188,5).Allowed(Row(label)));
             byte[] far=new byte[7];BitConverter.GetBytes((ushort)582).CopyTo(far,0);BitConverter.GetBytes((ushort)188).CopyTo(far,2);far[4]=5;
-            await peer!.Exchange(35,far);current=Current(label);
+            await MoveStep(label,visit,35,far);current=Current(label);
             Need(current.Town==39&&current.Area==0&&current.X==582&&current.Y==188);
         }
     }
-    async Task Near(string label){
+    async Task Near(string label,string visit){
         const ushort x=1934,y=190;
         Need(Current(label).Town==39&&Current(label).Area==0&&new TownResume(39,0,x,y,5).Allowed(Row(label)));
         byte[] walk=new byte[7];BitConverter.GetBytes(x).CopyTo(walk,0);BitConverter.GetBytes(y).CopyTo(walk,2);walk[4]=5;
-        await peer!.Exchange(35,walk);var now=Current(label);Need(now.X==x&&now.Y==y);
+        await MoveStep(label,visit,35,walk);var now=Current(label);Need(now.X==x&&now.Y==y);
     }
     byte[] Chat(string text){using var ms=new MemoryStream();using var w=new BinaryWriter(ms);w.Write((byte)3);w.Write((ushort)0);w.Write(0u);Need(NativeSocialText.Write(w,text,8));var b=ms.ToArray();Need(b.Length==19);return b;}
     string Feedback(byte[] f){if(!Key(f,0,488)||f.Length<21)return "";int at=17;return NativeSocialText.Read(f,ref at,1000,out var msg)&&at==f.Length?msg:"";}
     async Task Observe(string label,string kind,string text,bool guide){
         await peer!.Probe();await Task.Delay(300);
-        string before=Physical();var current=Current(label);var position=(current.Town,current.Area,current.X,current.Y);var row=Row(label);
+        string before=Physical();var physicalBefore=Capture();var current=Current(label);var position=(current.Town,current.Area,current.X,current.Y);var row=Row(label);
         var body=Chat(text);var frames=await peer.Exchange(17,body);var now=Current(label);
         Need(Physical()==before&&now.Selected?.Id==row.Id&&(now.Town,now.Area,now.X,now.Y)==position);
         var messages=frames.Where(f=>Key(f,0,488)).ToArray();
@@ -210,27 +220,28 @@ async Task<LessonClient> Join(string label){
             Need(messages.All(f=>Feedback(f)!=guidance)&&frames.Any(f=>Key(f,0,12)));
         }
         Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,561)||Key(f,0,342)||Key(f,0,118)||Key(f,1,31)||Key(f,1,34)||Key(f,1,16)));
-        cases.Add(new{Label=kind,Opcode=17,Body=body,Frames=frames,PhysicalZero=true,Guide=guide});
+        cases.Add(new{Label=kind,Owner=label,Opcode=17,Body=body,Frames=frames,Before=physicalBefore,After=Capture(),Position=new{now.Town,now.Area,now.X,now.Y,now.Dir},PhysicalZero=true,Guide=guide});
     }
     try{
         phase="selection-adult";peer=await Join("ADULT");Need(Current("ADULT").Selected!.Level==35&&!game.Activities.Read().MasterEnabled);
         await TutorialReturn("ADULT");phase="past-adult";await Past("ADULT");
-        phase="ordinary-plaza";await Plaza("ADULT");
+        phase="ordinary-plaza";await Plaza("ADULT","first-far");
         phase="wrong-location";await Observe("ADULT","wrong-location",phrase,false);
-        phase="near-aisha";await Near("ADULT");
+        phase="near-aisha";await Near("ADULT","first-near");
         phase="guide";await Observe("ADULT","guide",phrase,true);await Observe("ADULT","repeat-guide",phrase,true);
         phase="unmatched";await Observe("ADULT","unmatched","普通聊天",false);
         phase="reselect";Need((await peer.Exchange(7,[])).Any(f=>Key(f,1,7)&&f[16]==1));Need((await peer.Exchange(4,[0,0])).Any(f=>Key(f,1,4)&&f[16]==1));await peer.Exchange(1715,new byte[16]);
-        Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT");phase="reselect";await Near("ADULT");await Observe("ADULT","reselect-guide",phrase,true);
-        phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT");phase="relogin";await Near("ADULT");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
+        Need(CharStore.GetCompletedQuests(Row("ADULT")).Contains(3156u));await Plaza("ADULT","reselect-far");phase="reselect";await Near("ADULT","reselect-near");await Observe("ADULT","reselect-guide",phrase,true);
+        phase="relogin";await Leave();peer=await Join("ADULT");await Plaza("ADULT","relogin-far");phase="relogin";await Near("ADULT","relogin-near");await Observe("ADULT","relogin-guide",phrase,true);await Leave();
         phase="selection-low";peer=await Join("LOW");Need(Current("LOW").Selected!.Level==34);
         await TutorialReturn("LOW");phase="past-low";await Past("LOW");
-        phase="low-level";await Plaza("LOW");phase="low-level";await Near("LOW");await Observe("LOW","low-level",phrase,false);await Leave();
-        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owners=owners,Initial=initial,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualPastRollbackRepeat=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Complete=true}));
+        phase="low-level";await Plaza("LOW","first-far");phase="low-level";await Near("LOW","first-near");await Observe("LOW","low-level",phrase,false);await Leave();
+        phase="evidence";File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=pin,RustCommit=rust,Owners=owners,Initial=initial,ControlledLevelsOnly=true,ActualTutorialIncompleteReturn=true,ActualPast3156=true,ActualPastRollbackRepeat=true,ActualNormalTown=true,NoTeachingOrRewards=true,NoOtherRecipients=true,Cases=cases,Travel=travel,Complete=true}));
     }
     finally{peer?.Dispose();auth.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;stop.Dispose();}
     Console.WriteLine("CSHARP_ORDINARY_AISHA_PASS controlled-levels=35/34 actual-tutorial-return=2 actual-C1449-3156=2 local-town=2 C17-guide=1 repeats=1 wrong-location=1 low-level=1 unmatched=1 zero-writes=1 reselect=1 relogin=1 no-other-recipient=1");
     Console.WriteLine("CSHARP_ORDINARY_AISHA_PAST_PASS actual-roles=2 dynamic-plan-3156=2 invalid=2 rollback=2 repeat-empty=2 full-state=2 no-seed=1");
+    Console.WriteLine("CSHARP_ORDINARY_AISHA_GUIDE_VECTORS_PASS actual-travel=1 own-guide=1 zero-writes=1 physical=1 no-other-recipient=1");
 }catch(Exception ex){var kind=ex.GetType().Name.ToLowerInvariant();if(kind is not ("invaliddataexception" or "argumentexception" or "targetinvocationexception" or "nullreferenceexception" or "invalidoperationexception" or "ioexception" or "mysqlexception" or "socketexception" or "operationcanceledexception" or "jsonexception" or "typeinitializationexception"))kind="other";Console.WriteLine($"CSHARP_ORDINARY_AISHA_FAIL phase={phase} kind={kind}");Environment.ExitCode=1;}
 sealed class LessonClient:IDisposable{
     public TcpClient Client{get;}=new();ushort sequence;
