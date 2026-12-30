@@ -603,7 +603,7 @@ mod tests {
             &other,
         ));
         for (field, value) in [
-            ("accepted_quests", json!([3151,3152])),
+            ("accepted_quests", json!([3151, 3152])),
             ("wisdom_map_ready", json!({"3151":true})),
             (
                 "pending_story_cards",
