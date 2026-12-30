@@ -77,19 +77,16 @@ fn canonical_pets(state: &Value) -> Result<Value, StoreError> {
     serde_json::to_value(pets).map_err(|_| StoreError::InvalidRecord)
 }
 
-/// Original CommitGift's preview/receipt/remodel candidate, before its CAS.
-/// All new inventory copies are the proven single untimed product in this plan.
-pub fn received_candidate(
+/// Original PreviewGift for a plan that leaves avatar/pet stock unchanged and
+/// introduces no timed stone. Both ordinary STK and remodel callers prove that
+/// restriction before using this shared preview; receipt validation is later.
+pub(crate) fn preview_inventory(
     row: &CharacterRecord,
-    plan: &GiftPlan,
+    inventory: &[(i32, i64, i64)],
     now: i64,
-) -> Result<Option<CharacterRecord>, StoreError> {
-    let Some(rule) = template(plan.source)? else {
-        return Ok(None);
-    };
+) -> Result<Value, StoreError> {
     let before = row.state()?;
-    let mut preview =
-        crate::period_inventory::write_effective_inventory(&before, &plan.inventory, now)?;
+    let mut preview = crate::period_inventory::write_effective_inventory(&before, inventory, now)?;
     let mut avatars = crate::avatar_inventory::read_bag(&before);
     avatars.sort_by_key(|avatar| avatar.slot);
     preview["avatar_inventory"] = json!(
@@ -106,6 +103,20 @@ pub fn received_candidate(
             .collect::<Vec<_>>()
     );
     preview["pet_inventory"] = canonical_pets(&before)?;
+    Ok(preview)
+}
+
+/// Original CommitGift's preview/receipt/remodel candidate, before its CAS.
+/// All new inventory copies are the proven single untimed product in this plan.
+pub fn received_candidate(
+    row: &CharacterRecord,
+    plan: &GiftPlan,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let Some(rule) = template(plan.source)? else {
+        return Ok(None);
+    };
+    let preview = preview_inventory(row, &plan.inventory, now)?;
     let Some(received) = crate::tutorial_flags::write_received_untimed(
         row,
         preview,
