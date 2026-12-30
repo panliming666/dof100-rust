@@ -19,7 +19,8 @@ const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok){Console.Error.WriteLine("CSHARP_PIXEL_DISPATCH_RETURN_CHECK:"+stage);throw new InvalidOperationException("Original Pixel dispatch return invariant: "+stage);}}
 bool repeatedReloginOnly=args.Length==2&&args[1]=="--repeated-active-relogin";
-Need((args.Length==1||repeatedReloginOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool gearRefusalOnly=args.Length==2&&args[1]=="--gear-no-input-refusal";
+Need((args.Length==1||repeatedReloginOnly||gearRefusalOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -27,22 +28,23 @@ string? reloginMode=Environment.GetEnvironmentVariable("PIXEL_ACTIVE_RELOGIN_ONL
 Need(reloginMode is null or "1","explicit optional original relogin mode");
 Need(!repeatedReloginOnly||reloginMode is null,"repeat recovery separate from historical active relogin");
 bool reloginOnly=reloginMode=="1"||repeatedReloginOnly;
+Need(!gearRefusalOnly||!reloginOnly,"gear refusal is separate from original relogin modes");
 string? receiptMode=Environment.GetEnvironmentVariable("PIXEL_ACTIVE_RELOGIN_RECEIPT");
 Need(receiptMode is null or "1","explicit optional private receipt");
 bool writeReceipt=receiptMode=="1";
 Need(!writeReceipt||reloginOnly&&!repeatedReloginOnly,"receipt only historical original relogin proof");
 var options=new MySqlConnectionStringBuilder(connection);
-Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,repeatedReloginOnly?"^dnf100_pixel_repeat_relogin_source_[0-9]+$":reloginOnly?"^dnf100_pixel_active_relogin_source_[0-9]+$":"^dnf100_pixel_dispatch_return_source_[0-9]+$"),"isolated original MySQL");
+Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,gearRefusalOnly?"^dnf100_pixel_gear_refusal_source_[0-9]+$":repeatedReloginOnly?"^dnf100_pixel_repeat_relogin_source_[0-9]+$":reloginOnly?"^dnf100_pixel_active_relogin_source_[0-9]+$":"^dnf100_pixel_dispatch_return_source_[0-9]+$"),"isolated original MySQL");
 var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWORD");var mac=Env("CN100_TEST_GAME_MAC");
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
-Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith(repeatedReloginOnly?"pixel-repeat-relogin-source-":reloginOnly?"pixel-active-relogin-source-":"pixel-dispatch-return-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
-if(writeReceipt||repeatedReloginOnly){
+Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith(gearRefusalOnly?"pixel-gear-refusal-source-":repeatedReloginOnly?"pixel-repeat-relogin-source-":reloginOnly?"pixel-active-relogin-source-":"pixel-dispatch-return-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(writeReceipt||repeatedReloginOnly||gearRefusalOnly){
     if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("private receipt requires Linux");
     string root=Env("RUNNER_TEMP");
     Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(root)&&Path.GetFullPath(root)==root&&Directory.Exists(root),"original private receipt root");
     Need(Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==root&&
-         Regex.IsMatch(Path.GetFileName(dir),repeatedReloginOnly?"^pixel-repeat-relogin-source-[A-Za-z0-9]{6}$":"^pixel-active-relogin-source-[A-Za-z0-9]{6}$"),"original private direct generated directory");
+         Regex.IsMatch(Path.GetFileName(dir),gearRefusalOnly?"^pixel-gear-refusal-source-[A-Za-z0-9]{6}$":repeatedReloginOnly?"^pixel-repeat-relogin-source-[A-Za-z0-9]{6}$":"^pixel-active-relogin-source-[A-Za-z0-9]{6}$"),"original private direct generated directory");
     Need((File.GetAttributes(root)&FileAttributes.ReparsePoint)==0&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&
          File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),"original private nonlinked dir");
 }
@@ -100,7 +102,7 @@ GameSession Current(){
     Need(online.Count==1&&online.TryGetValue(role.Id,out _),"only one original generated online owner");
     var actor=online[role.Id];
     Need(actor.Account==owner&&actor.Selected?.Id==role.Id&&actor.Selected.AccountId==owner&&actor.Authed&&actor.Phase=="Town"&&actor.IsLoopback&&actor.PartyId==0&&actor.SpecialRunKind==0&&(bool)typeof(GameServer).GetMethod("CurrentPlayer",Private)!.Invoke(game,[actor])!,"actual current same owner");
-    if(repeatedReloginOnly)Need(actor.Town==38&&actor.Area==1,"actual ordinary source owner in Seria");
+    if(repeatedReloginOnly||gearRefusalOnly)Need(actor.Town==38&&actor.Area==1,"actual ordinary source owner in Seria");
     return actor;
 }
 async Task<Peer> Connect(){var peer=new Peer();await peer.Client.ConnectAsync((IPEndPoint)listener.LocalEndpoint);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));if(!Key(await peer.Read(timeout.Token),1,1))throw new InvalidOperationException("Original connection greeting required");return peer;}
@@ -127,7 +129,7 @@ async Task SelectAndReady(Peer peer,string stage,bool enabled=false, int pixelSt
     var ready=await peer.Exchange(1715,new byte[16]);
     actor=Current();
     Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending,"real Town ready completed");
-    if(repeatedReloginOnly)Need(!select.Concat(ready).Any(f=>Key(f,0,1941)),"no original visitor during actual repeated recovery selection");
+    if(repeatedReloginOnly||gearRefusalOnly)Need(!select.Concat(ready).Any(f=>Key(f,0,1941)),"no original visitor during actual repeated recovery selection");
     var panels=select.Concat(ready).Where(f=>Key(f,0,1940)).ToArray();
     if(enabled)Need(panels.Length>=1&&panels.All(f=>f.AsSpan(16).SequenceEqual(PixelView(pixelStage))),"actual original selected owner's canonical Pixel view");
     else Need(panels.Length==0,"closed pixel view absent");
@@ -177,7 +179,7 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed,int pixelStage
     if(visible)Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(pixelStage)),"exact original owner window prior or persisted entry");
     else Need(panels.Length==0,"no absent or duplicate pixel window");
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual source visibility change");
-    if(repeatedReloginOnly)Need(!frames.Any(f=>Key(f,0,1941)),"no original visitor during recovery pulse");
+    if(repeatedReloginOnly||gearRefusalOnly)Need(!frames.Any(f=>Key(f,0,1941)),"no original visitor during recovery or gear refusal pulse");
     Same(before,Capture());
     if(stage=="enabled-prior-view")RecordReceipt(stage,frames,true);
 }
@@ -217,7 +219,7 @@ async Task<byte[]> Enter(Peer peer,int day){
     var panels=frames.Where(f=>Key(f,0,1940)).ToArray();
     Need(panels.Length==1&&panels[0].AsSpan(16).SequenceEqual(PixelView(1))&&Array.IndexOf(frames,panels[0])<Array.FindIndex(frames,f=>Key(f,1,681)),"exact original entry view before ACK");
     Need(!frames.Any(f=>Key(f,0,14)||Key(f,0,99)),"no asset or mail notification");
-    if(repeatedReloginOnly)Need(!frames.Any(f=>Key(f,0,1941)),"no original visitor during first entry");
+    if(repeatedReloginOnly||gearRefusalOnly)Need(!frames.Any(f=>Key(f,0,1941)),"no original visitor during first entry");
     NoOtherPhysical(before,after);
     var expected=old.DeepClone();expected["Town601"]!["Version"]=1;
     {
@@ -259,7 +261,7 @@ void Configure(bool enabled){
     var actual=updated.Events.Single(e=>e.Id==PixelEvent);
     Need(updated.Revision==prior.Revision+1&&updated.MasterEnabled==enabled&&actual.Enabled==enabled&&
         actual.StartUtc==original.StartUtc&&actual.EndUtc==original.EndUtc&&updated.Events.Where(e=>e.Enabled).All(e=>e.Id==PixelEvent),"original operator settings only");
-    if(repeatedReloginOnly)Need(actual.StartUtc==null&&actual.EndUtc==null&&updated.Events.Any(e=>e.Id==2403&&!e.Enabled)&&updated.Events.All(e=>e.Enabled==(enabled&&e.Id==PixelEvent)),"exact isolated repeated-relogin profile");
+    if(repeatedReloginOnly||gearRefusalOnly)Need(actual.StartUtc==null&&actual.EndUtc==null&&updated.Events.Any(e=>e.Id==2403&&!e.Enabled)&&updated.Events.All(e=>e.Enabled==(enabled&&e.Id==PixelEvent)),"exact isolated repeated-relogin profile");
     var now=DateTimeOffset.UtcNow;
     int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[now])!;
     Need(day==DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber&&day>0,"actual original wall-clock FestivalDay");
@@ -360,7 +362,65 @@ async Task<(JsonNode Active,JsonNode DefaultHero)> DispatchReturn(Peer peer,int 
     return(expected,hero);
 }
 try{
-    if(reloginOnly){
+    if(gearRefusalOnly){
+        // Only real initial current-owner gear and point refusals. The source
+        // catalog identifies a valid slot0 item, but the player does not own it.
+        Need(FestivalRules.PixelGear03.TryGetValue(1000,out var gear)&&gear.Slot==0,"original compatible gear metadata");
+        int day=ActualDay();
+        JsonNode? retained=null;
+        byte[] equip=Action(5,Hero,0,1000), point=Action(9,Hero,0,1);
+        void NaturalBeforeVisitor(long started,DateTimeOffset wall){
+            Need(Environment.TickCount64-started<8000&&(DateTimeOffset.UtcNow-wall).TotalMilliseconds is >=0 and <8000&&ActualDay()==day,"actual same-day before visitor");
+        }
+        async Task NoGearPointImage(JsonNode expected){
+            var before=Capture();var actor=Current();
+            var book=await ReadExactSource("ReadSide03Async",actor,PixelEvent);
+            Need(actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&actor.Town==38&&actor.Area==1&&
+                 JsonNode.DeepEquals(expected,book)&&book["Town601"]!["Version"]!.GetValue<long>()==1&&
+                 book["Town601"]!["Bag"]!.AsObject().Count==1&&book["Town601"]!["Bag"]!["10"]!.GetValue<int>()==10&&
+                 book["Town601"]!["Roster"]!.AsObject().Count==0&&book["Pixel"]!["PixelCoins"]!.GetValue<int>()==500,
+                 "actual current canonical default entered town, no held gear and only starter material");
+            await ActualOriginalDefaultHero(actor);
+            Same(before,Capture());
+        }
+        async Task RefuseGearPoint(Peer peer,string label,byte[] body){
+            Console.WriteLine("CSHARP_PIXEL_DISPATCH_RETURN_STAGE:"+label);
+            var actor=Current();var before=Capture();
+            var frames=await peer.Exchange(681,body);
+            RequireAck(frames,body,false);
+            Need(!frames.Any(f=>f[0]==0&&Op(f) is 13 or 14 or 53 or 99 or 1940 or 1941 or 1944)&&
+                 ReferenceEquals(Current(),actor)&&ActualDay()==day,"original refused gear/point request no panel, asset, visitor or mail");
+            Same(before,Capture());
+        }
+        Configure(false);
+        JsonNode? enteredBook=null;
+        using(var peer=await Authenticate("gear-closed-auth")){
+            await SelectAndReady(peer,"gear-closed-entry");
+            await RefuseGearPoint(peer,"gear-closed-refusal",equip);
+            Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
+            long started=Environment.TickCount64;var wall=DateTimeOffset.UtcNow;
+            await Enter(peer,day);
+            enteredBook=await ReadExactSource("ReadSide03Async",Current(),PixelEvent);
+            retained=Capture();await NoGearPointImage(enteredBook);
+            foreach(var (label,body) in new[]{("gear-absent",equip),("point-unearned",point),("gear-repeat",equip)}){
+                NaturalBeforeVisitor(started,wall);await RefuseGearPoint(peer,label,body);
+                NaturalBeforeVisitor(started,wall);await NoGearPointImage(enteredBook);Same(retained,Capture());
+            }
+            await Exit(peer);Same(retained,Capture());
+        }
+        using(var fresh=await Authenticate("gear-fresh-auth")){
+            long started=Environment.TickCount64;var wall=DateTimeOffset.UtcNow;
+            await SelectAndReady(fresh,"gear-fresh-entry",enabled:true,pixelStage:1);
+            Same(retained!,Capture());await NoGearPointImage(enteredBook!);NaturalBeforeVisitor(started,wall);
+            await RefuseGearPoint(fresh,"gear-fresh-absent",equip);NaturalBeforeVisitor(started,wall);
+            await RefuseGearPoint(fresh,"point-fresh-unearned",point);
+            await NoGearPointImage(enteredBook!);Same(retained!,Capture());NaturalBeforeVisitor(started,wall);
+            Configure(false);await Pulse(fresh,"gear-fresh-close",false,true);
+            Same(retained!,Capture());await Exit(fresh);Same(retained!,Capture());
+        }
+        Need(online.Count==0&&ActualDay()==day,"all genuine gear refusal owners retired same day");
+        Console.WriteLine("CSHARP_A098_PIXEL_GEAR_REFUSAL_PASS real_auth=2 original_entry=1 source_C681_refusals=6 closed=1 missing_gear=3 unearned_point=2 whole_no_write=6 no_gear_point_asset_reward=true");
+    }else if(reloginOnly){
         int day=ActualDay();JsonNode? retained=null;
         if(repeatedReloginOnly)Configure(false);
         JsonNode? active=null,defaultHero=null;
