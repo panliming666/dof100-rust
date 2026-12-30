@@ -169,6 +169,26 @@ fn local_create_account(account: &str) -> Result<(), Box<dyn Error>> {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn local_backup_mysql(destination: &str) -> Result<(), Box<dyn Error>> {
+    let runtime = env::var_os("DNF100_RUNTIME_DIR")
+        .ok_or("native private backup: explicit private runtime directory required")?;
+    NativeMysqlStore::validate_private_backup_runtime(std::path::Path::new(&runtime))?;
+    let lock = runtime_lock::acquire_configured()
+        .map_err(|_| "native private backup: runtime lock unavailable")?
+        .ok_or("native private backup: runtime lock required")?;
+    let config = local_database_config()
+        .map_err(|_| "native private backup: selected local database unavailable")?;
+    NativeMysqlStore::create_private_backup(
+        config,
+        std::path::Path::new(&runtime),
+        &lock,
+        std::path::Path::new(destination),
+    )?;
+    println!("Native private backup: ok (new source-compatible ZIP)");
+    Ok(())
+}
+
 fn local_operating_profile_read() -> Result<(), Box<dyn Error>> {
     const INVALID: &str = "native operating profile: unsupported or invalid factory profile";
     let config = local_database_config()
@@ -323,9 +343,23 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "Local create-account <account> (new ordinary account only; password via redirected stdin, not arguments)."
         );
+        println!(
+            "Local backup-mysql --output <absolute private new .zip> (Linux; existing local schema and private runtime lock; no restore)."
+        );
         return Ok(());
     }
     match args.as_slice() {
+        [command, flag, destination] if command == "backup-mysql" && flag == "--output" => {
+            #[cfg(target_os = "linux")]
+            {
+                return local_backup_mysql(destination);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = destination;
+                return Err("native private backup: unsupported platform".into());
+            }
+        }
         [command, account] if command == "create-account" => {
             return local_create_account(account);
         }
