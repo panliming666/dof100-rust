@@ -1,7 +1,7 @@
 name: Original fd72 genuine zero-pair Panda timeout
 on:
   push:
-    branches: ['feat/prd-a082-panda-timeout-source-20261230']
+    branches: ['draft/prd-a082-panda-timeout-source-20261230']
     paths:
       - 'tools/csharp-panda-timeout-oracle/**'
       - '.github/workflows/rust-source-a082-panda-timeout.yml'
