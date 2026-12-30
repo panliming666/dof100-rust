@@ -1,0 +1,388 @@
+{
+  "Schema": 1,
+  "SourceCommit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "Scope": "Read-only static source directory; no admission, live actors, progression, drops or rewards. Source serialization is verified separately against actual current C16.",
+  "Assets": {
+    "siroco-quest-layouts.json": "d2118948623965ae29c31a6e5eed330cbf9b3981fd494fb81bd6bd653e27b977",
+    "epic-quest-layouts.json.gz": "27e2355ed01cbde6115154e3df05c71a14f061b688738ebb168192de641262ef",
+    "epic-quest-rooms.json.gz": "68b7bef32b42531a12c702c947c1eb61c2560637936c6b3401769c76bc0522dc",
+    "extended-quest-rooms.json": "e895ee790c954c23f69507b8345f143effaa9f5099603c53e5f33367def0e70c",
+    "StoryRouteDoors.Pvf.cs": "c19833ec7c40b1ac478dcd8d595e61dd5fb938ac89b48ad66b90da7f1c374b80",
+    "Packets.ExtendedRooms.cs": "e094949b76c626412ef61bd22e2d3788505117adecc8da26a500dfd01a74e72e"
+  },
+  "Layout": {
+    "Quest": 3150,
+    "Dungeon": 8,
+    "First": 76171,
+    "Boss": 76176,
+    "Target": 76176,
+    "Rooms": [
+      {
+        "Id": 76171,
+        "X": 0,
+        "Y": 0,
+        "Layer": false
+      },
+      {
+        "Id": 76172,
+        "X": 0,
+        "Y": 1,
+        "Layer": false
+      },
+      {
+        "Id": 76173,
+        "X": 1,
+        "Y": 1,
+        "Layer": false
+      },
+      {
+        "Id": 76174,
+        "X": 1,
+        "Y": 2,
+        "Layer": false
+      },
+      {
+        "Id": 76175,
+        "X": 2,
+        "Y": 2,
+        "Layer": false
+      },
+      {
+        "Id": 76176,
+        "X": 3,
+        "Y": 2,
+        "Layer": false
+      }
+    ],
+    "Maze": 1,
+    "Secondary": false
+  },
+  "Grid": [
+    "IAAA",
+    "DMAA",
+    "ADFE"
+  ],
+  "Maps": [
+    {
+      "SourceAsset": "epic-quest-rooms.json.gz",
+      "Room": {
+        "Id": 76171,
+        "X": 0,
+        "Y": 0,
+        "Monsters": [
+          [
+            402,
+            107000906,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            403,
+            107000907,
+            15,
+            0,
+            0,
+            255
+          ]
+        ],
+        "Enemies": []
+      }
+    },
+    {
+      "SourceAsset": "epic-quest-rooms.json.gz",
+      "Room": {
+        "Id": 76172,
+        "X": 0,
+        "Y": 1,
+        "Monsters": [
+          [
+            404,
+            4,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            405,
+            4,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            406,
+            4,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            407,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            408,
+            7,
+            15,
+            0,
+            0,
+            255
+          ]
+        ],
+        "Enemies": [
+          404,
+          405,
+          406,
+          407,
+          408
+        ]
+      }
+    },
+    {
+      "SourceAsset": "epic-quest-rooms.json.gz",
+      "Room": {
+        "Id": 76173,
+        "X": 1,
+        "Y": 1,
+        "Monsters": [
+          [
+            409,
+            13,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            410,
+            11,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            411,
+            11,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            412,
+            11,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            413,
+            13,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            414,
+            11,
+            15,
+            0,
+            0,
+            255
+          ]
+        ],
+        "Enemies": [
+          409,
+          410,
+          411,
+          412,
+          413,
+          414
+        ]
+      }
+    },
+    {
+      "SourceAsset": "epic-quest-rooms.json.gz",
+      "Room": {
+        "Id": 76174,
+        "X": 1,
+        "Y": 2,
+        "Monsters": [
+          [
+            415,
+            5002,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            416,
+            5002,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            417,
+            5003,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            418,
+            5002,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            419,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            420,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            421,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            422,
+            13,
+            15,
+            0,
+            0,
+            255
+          ]
+        ],
+        "Enemies": [
+          415,
+          416,
+          417,
+          418,
+          419,
+          420,
+          421,
+          422
+        ]
+      }
+    },
+    {
+      "SourceAsset": "extended-quest-rooms.json",
+      "Room": {
+        "Id": 76175,
+        "X": 2,
+        "Y": 2,
+        "Monsters": [
+          [
+            423,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            424,
+            7,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            425,
+            4,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            426,
+            12,
+            14,
+            0,
+            0,
+            255
+          ],
+          [
+            427,
+            4,
+            15,
+            0,
+            0,
+            255
+          ],
+          [
+            428,
+            7,
+            15,
+            0,
+            0,
+            255
+          ]
+        ],
+        "Enemies": [
+          423,
+          424,
+          425,
+          426,
+          427,
+          428
+        ]
+      }
+    },
+    {
+      "SourceAsset": "epic-quest-rooms.json.gz",
+      "Room": {
+        "Id": 76176,
+        "X": 3,
+        "Y": 2,
+        "Monsters": [
+          [
+            429,
+            62523,
+            15,
+            3,
+            0,
+            255
+          ]
+        ],
+        "Enemies": [
+          429
+        ]
+      }
+    }
+  ]
+}

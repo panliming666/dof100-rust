@@ -166,7 +166,8 @@ internal static class Controlled3149Story
         CharStore store, GameServer game, CharRow born, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
         Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Func<int,int,byte[]> move,
-        Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false)
+        Action<string> phase, string sourceCommit, string rustCommit, bool observeNext3150 = false,
+        bool captureNext3150Directory = false)
     {
         phase("controlled-prior-archive");
         SeedPriorArchive(store, born, capture, role, current, phase);
@@ -452,14 +453,15 @@ internal static class Controlled3149Story
         return new {
             Prior3149=originalSummary,
             Next3150=await ObserveNext3150Async(game, final, capture, role, current, step,
-                quest, area, phase)
+                quest, area, phase, captureNext3150Directory)
         };
     }
 
     static async Task<object> ObserveNext3150Async(
         GameServer game, CharRow final, Func<Physical> capture, Func<Physical,CharRow?> role,
         Func<Physical,GameSession?> current, Func<string,ushort,byte[],bool,Task<byte[][]>> step,
-        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Action<string> phase)
+        Func<ushort,uint,byte[]> quest, Func<byte,byte[]> area, Action<string> phase,
+        bool captureDirectory)
     {
         const uint Next=3150, NextDungeon=8;
         CharRow Row()=>role(capture())??throw new InvalidDataException();
@@ -552,8 +554,66 @@ internal static class Controlled3149Story
             && CharStore.GetFatigue(entered)==CharStore.GetFatigue(priorEntry)-1);
         // Aggregate evidence only. No raw packet/state or sampled reward
         // is exported, and no kill, clear, card or hand-in is attempted.
-        return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+        var original=new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
             Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
             WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true};
+        if(!captureDirectory)return original;
+        phase("controlled-3150-static-directory");
+        return new {Quest=Next,Dungeon=NextDungeon,Rooms=layout!.Rooms.Length,
+            Prior3149HandIn=1,Accepted=1,DuplicateAcceptZero=1,Reselect=1,
+            WrongGateZero=1,FreshEntry=1,EntryDebit=1,ArchivePreserved=true,
+            Directory=Capture3150Directory(layout,entry,live.DungeonDifficulty)};
+    }
+
+    // Observe original serializer output only. No route, room, actor or
+    // entry is constructed here. The real C16 completed before this call.
+    static object Capture3150Directory(SirocoQuestChain.Layout layout, byte[][] entry, byte difficulty)
+    {
+        string Hash(byte[] bytes)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        byte[] NoticeBody(ushort op)
+        {
+            var frame=entry.Single(f=>f[0]==0&&Opcode(f)==op);
+            Require(frame.Length>16&&frame[15] is 0 or 1);
+            return frame[15]==1?Wire.ZlibDecompress(frame[16..]):frame[16..];
+        }
+        var source=JsonNode.Parse(File.ReadAllText("apps/native-host/tests/support/story3150-static-room-directory.json"))!.AsObject();
+        Require(source["Schema"]!.GetValue<int>()==1
+            && source["SourceCommit"]!.GetValue<string>()=="fd72e69992bcdf9cf46257469944832420df8a28"
+            && JsonNode.DeepEquals(source["Layout"],JsonSerializer.SerializeToNode(layout)));
+        var grid=(System.Collections.IDictionary)typeof(StoryRouteDoors).GetField("Doors",BindingFlags.Static|BindingFlags.NonPublic)!.GetValue(null)!;
+        Require(JsonNode.DeepEquals(source["Grid"],JsonSerializer.SerializeToNode((string[])grid[(layout.Quest,layout.Dungeon)]!)));
+        var maps=source["Maps"]!.AsArray();
+        Require(maps.Count==layout.Rooms.Length&&maps.Count==6);
+        var captured=new List<object>();
+        var actualFirst=NoticeBody(29);
+        var actualInfo=NoticeBody(28);
+        var staticInfo=Packets.DungeonInfo(layout.Dungeon,difficulty);
+        SirocoQuestChain.ApplyDungeonInfo(staticInfo,layout);
+        Require(actualInfo.SequenceEqual(staticInfo)&&staticInfo[7]==1&&staticInfo[8]==3&&staticInfo[9]==2);
+        for(int i=0;i<layout.Rooms.Length;i++)
+        {
+            var room=layout.Rooms[i];
+            var data=maps[i]!["Room"]!.AsObject();
+            Require(data["Id"]!.GetValue<uint>()==room.Id&&data["X"]!.GetValue<byte>()==room.X
+                && data["Y"]!.GetValue<byte>()==room.Y&&!room.Layer);
+            var rows=Packets.BaseRoomMonsters(room.Id);
+            long[][] raw=rows.Select(x=>new long[]{x.Item1,x.Item2,x.Item3,x.Item4,x.Item5,x.Item6}).ToArray();
+            Require(JsonNode.DeepEquals(data["Monsters"],JsonSerializer.SerializeToNode(raw)));
+            var enemies=data["Enemies"]!.AsArray().Select(x=>x!.GetValue<int>()).ToHashSet();
+            Require(Packets.RoomMonsterCount(room.Id)==enemies.Count
+                && rows.Where(x=>!Packets.IsExtendedFriend(room.Id,x.Item1)).Select(x=>(int)x.Item1).ToHashSet().SetEquals(enemies));
+            var serialized=Packets.StartMap(room.Id,523124044u);
+            Require(serialized.Length==23+22*rows.Length&&serialized[0]==room.X&&serialized[1]==room.Y
+                && serialized[13]==1&&BinaryPrimitives.ReadUInt32LittleEndian(serialized.AsSpan(14))==room.Id);
+            if(i==0)
+                Require(room.Id==76171&&rows.Length==2&&enemies.Count==0&&actualFirst.SequenceEqual(serialized));
+            // Only aggregate lengths/counts and hashes leave this method.
+            // No raw packet, body, sampled state, ownership or reward data.
+            captured.Add(new {Map=room.Id,Rows=rows.Length,Enemies=enemies.Count,
+                Body29Length=serialized.Length,Body29Sha256=Hash(serialized)});
+        }
+        return new {SourceCommit=source["SourceCommit"]!.GetValue<string>(),Quest=layout.Quest,
+            Dungeon=layout.Dungeon,First=layout.First,ActualEntryMatch=true,Body28Length=staticInfo.Length,
+            Body28Sha256=Hash(staticInfo),Maps=captured};
     }
 }
