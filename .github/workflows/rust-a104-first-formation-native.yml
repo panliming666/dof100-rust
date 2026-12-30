@@ -1,7 +1,7 @@
 name: Native isolated own first fleet formation source parity
 on:
   push:
-    branches: ['draft/prd-a104-native-first-formation']
+    branches: ['hold/prd-a104-native-first-formation']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/airship_first_fleet.rs'
