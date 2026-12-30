@@ -1,7 +1,7 @@
 name: Original own natural first Journey login progress
 on:
   push:
-    branches: ['hold/prd-a075-journey-first-login-source']
+    branches: ['draft/prd-a075-journey-first-login-source-20261230']
     paths:
       - 'tools/csharp-journey-first-login-source-oracle/**'
       - '.github/workflows/csharp-journey-first-login-source.yml'
