@@ -141,6 +141,22 @@ void VerifyRegistration(JsonNode baseline,JsonNode after,JsonNode expectedState,
     Need(!state["FirstRewardSent"]!.GetValue<bool>()&&state["AdditionalCharacters"]==null&&!state["AccelerationConfirmed"]!.GetValue<bool>()&&
         Number(state,"ClaimedLevelReward")==0&&Number(state,"TrainLevel")==0&&Number(state,"TrainExp")==0&&state["GrowthEntries"]!.AsObject().Count==0,"no actual reward/choice/progress or other member");
     beforeGlobals["BladeSong"]![owner]=expectedState;
+    // Source CommitMySqlWorld reads the durable baseline and calls
+    // PrepareAccountCera, then PrepareMissingAccountCera. The actual
+    // source diagnostic retry showed only AccountCera changed. This
+    // ordinary freshly created current own role is physically zero Cera:
+    // require the exact missing own zero -> authoritative own zero entry,
+    // no foreign account or nonzero currency and no other global change.
+    var durableRole=JsonSerializer.Deserialize<CharRow>(baseline["Characters"]!.AsArray().Single()!.GetValue<string>())
+        ??throw new InvalidOperationException("Actual original durable role required");
+    Need(baseline["Accounts"]!.AsArray().Count==1&&durableRole.Id==role.Id&&durableRole.AccountId==owner&&
+        durableRole.Slot==0&&durableRole.Job==2&&durableRole.Level==1&&CharStore.GetCera(durableRole)==0,
+        "actual sole ordinary current own durable zero Cera before source canonicalization");
+    var priorWallet=beforeGlobals["AccountCera"]!.AsObject();
+    var nextWallet=afterGlobals["AccountCera"]!.AsObject();
+    Need(priorWallet.Count==0&&!priorWallet.ContainsKey(owner)&&nextWallet.Count==1&&
+        nextWallet[owner]?.GetValue<int>()==0,"exact source own missing zero Cera -> own zero authority only");
+    priorWallet[owner]=0;
     // Fixed public FileDb field names only. Never output actual values,
     // account/character identities, raw state, or an unknown field name.
     if(!JsonNode.DeepEquals(beforeGlobals,afterGlobals)){
