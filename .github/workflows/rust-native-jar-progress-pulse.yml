@@ -174,7 +174,7 @@ jobs:
             echo 'A068 actual native ready pulse failed (private log withheld)'
             exit 1
           fi
-          marker='NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true active_c4_closed_before_ready_denied=true fresh_closed_reset_exact=1 no_claim_fragment_reward=true'
+          marker='NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true active_c4_invalid_reselect_retained=true active_c4_closed_before_ready_denied=true fresh_closed_reset_exact=1 no_claim_fragment_reward=true'
           grep -Eq "^(test actual_native_own_jar_progress_ready_pulse_read_only \.\.\. )?$marker$" "$private_dir/native.log"
           echo "$marker"
       - name: Remove only this run's isolated container and attached anonymous volume

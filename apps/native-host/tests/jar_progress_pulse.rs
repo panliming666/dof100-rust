@@ -426,6 +426,16 @@ fn actual_native_own_jar_progress_ready_pulse_read_only() {
     panel(&fresh.exchange(7, &[]), None);
     panel(&fresh.select(), None);
     let active_before = capture(&mut sql);
+    // Actual invalid roster index cannot erase this selected owner's prior
+    // unverified active C4 marker. The existing failure keeps row/phase.
+    let refused = fresh.exchange(4, &[1, 0]);
+    assert!(
+        refused
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 4 && f[16..] == [0, 20, 0])
+    );
+    panel(&refused, None);
+    assert!(active_before == capture(&mut sql));
     configure(&control, false);
     let frames = fresh.ready();
     panel(&frames, None);
@@ -472,6 +482,6 @@ fn actual_native_own_jar_progress_ready_pulse_read_only() {
     drop(fresh);
     game.stop();
     println!(
-        "NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true active_c4_closed_before_ready_denied=true fresh_closed_reset_exact=1 no_claim_fragment_reward=true"
+        "NATIVE_JAR_PROGRESS_READY_PULSE_PASS actual_auth=2 source_exact=2 ready_pulses=7 n538_absent=5 same_active_revision_absent=1 no_general_n108=true no_player_write=true active_c4_invalid_reselect_retained=true active_c4_closed_before_ready_denied=true fresh_closed_reset_exact=1 no_claim_fragment_reward=true"
     );
 }

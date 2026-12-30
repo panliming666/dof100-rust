@@ -3272,9 +3272,10 @@ fn try_staged_selection(
             })
             .transpose()
             .map_err(db)?;
-        // Source initial active entry may persist Jar03.Day before C1715.
-        // Retain the denial marker only after the actual completed selection,
-        // even if the operator closes before the first ready heartbeat.
+        // Only an actual completed C4 can retire a previous role marker.
+        // Source initial active entry may persist Jar03.Day before C1715,
+        // even when the operator closes before the first ready heartbeat.
+        session.live_activity.clear_jar_progress();
         if !jar_progress_selection_schedule.jar_progress_default_closed
             || services.journey_schedule.current() != *jar_progress_selection_schedule
         {
@@ -3301,6 +3302,12 @@ fn try_staged_selection(
             journey_publish(writer, session, services, now)?;
             journey_time(session, services, now, false, false)?;
         }
+    } else if let Some(row) = session.selected.as_ref() {
+        // A partially adopted but incomplete selection is not a verified
+        // closed C4. Never erase the previous role's denial on failure.
+        session
+            .live_activity
+            .jar_progress_mark_unverified_selection(row.id);
     }
     Ok(true)
 }
@@ -9436,7 +9443,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     };
                     session.live_activity.clear_jar_shop();
-                    session.live_activity.clear_jar_progress();
                     let jar_progress_selection_schedule = services.journey_schedule.current();
                     if try_staged_selection(
                         &mut writer,
@@ -9531,6 +9537,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )
                     .map_err(db)?;
                     session.selected = Some(prepared.character);
+                    session.live_activity.clear_jar_progress();
                     if !jar_progress_selection_schedule.jar_progress_default_closed
                         || services.journey_schedule.current() != jar_progress_selection_schedule
                     {

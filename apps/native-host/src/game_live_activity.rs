@@ -780,6 +780,8 @@ mod tests {
         // An actual initial active selection is intentionally unsupported.
         // Successful active/mixed/unverified C4 records this marker even before readiness.
         actor.jar_progress_mark_unverified_selection(7);
+        // A failed/incomplete staged selection cannot retire this marker.
+        actor.jar_progress_mark_unverified_selection(7);
         actor.observe(&view(closed.clone(), 12, false));
         actor.jar_progress_observe_closed(7);
         actor.observe(&view(enabled.clone(), 13, false));
