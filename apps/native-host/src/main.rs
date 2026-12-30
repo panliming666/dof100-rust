@@ -366,6 +366,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!(
             "Local --quest-ticket-list (supported static completion-ticket catalogue; no database or item issuance)."
         );
+        println!(
+            "Local --item-options <known-item-id> (15 verified original static metadata rows only; canEdit is source catalogue metadata, not native edit capability; no database, actor, grant or equipment action)."
+        );
         return Ok(());
     }
     match args.as_slice() {
@@ -406,6 +409,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         [command] if command == "--quest-ticket-list" => {
             let catalog = dof100_native_host::completion_ticket_catalog::catalog()?;
             println!("{}", serde_json::to_string(&catalog)?);
+            return Ok(());
+        }
+        [command, item] if command == "--item-options" => {
+            let id = item
+                .parse::<u32>()
+                .map_err(|_| "unsupported static source item ID")?;
+            if id == 0 || id.to_string() != *item {
+                return Err("unsupported static source item ID".into());
+            }
+            let options = dof100_native_host::item_options_source_read::read(id)
+                .map_err(|_| "unsupported static source item ID")?;
+            println!("{}", serde_json::to_string(&options)?);
             return Ok(());
         }
         [command] if command == "--read-operating-profile" => {
