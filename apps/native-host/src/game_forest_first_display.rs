@@ -529,19 +529,59 @@ fn own_evidence(
 /// only from the current selected endpoint, actual observed source phase,
 /// exact profile/day and two equal dedicated SQL evidence reads. This is
 /// not a generic document write or activity/action entitlement.
-pub(crate) struct ForestDisplayWrite {
+struct CurrentForestDisplay<'a> {
+    session: &'a Session,
+    services: &'a Services,
+    state: &'a State,
+    visible: &'a VisibleProof,
+}
+
+impl CurrentForestDisplay<'_> {
+    fn still_current(&self) -> bool {
+        let proof = &self.visible.view;
+        proof.profile.kind == Kind::Pair
+            && proof.needs_visibility
+            && proof.before == Observed::ForestOnly
+            && proof.after == Observed::FirstPairPublished
+            && self.state.phase == proof.before
+            && self.state.ready.as_ref() == Some(&proof.who)
+            && self.state.last_seen.as_ref() == Some(&proof.profile)
+            && !self
+                .session
+                .live_activity
+                .display_changed(&proof.encoded_visibility)
+            && current(
+                self.session,
+                self.services,
+                &proof.profile,
+                &proof.who,
+                false,
+            )
+    }
+}
+
+pub(crate) struct ForestDisplayWrite<'a> {
+    current: CurrentForestDisplay<'a>,
     evidence: ForestEvidence,
     day: i32,
     next: serde_json::Value,
 }
 
-pub(crate) struct ForestDisplayWriteParts {
+pub(crate) struct ForestDisplayWriteParts<'a> {
+    current: CurrentForestDisplay<'a>,
     pub(crate) evidence: ForestEvidence,
     pub(crate) day: i32,
     pub(crate) next: serde_json::Value,
 }
 
-impl ForestDisplayWrite {
+impl ForestDisplayWriteParts<'_> {
+    /// Recheck the actual selected session/profile/source phase without SQL.
+    pub(crate) fn still_current(&self) -> bool {
+        self.current.still_current()
+    }
+}
+
+impl<'a> ForestDisplayWrite<'a> {
     pub(super) fn expectation(&self) -> Option<CommitExpectation> {
         Some(CommitExpectation {
             prior: self.evidence.clone(),
@@ -550,8 +590,9 @@ impl ForestDisplayWrite {
         })
     }
 
-    pub(crate) fn into_parts(self) -> ForestDisplayWriteParts {
+    pub(crate) fn into_parts(self) -> ForestDisplayWriteParts<'a> {
         ForestDisplayWriteParts {
+            current: self.current,
             evidence: self.evidence,
             day: self.day,
             next: self.next,
@@ -563,12 +604,12 @@ impl ForestDisplayWrite {
 /// source observations. This detached proposal does not call SQL commit,
 /// publish a packet or advance phase. No positive initial proposal may
 /// be minted from fresh pair C4, existing same-day data or a client input.
-pub(super) fn prepare_first_write(
-    session: &Session,
-    services: &Services,
-    state: &State,
-    visible: &VisibleProof,
-) -> Option<ForestDisplayWrite> {
+pub(super) fn prepare_first_write<'a>(
+    session: &'a Session,
+    services: &'a Services,
+    state: &'a State,
+    visible: &'a VisibleProof,
+) -> Option<ForestDisplayWrite<'a>> {
     let proof = &visible.view;
     if proof.profile.kind != Kind::Pair
         || !proof.needs_visibility
@@ -594,6 +635,12 @@ pub(super) fn prepare_first_write(
         return None;
     }
     Some(ForestDisplayWrite {
+        current: CurrentForestDisplay {
+            session,
+            services,
+            state,
+            visible,
+        },
         evidence: prior,
         day: proof.who.day,
         next,

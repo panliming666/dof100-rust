@@ -251,10 +251,10 @@ impl NativeMysqlStore {
     /// One known doc commit only: no world/account/role/entry/reward write.
     pub(crate) fn commit_forest_first_display_current(
         &self,
-        opaque: crate::game::forest_first_display_delivery::ForestDisplayWrite,
+        opaque: crate::game::forest_first_display_delivery::ForestDisplayWrite<'_>,
     ) -> Result<JourneyDocument, StoreError> {
         let parts = opaque.into_parts();
-        let proof = parts.evidence;
+        let proof = &parts.evidence;
         let expected = &proof.document;
         let known = canonical_documents(&proof.owner, parts.day)?;
         if proof.world_revision <= 0
@@ -362,6 +362,12 @@ impl NativeMysqlStore {
         {
             return Err(StoreError::RevisionConflict);
         }
+        // Actual selected endpoint, observed source phase, profile generation
+        // and service day may change while waiting for SQL locks.
+        if !parts.still_current() {
+            tx.rollback().map_err(|_| StoreError::Unavailable)?;
+            return Err(StoreError::RevisionConflict);
+        }
         match prior_forms {
             None => {
                 tx.exec_drop(
@@ -392,6 +398,16 @@ impl NativeMysqlStore {
                     return Err(StoreError::RevisionConflict);
                 }
             }
+        }
+        let locked_next: Option<(i64, bool)> = tx
+            .exec_first(
+                "SELECT revision,BINARY payload=BINARY :payload FROM cn100_documents WHERE document_key='auction-mailbox' FOR UPDATE",
+                params! {"payload"=>&payload},
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        if locked_next != Some((next_revision, true)) || !parts.still_current() {
+            tx.rollback().map_err(|_| StoreError::Unavailable)?;
+            return Err(StoreError::RevisionConflict);
         }
         // Never retry an uncertain commit or report a positive observation
         // from it. Future caller adopts known actual commit then rechecks.
