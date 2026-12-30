@@ -136,6 +136,27 @@ pub(super) fn post(
         return Ok(());
     };
     let now = (services.clock.unix_millis()? / 1000) as i64;
+    if before.state_json != after.state_json
+        && crate::completion_projection::grow(&before).map_err(db)?
+            != crate::completion_projection::grow(&after).map_err(db)?
+    {
+        let snapshot = services
+            .store
+            .account_snapshot(&after.account_id)
+            .map_err(db)?;
+        for packet in crate::awakening_ticket::adventure_change(&snapshot, &before, &after, now)
+            .map_err(db)?
+        {
+            writer.write_packet(
+                MessageKey {
+                    class: packet.class,
+                    opcode: packet.opcode,
+                },
+                &packet.body,
+                packet.compressed,
+            )?;
+        }
+    }
     if session.room_runtime.phase == "Town"
         && before.state_json != after.state_json
         && before.state_json.contains("\"skill_switch_cn\"")

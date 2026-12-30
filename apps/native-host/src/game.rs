@@ -32,6 +32,8 @@ use std::{
 mod account_cargo_delivery;
 #[path = "game_adventure_warm_peer.rs"]
 mod adventure_warm_peer;
+#[path = "game_awakening_ticket.rs"]
+mod awakening_ticket_delivery;
 #[path = "game_classic_jar.rs"]
 mod classic_jar_delivery;
 #[path = "game_dark_remodel.rs"]
@@ -5459,6 +5461,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.purify_ready_at.clear();
             }
             if dark_remodel_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
+            if awakening_ticket_delivery::apply(
                 &mut writer,
                 &mut session,
                 services,

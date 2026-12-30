@@ -282,13 +282,13 @@ pub fn execute(
 /// caller sets TicketProjectionCharacter only after this returns true.
 pub fn publish<'a>(
     outcome: Outcome,
-    mut actor: impl FnMut(
+    actor: impl FnMut(
         &NativeAccountSnapshot,
         &CharacterRecord,
         i64,
     ) -> Result<ActorContext<'a>, StoreError>,
     environment: &crate::quests::QuestEnvironment<'_>,
-    mut clock: impl FnMut() -> Result<i64, StoreError>,
+    clock: impl FnMut() -> Result<i64, StoreError>,
     mut send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
 ) -> Result<bool, StoreError> {
     let Some(plan) = outcome.plan else {
@@ -324,6 +324,32 @@ pub fn publish<'a>(
         0,
     )?;
     send(packet(0, 14, body, false))?;
+    publish_projection(
+        snapshot,
+        row,
+        &plan.rule.quests,
+        actor,
+        environment,
+        clock,
+        send,
+    )
+}
+
+/// Shared original ProjectCompletionTicketsAsync, after each caller's own
+/// durable ACK and item delta. Preserve lazy getter and send-failure prefixes.
+pub(crate) fn publish_projection<'a>(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    quests: &[u32],
+    mut actor: impl FnMut(
+        &NativeAccountSnapshot,
+        &CharacterRecord,
+        i64,
+    ) -> Result<ActorContext<'a>, StoreError>,
+    environment: &crate::quests::QuestEnvironment<'_>,
+    mut clock: impl FnMut() -> Result<i64, StoreError>,
+    mut send: impl FnMut(EntryPacket) -> Result<(), StoreError>,
+) -> Result<bool, StoreError> {
     let now = clock()?;
     let scene = actor(snapshot, row, now)?;
     send(packet(
@@ -386,7 +412,7 @@ pub fn publish<'a>(
         ))?;
     }
     let mut seen = BTreeSet::new();
-    for quest in plan.rule.quests {
+    for &quest in quests {
         if seen.insert(quest) && quest != terminal && completed.contains(&quest) {
             let mut body = vec![1];
             body.extend((quest as u16).to_le_bytes());
