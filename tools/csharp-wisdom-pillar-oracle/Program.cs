@@ -5,6 +5,10 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 const string pin="fd72e69992bcdf9cf46257469944832420df8a28";
+if(args.Length==2&&args[0]=="--reconnect-flow"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){
+    try{await WisdomReconnect.Read(args[1]);}catch(Exception e){Console.Error.WriteLine("Source reconnect stage: "+WisdomReconnect.Stage);Console.Error.WriteLine("Source exception type: "+e.GetBaseException().GetType().Name);File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),e.ToString());Environment.ExitCode=1;}
+    return;
+}
 if(args.Length==2&&args[0]=="--pickup-receipts"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PickupReceiptCases.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--pickup-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){PickupMetadata.Read(args[1]);return;}
 if(args.Length==2&&args[0]=="--guild-metadata"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin){File.WriteAllBytes(args[1],JsonSerializer.SerializeToUtf8Bytes(GuildClearMetadata.Read()));Console.WriteLine("CSHARP_FD72_WISDOM_GUILD_METADATA_PASS levels=100 no-mysql=true");return;}
