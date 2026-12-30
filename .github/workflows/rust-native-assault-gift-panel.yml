@@ -1,7 +1,7 @@
 name: Original and native isolated own Assault gift status
 on:
   push:
-    branches: ['feat/prd-a024-native-assault-gift-panel-20261230']
+    branches: ['hold/prd-a024-native-assault-gift-panel-20261230']
     paths:
       - 'apps/native-host/**'
       - '.github/workflows/rust-native-assault-gift-panel.yml'
