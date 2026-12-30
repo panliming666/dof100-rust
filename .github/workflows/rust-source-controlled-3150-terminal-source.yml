@@ -2,7 +2,7 @@ name: Source controlled 3150 original terminal readiness
 
 on:
   push:
-    branches: ['feat/prd-controlled-3150-terminal-source']
+    branches: ['draft/prd-controlled-3150-terminal-source']
     paths:
       - 'tools/csharp-natural-3145-preflight/**'
       - 'apps/native-host/tests/support/story3150-static-room-directory.json'
