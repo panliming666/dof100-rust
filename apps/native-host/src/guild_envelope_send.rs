@@ -91,7 +91,7 @@ fn fresh_current(
         || snapshot.account.id != scope.expected.account.id
         || snapshot.characters != scope.expected.characters
         || snapshot.characters.len() != 1
-        || roster.len() != 1
+        || !matches!(roster.len(), 1 | 2)
         || crate::legacy_fixed::blocked(&snapshot.globals, &scope.row.account_id)
         || fixed_view_revision(&snapshot, &scope.row.account_id)?
             != fixed_view_revision(scope.expected, &scope.row.account_id)?
@@ -112,7 +112,7 @@ fn fresh_current(
     };
     let book = normalize_book(raw)?;
     let member_key = row.id.to_string();
-    if map(&book["People"])?.len() != 1 || map(&book["Groups"])?.len() != 1 {
+    if map(&book["People"])?.len() != roster.len() || map(&book["Groups"])?.len() != 1 {
         return Ok(None);
     }
     let member = &book["People"][&member_key];
@@ -152,6 +152,36 @@ fn fresh_current(
         .is_none_or(|v| !v.is_empty())
     {
         return Ok(None);
+    }
+    // Preserve the original sole-founder branch. The only additional
+    // shape is the actual ordinary two-member guild from #534/#542:
+    // this owner remains leader and the second physical role is a distinct
+    // account's current original default-grade member, without any edits
+    // to rights or guild assets. Do not use a client-supplied peer ID.
+    if roster.len() == 2 {
+        let Some(other) = roster.iter().find(|r| r.id != row.id) else {
+            return Ok(None);
+        };
+        if other.account_id == row.account_id
+            || other.level != 1
+            || other.job != 2
+            || n(&book["People"][other.id.to_string()], "Guild") != Ok(guild)
+            || !book["Applications"]
+                .as_object()
+                .is_some_and(|m| m.is_empty())
+        {
+            return Ok(None);
+        }
+        let (day, _, _) = super::period(scope.now)?;
+        let mut original = super::roll_member(super::member_defaults(), scope.now)?;
+        original["Guild"] = json!(guild);
+        original["Login"] = json!(day);
+        original["Points"] = json!(100);
+        original["Monthly"] = json!(100);
+        original["Total"] = json!(100);
+        if book["People"][other.id.to_string()] != original {
+            return Ok(None);
+        }
     }
     let logical = source_selected_runtime(&snapshot, &row)?;
     let state = logical.state()?;
