@@ -1,7 +1,7 @@
 name: Original fd72 ordinary paid guild envelope one recipient claim
 on:
   push:
-    branches: ['feat/prd-f080-envelope-claim-source-20261230']
+    branches: ['hold/prd-f080-envelope-claim-source-20261230']
     paths:
       - 'tools/csharp-guild-envelope-claim-oracle/**'
       - '.github/workflows/rust-source-f080-envelope-send.yml'
