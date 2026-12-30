@@ -49,7 +49,7 @@ pub(crate) fn retained_archive(state: &Value) -> bool {
 }
 /// The original readers parse signed/whitespace numeric property names.
 /// A legacy alias must never be hidden from this strict owned use scope.
-fn canonical_position_metadata(state: &Value) -> bool {
+pub(crate) fn canonical_position_metadata(state: &Value) -> bool {
     for name in [
         "equipment_lock",
         "inventory_locks",
@@ -265,7 +265,7 @@ fn denied(request: Request) -> Outcome {
 /// mutation is not proven by the controlled #484 use; reject rather than
 /// silently modify an unrelated register. The physical projection itself is
 /// unchanged, except its already validated removal of runtime fixed rows.
-fn unchanged_commit_projection(
+pub(crate) fn unchanged_commit_projection(
     snapshot: &crate::store::NativeAccountSnapshot,
     physical: &CharacterRecord,
     planned: &CharacterRecord,
