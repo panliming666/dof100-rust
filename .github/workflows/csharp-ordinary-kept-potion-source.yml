@@ -143,10 +143,12 @@ jobs:
           # No Rust host, no production writes, no natural-acquisition claim.
           if ! dotnet run --no-build --project "$project" "$property" -- "$raw/source.json" > "$raw/source.log" 2>&1; then
             # Allow only a fixed source phase name, never an original message.
-            for stage in initial held-inputs learn craft expired-use repeat relogin fresh-repeat evidence; do
-              if grep -Fxq "CSHARP_KEPT_POTION_FAIL phase=$stage" "$raw/source.log"; then
-                printf 'source-phase=%s pass=0 fail=1\n' "$stage"
-              fi
+            for stage in arguments pins fixture-config source-init source-definition source-role source-skills source-held-commit source-sql source-listeners initial held-inputs learn craft expired-use repeat relogin fresh-repeat evidence; do
+              for kind in mysqlexception invaliddataexception argumentexception targetparametercountexception invalidoperationexception nullreferenceexception socketexception operationcanceledexception ioexception formatexception typeinitializationexception other; do
+                if grep -Fxq "CSHARP_KEPT_POTION_FAIL phase=$stage kind=$kind" "$raw/source.log"; then
+                  printf 'source-phase=%s exception=%s pass=0 fail=1\n' "$stage" "$kind"
+                fi
+              done
             done
             exit 1
           fi

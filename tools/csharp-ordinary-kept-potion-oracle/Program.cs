@@ -15,11 +15,15 @@ using System.Text.RegularExpressions;
 // is private synthetic data and must never be uploaded or printed.
 const BindingFlags Hidden=BindingFlags.Instance|BindingFlags.NonPublic;
 const int recipe=2600074, product=2600020, timer=354, title=6579, delay=1200000;
+string phase="arguments";
+try{
 if(args.Length!=1)throw new ArgumentException("Explicit private evidence output required");
+phase="pins";
 var source=Environment.GetEnvironmentVariable("SOURCE_COMMIT")!;
 var rust=Environment.GetEnvironmentVariable("RUST_COMMIT")!;
 if(source!="fd72e69992bcdf9cf46257469944832420df8a28"||!Regex.IsMatch(rust,"^[a-f0-9]{40}$"))
     throw new InvalidDataException("Pinned source and native commits");
+phase="fixture-config";
 var connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")!;
 var dbUser=Environment.GetEnvironmentVariable("RUST_AUTH_TEST_USER")!;
 var owner=Environment.GetEnvironmentVariable("CN100_TEST_GAME_OWNER")!;
@@ -33,6 +37,8 @@ if(options.Server!="127.0.0.1"||options.Port!=33360||options.UserID!=dbUser||
     !Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")||
     !Regex.IsMatch(password,"^[0-9a-f]{48}$")||!Regex.IsMatch(mac,"^[0-9a-f]{12}$"))
     throw new InvalidDataException("Dedicated source fixture only");
+phase="source-init";
+Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 var dir=Path.GetDirectoryName(Path.GetFullPath(args[0]))!;
 Directory.CreateDirectory(dir);
 var config=new AppConfig();
@@ -43,6 +49,7 @@ var store=new CharStore(config,log,worldDir);
 if(store.Counts()!=(0,0)||!store.CreateAccount(owner,password))
     throw new InvalidDataException("Fresh generated source account required");
 
+phase="source-definition";
 if(!ExpertJobs.FormulaFor(recipe,out var formula)||formula.Job!=2||formula.Rank!=6||
     formula.Product!=product||formula.Count!=1||!formula.Inputs.SequenceEqual(new[]{2610024,10,2610035,2})||
     !RegularPotions.Items.TryGetValue(product,out var potion)||potion.Level!=1||
@@ -52,6 +59,7 @@ if(!ExpertJobs.FormulaFor(recipe,out var formula)||formula.Job!=2||formula.Rank!
     CharStore.CategoryRange(2610035).Start!=233)
     throw new InvalidDataException("Fixed source recipe and kept potion definition");
 
+phase="source-role";
 var created=store.CreateCharacter(owner,"Alchemy",0,0,0)!;
 var current=store.SetLevel(owner,created.Id,80)!;
 if(current.Level!=80)throw new InvalidDataException("Controlled source level");
@@ -69,14 +77,17 @@ state["expert_job"]=new JsonObject{["id"]=2,["exp"]=472,["level"]=6,
 state["inventory"]=new JsonArray(new JsonArray(65,recipe,1),new JsonArray(233,2610024,20),new JsonArray(234,2610035,4));
 long expired=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-1000;
 state["potion_cooldowns"]=new JsonObject{[timer.ToString()]=expired};
+phase="source-skills";
 var skills=CharStore.GetSkills(current);
 ExpertJobs.LearnSkill(current,path,skills);
 var withSkills=typeof(CharStore).GetMethod("WithSkillsAndSpSpent",BindingFlags.Static|BindingFlags.NonPublic)!;
 string seeded=(string)withSkills.Invoke(null,[state.ToJsonString(),skills,CharStore.GetSpSpent(current)])!;
-var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string),typeof(int)],null)!;
+phase="source-held-commit";
+var commit=typeof(CharStore).GetMethod("CommitCharacterState",Hidden,null,[typeof(CharRow),typeof(string)],null)!;
 if(commit.Invoke(store,[store.FindCharacter(current.Id)!,seeded])==null)
     throw new InvalidDataException("Controlled source preheld inputs");
 
+phase="source-sql";
 using var sql=new MySqlConnection(connection);
 sql.Open();
 string Scalar(string command){using var q=new MySqlCommand(command,sql);return q.ExecuteScalar()?.ToString()??throw new InvalidDataException("Source scalar missing");}
@@ -102,6 +113,7 @@ byte[] Produce()=>[..BitConverter.GetBytes(recipe),..BitConverter.GetBytes((usho
 var entries=new List<object>();
 var cases=new List<object>();
 
+phase="source-listeners";
 AuthPending pending=new();
 var stop=new CancellationTokenSource();
 var auth=new AuthHttpHost(store,log,pending,IPAddress.Loopback);
@@ -195,7 +207,7 @@ async Task Step(TcpClient client,string label,ushort op,byte[] body,bool saved,A
     cases.Add(new{Label=label,Opcode=op,Body=body,Frames=frames,Before=before,After=Capture(),Now=at,End=end,Saved=saved});
 }
 
-string phase="initial";
+phase="initial";
 try{
     var initial=Capture();
     using(var client=await Join("first")){
@@ -247,13 +259,31 @@ try{
     }
     phase="evidence";
     File.WriteAllBytes(args[0],JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=source,RustCommit=rust,Owner=owner,Initial=initial,Entries=entries,Cases=cases,Final=Capture(),ControlledExpiredInput=true,Complete=true}));
-    Console.WriteLine("CSHARP_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 expired-input=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1");
-}
-catch{
-    Console.WriteLine($"CSHARP_KEPT_POTION_FAIL phase={phase}");
-    throw;
 }
 finally{
     auth.Stop();stop.Cancel();listener.Stop();
     await authLoop;await gameLoop;stop.Dispose();
+}
+    Console.WriteLine("CSHARP_KEPT_POTION_PASS recipe=2600074 crafted=2 consumed=1 expired-input=1 immediate-deny=1 fresh-deny=1 key=354 delay=1200000 title-count=1");
+}
+catch(Exception ex){
+    // Output only fixed exception class names, never original messages,
+    // connection parameters, stack traces, or private state.
+    var cause=ex is TargetInvocationException {InnerException: not null} ? ex.InnerException : ex;
+    var kind=cause switch{
+        MySqlException => "mysqlexception",
+        InvalidDataException => "invaliddataexception",
+        ArgumentException => "argumentexception",
+        TargetParameterCountException => "targetparametercountexception",
+        InvalidOperationException => "invalidoperationexception",
+        NullReferenceException => "nullreferenceexception",
+        SocketException => "socketexception",
+        OperationCanceledException => "operationcanceledexception",
+        IOException => "ioexception",
+        FormatException => "formatexception",
+        TypeInitializationException => "typeinitializationexception",
+        _ => "other"
+    };
+    Console.WriteLine($"CSHARP_KEPT_POTION_FAIL phase={phase} kind={kind}");
+    Environment.ExitCode=1;
 }
