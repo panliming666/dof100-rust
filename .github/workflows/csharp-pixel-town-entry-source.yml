@@ -1,7 +1,7 @@
 name: Original owned Pixel town entry and same-day retained fact
 on:
   push:
-    branches: ['feat/prd-a091-pixel-town-source']
+    branches: ['feat/prd-a091-pixel-town-source-draft']
     paths:
       - 'tools/csharp-pixel-town-entry-source-oracle/**'
       - '.github/workflows/csharp-pixel-town-entry-source.yml'
