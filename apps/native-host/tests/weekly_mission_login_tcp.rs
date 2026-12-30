@@ -372,7 +372,7 @@ fn actual_native_own_weekly_login_task8_transaction() {
     let book = &doc["Festivals"][&owner]["Weekly"];
     assert_eq!(
         book,
-        json!({"Week":(day-3)/7,"LastLogin":day,"Counts":[0,0,0,0,0,0,0,1],"Claimed":{},"ClaimNames":{},"Receipts":{},"MiangReceipts":{},"RaidReceipts":{},"LastClear":{}})
+        &json!({"Week":(day-3)/7,"LastLogin":day,"Counts":[0,0,0,0,0,0,0,1],"Claimed":{},"ClaimNames":{},"Receipts":{},"MiangReceipts":{},"RaidReceipts":{},"LastClear":{}})
     );
     let mut comparison = doc.clone();
     comparison["Festivals"][&owner]["Weekly"] = json!({"Week":-1,"LastLogin":-1,"Counts":[0,0,0,0,0,0,0,0],"Claimed":{},"ClaimNames":{},"Receipts":{},"MiangReceipts":{},"RaidReceipts":{},"LastClear":{}});
