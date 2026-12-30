@@ -1,7 +1,7 @@
 name: Original owned Pixel first boss reward unqualified refusals
 on:
   push:
-    branches: ['hold/prd-a097-pixel-boss-refusal-source']
+    branches: ['draft/prd-a097-pixel-boss-refusal-source']
     paths:
       - 'tools/csharp-pixel-boss-refusal-source-oracle/**'
       - '.github/workflows/csharp-a097-pixel-boss-refusal-source.yml'
