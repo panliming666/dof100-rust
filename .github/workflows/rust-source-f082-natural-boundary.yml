@@ -1,0 +1,139 @@
+name: Original fd72 natural weekly edge actual current-owner guild shop
+on:
+  push:
+    branches: ['feat/prd-f082-natural-week-source-run-20261231']
+    paths:
+      - 'tools/csharp-wisdom-pillar-oracle/**'
+      - '.github/workflows/rust-source-f082-natural-boundary.yml'
+permissions:
+  contents: read
+concurrency:
+  group: f082-guild-natural-source-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  original-guild-natural-week:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      RUST_COMMIT: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Original prior-current-week clear and actual natural-edge owner socket proof
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          63e9a865dba590f662372cbac793d098ffec236c GuildCN.cs
+          a60aa0279370ed11817d48a4247b0b4fde921fe8 CharStore.Guild.cs
+          1da75d9d34884ddfb4b395832e42a89ed5c7451c GameServer.Guild.cs
+          48ba412f9f4fdfa41324a342763b70640ecd60f1 GameServer.GuildExtension.cs
+          7c63e2403ecb7bec610848836ebe3540596a394d GameServer.EquipmentCraft.cs
+          f3d31c030128e772ad7674f4c766299332247994 Activities03/GameServer.MayShops.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          617b0746a8b7693665f80c432df00a7414335023 GameServer.TownResume.cs
+          BLOBS
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="guild-natural-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/f082-guild-natural-source-XXXXXX")"
+          cid=''
+          cleanup() {
+            local target="${cid:-$label}"
+            if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$target" >/dev/null 2>&1 || true; fi
+            rm -rf -- "$private"
+          }
+          trap cleanup EXIT
+          fail() { printf 'F082_GUILD_NATURAL_SOURCE_FAIL stage=%s\n' "$1"; exit 1; }
+          run() {
+            local stage="$1"; shift
+            if ! "$@" >"$private/$stage.log" 2>&1; then
+              grep -Eo 'error CS[0-9]{4}|Source exception type: [A-Za-z0-9]+' "$private/$stage.log" | sort -u | head -6 || true
+              grep -Ex 'Source stage: (natural-[a-z-]{1,50}|guild-week-[a-z-]{1,50}|wisdom-[a-z0-9-]{1,50}|select|ready|movement|entry|first-load|settle-pieces|settle-repeat|exit)' "$private/$stage.log" | tail -1 || true
+              fail "$stage"
+            fi
+          }
+          source_root="$GITHUB_WORKSPACE/.csharp-reference/$prefix"
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="offline" value="%s"/></packageSources></configuration>\n' "$feed" >"$private/NuGet.Config"
+          props=("-p:RestoreConfigFile=$private/NuGet.Config" "-p:RestoreSources=$feed" '-p:NuGetAudit=false' '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          run original-build dotnet build "$source_root/FreshRoot.csproj" --nologo -o "$private/original" "${props[@]}"
+          project=tools/csharp-wisdom-pillar-oracle/Oracle.csproj
+          oracle_props=("-p:CSharpReferenceAssembly=$private/original/FreshRoot.dll" "${props[@]}")
+          run oracle-build dotnet build "$project" --nologo "${oracle_props[@]}"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          user="cn100_wisdom_$(openssl rand -hex 6)"
+          export F082_FIXTURE_OWNER="f082_$(openssl rand -hex 6)"
+          export F082_FIXTURE_PASSWORD="$(openssl rand -hex 24)"
+          export F082_FIXTURE_MAC="$(openssl rand -hex 6)"
+          suffix="$(date -u +%Y%m%d%H%M%S%3N)$(printf '%06d' "$RANDOM")"
+          [[ "$suffix" =~ ^[0-9]{23}$ ]]
+          database="dnf100_wisdom_source_$suffix"
+          for value in "$MYSQL_ROOT_PASSWORD" "$password" "$user" "$database" "$F082_FIXTURE_OWNER" "$F082_FIXTURE_PASSWORD" "$F082_FIXTURE_MAC"; do echo "::add-mask::$value"; done
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1 || fail mysql-start
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$user" "$password"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$user"; } | sql >"$private/setup.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$user;Password=$password;Database=$database;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export F082_SOURCE_RECEIPT="$private/source.json"
+          # This branch must be created within the actual fixed edge window.
+          # No workflow scheduling/dispatch now and no forged host time. A
+          # queued runner missing the window fails before generating assets.
+          run original-flow dotnet run --project "$project" --no-build --no-restore "${oracle_props[@]}" -- --guild-natural-week-source "$F082_SOURCE_RECEIPT"
+          marker='CSHARP_FD72_GUILD_NATURAL_WEEK_PASS real-edge=1 prior-clear=1 source-runtime=1 claim=300 donation=60000 contract=3000 hall=1 paid=60 product=1'
+          grep -Fxq "$marker" "$private/original-flow.log" || fail marker
+          test -s "$F082_SOURCE_RECEIPT"
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          raw = Path(os.environ['F082_SOURCE_RECEIPT']).read_bytes()
+          for key in ('MYSQL_ROOT_PASSWORD','F082_FIXTURE_PASSWORD'):
+              if os.environ[key].encode() in raw: raise SystemExit('Unexpected plaintext fixture credential')
+          evidence = json.loads(raw)
+          assert evidence['SourceCommit'] == os.environ['SOURCE_COMMIT']
+          assert evidence['RustCommit'] == os.environ['RUST_COMMIT']
+          assert evidence['Scope'] == 'source-actual-natural-week-runtime'
+          natural = evidence['NaturalWeek']
+          assert natural['Complete'] is True and natural['ActualRuntime'] is True and natural['ClockOverridden'] is False
+          assert natural['Edge'] == 1798668000
+          assert natural['PriorAt'] < natural['Edge'] <= natural['AfterAt']
+          assert 0 <= natural['WaitMilliseconds'] <= 300000
+          assert natural['NewWeek'] == natural['OldWeek'] + 1
+          assert natural['Coins'] == 240 and natural['Product'] == 1
+          cases = natural['Commands']
+          assert [c['Label'] for c in cases] == ['claim','claim-repeat','wrong-town-buy','donation','contract','seria-exit','hall-precheck','hall-move','paid-shop','return-precheck','return-move']
+          assert sum(c['After']['Revision']-c['Before']['Revision'] for c in cases) == 4
+          PY
+          echo "$marker"
+      - name: Recover only this run's disposable MySQL
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="guild-natural-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$label" 2>/dev/null || true)" == "$label" ]]; then docker rm -fv "$label" >/dev/null 2>&1; fi
