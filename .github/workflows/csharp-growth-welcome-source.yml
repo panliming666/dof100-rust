@@ -1,7 +1,7 @@
 name: Original A030 genuine first growth welcome reward
 on:
   push:
-    branches: ['draft/prd-a030-growth-welcome-source-20261230']
+    branches: ['hold/prd-a030-growth-welcome-source-20261230']
     paths:
       - 'tools/csharp-growth-welcome-oracle/**'
       - '.github/workflows/csharp-growth-welcome-source.yml'
