@@ -1233,6 +1233,32 @@ impl NativeMysqlStore {
             } else {
                 false
             };
+            let story3150 = if let Some(dungeon) = body.get(..4) {
+                crate::story3150_entry::requested(
+                    row,
+                    runtime,
+                    u32::from_le_bytes(dungeon.try_into().map_err(|_| StoreError::InvalidRecord)?),
+                )?
+            } else {
+                false
+            };
+            let first3150_observation = if story3150 && guild == (0, 0) {
+                if let Some(&difficulty) = body.get(4) {
+                    crate::story3150_entry::preflight(
+                        snapshot,
+                        row,
+                        runtime,
+                        true,
+                        difficulty,
+                        now,
+                        entered_ticks,
+                    )?
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
             let observation = if story3147 && guild == (0, 0) {
                 if let Some(&difficulty) = body.get(4) {
                     crate::story3147_entry::preflight(
@@ -1370,6 +1396,21 @@ impl NativeMysqlStore {
                     candidate: plan.character.clone(),
                     observation,
                 });
+            }
+            if story3150 && plan.admitted {
+                let observation = first3150_observation.ok_or(StoreError::InvalidRecord)?;
+                if !crate::story3150_entry::candidate_matches(
+                    &observation,
+                    row,
+                    &plan.character,
+                    &plan.runtime,
+                    entered_ticks,
+                    now,
+                )? {
+                    return Err(StoreError::InvalidRecord);
+                }
+                // No live combat, pickup, or settlement witness is created.
+                // The existing single CAS commits the ordinary first entry.
             }
             next = plan.runtime;
             Ok((snapshot.globals.clone(), plan.character, plan.packets))
@@ -1817,8 +1858,13 @@ impl NativeMysqlStore {
             let story3147 = runtime.siroco_chain_quest == 3147;
             let story3148 = runtime.siroco_chain_quest == 3148;
             let story3149 = runtime.siroco_chain_quest == 3149;
-            if (story3147
-                && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?)
+            let story3150 = crate::story3150_entry::first_slice_active(runtime);
+            if (story3150
+                && !crate::story3150_entry::first_room_scope(
+                    snapshot, row, runtime, true, now, false,
+                )?)
+                || (story3147
+                    && !crate::story3147_movement::loading_scope(snapshot, row, runtime, true)?)
                 || (story3148
                     && !crate::story3148_movement::loading_scope(snapshot, row, runtime, true)?)
                 || (story3149
@@ -1852,7 +1898,20 @@ impl NativeMysqlStore {
             let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
             let mut character = row.clone();
             if plan.accepted {
-                if story3147 {
+                if story3150 {
+                    // The original first room has two friends, zero enemies,
+                    // and is not the target. No generic tutorial/clear side effect.
+                    if !crate::story3150_entry::first_room_scope(
+                        snapshot,
+                        row,
+                        &plan.runtime,
+                        true,
+                        now,
+                        true,
+                    )? {
+                        return Err(StoreError::InvalidRecord);
+                    }
+                } else if story3147 {
                     // Every original room here has real enemies. Loading
                     // must never manufacture a tutorial or story completion.
                     if !crate::story3147_movement::loaded_scope(snapshot, row, &plan.runtime, true)?

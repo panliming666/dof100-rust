@@ -152,16 +152,22 @@ fn controlled_reselect(client: &mut Client, sql: &mut Conn, observer: &Controlle
 #[test]
 #[ignore = "actual source and native controlled ordinary fifth visit in an isolated database only"]
 fn actual_source_controlled_3149_story() {
-    controlled_3149_story(false);
+    controlled_3149_story(false, false);
 }
 
 #[test]
 #[ignore = "actual fixed source and native 3150 acceptance/reselection after the same controlled fifth visit only"]
 fn actual_source_controlled_3150_accept_reselect() {
-    controlled_3149_story(true);
+    controlled_3149_story(true, false);
 }
 
-fn controlled_3149_story(accept_next: bool) {
+#[test]
+#[ignore = "actual fd72 first-room directory and same-owner 3150 ordinary entry; no post-entry combat"]
+fn actual_source_controlled_3150_entry() {
+    controlled_3149_story(true, true);
+}
+
+fn controlled_3149_story(accept_next: bool, enter_next: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
             std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
@@ -753,14 +759,297 @@ fn controlled_3149_story(accept_next: bool) {
                 && controlled_wallet(&reselected, "gold") == controlled_wallet(&accepted, "gold")
                 && controlled_wallet(&reselected, "cera") == controlled_wallet(&accepted, "cera")
         );
-        // No C16 or later stage is attempted.
         println!(
             "NATIVE_CONTROLLED_3150_ACCEPT_RESELECT_PASS prior3149=actual accepted=1 duplicate-zero=1 reselect=1 controlled-prior=true"
         );
+        if enter_next {
+            // Only use the actual original same-run directory captured by
+            // the explicit directory source mode. No base dungeon 8 room
+            // or current receipt is manufactured or reused as an entry.
+            observe_next3150_entry(
+                &aggregate["Next3150"],
+                &mut client,
+                &mut sql,
+                clock.as_ref(),
+                &observed,
+            );
+        }
     }
     drop(client);
     game.stop();
     println!(
         "NATIVE_CONTROLLED_3149_PASS rooms=6 kills=31 pickups={pickups} clear=1 ready=1 settled=1 card=1 handin=1 controlled-prior=true"
+    );
+}
+
+fn observe_next3150_entry(
+    source: &Value,
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    observed: &Controlled3149Observation,
+) {
+    use sha2::{Digest, Sha256};
+    let directory = &source["Directory"];
+    let cleanup = &source["Cleanup"];
+    let first_return = &source["FirstReturn"];
+    assert!(
+        first_return["FirstLoadZero"] == 1
+            && first_return["IncompleteReturn"] == 1
+            && first_return["RestSeconds"] == 600
+            && first_return["NoReward"] == true
+            && first_return["ReturnRevisionDelta"] == 1
+            && first_return["PaidFatiguePreserved"] == true
+    );
+    assert!(
+        cleanup["RosterReturn"] == 1
+            && cleanup["Reselect"] == 1
+            && cleanup["PaidFatiguePreserved"] == true
+            && cleanup["NoReward"] == true
+    );
+    let static_directory: Value =
+        serde_json::from_str(include_str!("support/story3150-static-room-directory.json")).unwrap();
+    assert!(static_directory["SourceCommit"] == "fd72e69992bcdf9cf46257469944832420df8a28");
+    assert!(
+        directory["SourceCommit"] == static_directory["SourceCommit"]
+            && directory["Quest"] == 3150
+            && directory["Dungeon"] == 8
+            && directory["First"] == 76171
+            && directory["ActualEntryMatch"] == true
+    );
+    assert!(source["WrongGateZero"] == 1 && source["FreshEntry"] == 1 && source["EntryDebit"] == 1);
+    fn canonical_sha(value: &Value) -> bool {
+        value.as_str().is_some_and(|v| {
+            v.len() == 64
+                && v.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+    }
+    assert!(
+        directory["Body28Length"].as_u64().is_some_and(|n| n > 9)
+            && canonical_sha(&directory["Body28Sha256"])
+    );
+    let maps = directory["Maps"].as_array().unwrap();
+    let static_maps = static_directory["Maps"].as_array().unwrap();
+    assert!(maps.len() == 6 && static_maps.len() == 6);
+    for (actual, raw) in maps.iter().zip(static_maps) {
+        let rows = raw["Room"]["Monsters"].as_array().unwrap().len();
+        assert!(raw["Room"]["Id"] == actual["Map"] && actual["Body29Length"] == 23 + 22 * rows);
+        assert!(
+            actual["Rows"] == rows
+                && actual["Enemies"] == raw["Room"]["Enemies"].as_array().unwrap().len()
+                && canonical_sha(&actual["Body29Sha256"])
+        );
+    }
+    assert!(maps[0]["Map"] == 76171 && maps[0]["Rows"] == 2 && maps[0]["Enemies"] == 0);
+    let mut selection = vec![0; 25];
+    selection[..4].copy_from_slice(&8u32.to_le_bytes());
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE wrong-gate");
+    assert!(controlled_notice(
+        &client.exchange(36, &controlled_area(0)),
+        23
+    ));
+    let before_wrong = snapshot(sql);
+    controlled_reply(&client.exchange(16, &selection), 16, false);
+    assert!(snapshot(sql) == before_wrong);
+    observed.next_accepted(&story_role(&before_wrong));
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE original-gate");
+    let gate = client.exchange(36, &controlled_area(2));
+    let origin = controlled_view(&gate, 23);
+    controlled_reply(&client.exchange(15, &[]), 15, true);
+    let before = snapshot(sql);
+    let prior = story_role(&before);
+    observed.next_accepted(&prior);
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE fresh-entry");
+    let entered = client.exchange(16, &selection);
+    controlled_reply(&entered, 16, true);
+    let info = controlled_view(&entered, 28);
+    assert!(
+        directory["Body28Length"] == info.len()
+            && info[7..10] == [1, 3, 2]
+            && directory["Body28Sha256"] == format!("{:x}", Sha256::digest(&info)),
+        "original story directory selector"
+    );
+    let first = controlled_view(&entered, 29);
+    assert!(
+        maps[0]["Body29Length"] == first.len()
+            && first.len() >= 23
+            && u32::from_le_bytes(first[14..18].try_into().unwrap()) == 76171
+            && maps[0]["Body29Sha256"] == format!("{:x}", Sha256::digest(&first)),
+        "original first room serializer body"
+    );
+    let after = snapshot(sql);
+    let current = story_role(&after);
+    observed.next_accepted(&current);
+    assert!(controlled_revision(&after) == controlled_revision(&before) + 1);
+    controlled_unchanged_other(&before, &after);
+    assert!(
+        current.effective_experience().unwrap() == prior.effective_experience().unwrap()
+            && controlled_fatigue(&current, clock) == controlled_fatigue(&prior, clock) - 1
+            && story_assets(&current) == story_assets(&prior)
+            && controlled_wallet(&current, "gold") == controlled_wallet(&prior, "gold")
+            && controlled_wallet(&current, "cera") == controlled_wallet(&prior, "cera")
+    );
+    fn require_order(label: &str, frames: &[Vec<u8>], expected: &Value) {
+        let actual = frames
+            .iter()
+            .map(|f| [u16::from(f[0]), op(f)])
+            .collect::<Vec<_>>();
+        let expected: Vec<[u16; 2]> = serde_json::from_value(expected.clone()).unwrap();
+        if actual != expected {
+            let index = actual
+                .iter()
+                .zip(&expected)
+                .position(|(a, b)| a != b)
+                .unwrap_or(actual.len().min(expected.len()));
+            let a = actual.get(index).copied().unwrap_or([255, 0]);
+            let e = expected.get(index).copied().unwrap_or([255, 0]);
+            println!(
+                "NATIVE_CONTROLLED_3150_ORDER_MISMATCH phase={label} expected-count={} actual-count={} index={index} expected-class={} expected-op={} actual-class={} actual-op={}",
+                expected.len(),
+                actual.len(),
+                e[0],
+                e[1],
+                a[0],
+                a[1]
+            );
+        }
+        assert!(actual == expected, "actual source response order");
+    }
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE first-load");
+    let loaded = client.exchange(37, &[]);
+    controlled_reply(&loaded, 37, true);
+    require_order("first-load", &loaded, &first_return["LoadOps"]);
+    assert!(
+        !controlled_notice(&loaded, 31)
+            && !controlled_notice(&loaded, 34)
+            && !controlled_notice(&loaded, 35)
+    );
+    assert!(snapshot(sql) == after);
+    // Unsupported downstream commands are only safety-rejections here.
+    // Do not create a target kill, pickup, movement or settlement authority.
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE unrelated-reject");
+    let mut move_body = vec![0; 64];
+    move_body[1] = 1;
+    controlled_reply(&client.exchange(45, &move_body), 45, false);
+    controlled_reply(&client.exchange(39, &[]), 39, false);
+    controlled_reply(&client.exchange(43, &[]), 43, false);
+    assert!(snapshot(sql) == after);
+
+    // Existing local source fixture's ordinary C18 skill payment shape.
+    // This is a negative request in the disposable current visit: do not
+    // seed cubes, change eligibility or construct a paid-skill receipt.
+    fn varint(out: &mut Vec<u8>, mut value: u32) {
+        while value >= 128 {
+            out.push((value as u8 & 127) | 128);
+            value >>= 7;
+        }
+        out.push(value as u8);
+    }
+    fn field(out: &mut Vec<u8>, tag: u8, value: u32) {
+        out.push(tag << 3);
+        varint(out, value);
+    }
+    let mut proto = Vec::new();
+    field(&mut proto, 2, 0);
+    let mut line = Vec::new();
+    for (tag, value) in [(1, 2), (2, 367), (3, 3037), (4, 1)] {
+        field(&mut line, tag, value);
+    }
+    proto.push(26);
+    varint(&mut proto, u32::try_from(line.len()).unwrap());
+    proto.extend(line);
+    field(&mut proto, 4, 0);
+    let mut payment = u32::try_from(proto.len()).unwrap().to_le_bytes().to_vec();
+    payment.extend(proto);
+    payment.push(0);
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE cube-skill-reject");
+    let denied = client.exchange(18, &payment);
+    assert!(
+        denied
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 18 && f[16..] == [0, 20, 0])
+    );
+    assert!(
+        !controlled_notice(&denied, 13)
+            && !controlled_notice(&denied, 14)
+            && snapshot(sql) == after
+    );
+    // A normally shaped skill report references an existing learned skill
+    // when the selected source-shaped row has one, never a seeded skill.
+    let mut skill = [0u8; 11];
+    if let Some(id) = current.state().unwrap()["skills"]
+        .as_array()
+        .and_then(|skills| {
+            skills.iter().find_map(|s| {
+                let id = u16::try_from(s[0].as_u64()?).ok()?;
+                (id > 0 && s[1].as_u64()? > 0).then_some(id)
+            })
+        })
+    {
+        skill[1..3].copy_from_slice(&id.to_le_bytes());
+    }
+    let denied = client.exchange(38, &skill);
+    assert!(
+        denied
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 38 && f[16..] == [0, 20, 0])
+    );
+    assert!(
+        !controlled_notice(&denied, 561)
+            && !controlled_notice(&denied, 14)
+            && snapshot(sql) == after
+    );
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE incomplete-return");
+    let returned = client.exchange(42, &[]);
+    controlled_reply(&returned, 42, true);
+    require_order("incomplete-return", &returned, &first_return["ReturnOps"]);
+    assert!(controlled_view(&returned, 23) == origin);
+    assert!(
+        !controlled_notice(&returned, 31)
+            && !controlled_notice(&returned, 34)
+            && !controlled_notice(&returned, 35)
+    );
+    let returned_snapshot = snapshot(sql);
+    let returned_row = story_role(&returned_snapshot);
+    observed.next_accepted(&returned_row);
+    let mut expected_rest = current.state().unwrap();
+    expected_rest["town_rest_seconds"] = json!(600);
+    assert!(
+        returned_row.state().unwrap() == expected_rest
+            && controlled_revision(&returned_snapshot) == controlled_revision(&after) + 1
+            && controlled_fatigue(&returned_row, clock) == controlled_fatigue(&current, clock)
+    );
+    controlled_unchanged_other(&after, &returned_snapshot);
+    // Source C7/C4 already proved safe after the ordinary incomplete return.
+    // Paid fatigue and recovery state are retained; no rewards.
+
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE roster-return");
+    assert!(
+        client
+            .exchange(7, &[])
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 7)
+    );
+    let listed = story_role(&snapshot(sql));
+    observed.next_accepted(&listed);
+    assert!(
+        controlled_fatigue(&listed, clock) == controlled_fatigue(&current, clock)
+            && dof100_native_host::town_rest::rest_seconds(&listed).unwrap() == 600
+    );
+    println!("NATIVE_CONTROLLED_3150_ENTRY_CASE cleanup-reselect");
+    controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+    let restored = story_role(&snapshot(sql));
+    observed.next_accepted(&restored);
+    assert!(
+        controlled_fatigue(&restored, clock) == controlled_fatigue(&current, clock)
+            && dof100_native_host::town_rest::rest_seconds(&restored).unwrap() == 600
+            && restored.effective_experience().unwrap() == current.effective_experience().unwrap()
+            && story_assets(&restored) == story_assets(&current)
+            && controlled_wallet(&restored, "gold") == controlled_wallet(&current, "gold")
+            && controlled_wallet(&restored, "cera") == controlled_wallet(&current, "cera")
+    );
+    println!(
+        "NATIVE_CONTROLLED_3150_ENTRY_PASS prior3149=actual accepted=1 wrong-gate-zero=1 fresh-entry=1 first-map=76171 first-actors=2 first-enemies=0 first-load-zero=1 incomplete-return=1 rest=600 roster-return=1 reselect=1 no-reward=1"
     );
 }

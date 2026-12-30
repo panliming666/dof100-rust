@@ -1,0 +1,459 @@
+//! Source-proven first room of the ordinary 3150 story only.
+//! Historical receipts are observed for unchanged state; no live receipt,
+//! combat, reward, or settlement authority is constructed by this module.
+//! The source-proven first load and ordinary incomplete return are separate
+//! from entry; every other downstream story operation remains unsupported.
+use crate::{
+    ordinary3_entry::Ordinary3Layout,
+    room_loading::RoomRuntime,
+    store::{CharacterRecord, NativeAccountSnapshot, StoreError},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
+
+const DATA: &[u8] = include_bytes!("../resources/native-entry/story3150-first-entry.json");
+const HASH: &str = "6e03306c79343d285629e27a7f2a9824f6ec59c1f589c6a27a9ac87243f9096f";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct FirstRoom {
+    id: u32,
+    x: u8,
+    y: u8,
+    monsters: Vec<(u16, u32, u8, u8, u8, u8)>,
+    enemies: Vec<u16>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Directory {
+    schema: u32,
+    source_commit: String,
+    source_directory_sha256: String,
+    layout: Ordinary3Layout,
+    first_room: FirstRoom,
+}
+fn invalid() -> StoreError {
+    StoreError::InvalidRecord
+}
+fn directory() -> Result<&'static Directory, StoreError> {
+    static CACHE: OnceLock<Result<Directory, StoreError>> = OnceLock::new();
+    CACHE
+        .get_or_init(|| {
+            if format!("{:x}", Sha256::digest(DATA)) != HASH {
+                return Err(invalid());
+            }
+            let data: Directory = serde_json::from_slice(DATA).map_err(|_| invalid())?;
+            let route = &data.layout;
+            let first = &data.first_room;
+            if data.schema != 1
+                || data.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
+                || data.source_directory_sha256
+                    != "8973454e62d318b590151e4475fce57734f71db100e2d51f83742ea2ba35dc44"
+                || route.quest != 3150
+                || route.dungeon != 8
+                || route.maze != 1
+                || route.secondary
+                || route.first != 76171
+                || route.boss != 76176
+                || route.target != 76176
+                || !route.rooms.iter().map(|r| (r.id, r.x, r.y, r.layer)).eq([
+                    (76171, 0, 0, false),
+                    (76172, 0, 1, false),
+                    (76173, 1, 1, false),
+                    (76174, 1, 2, false),
+                    (76175, 2, 2, false),
+                    (76176, 3, 2, false),
+                ])
+                || (first.id, first.x, first.y) != (76171, 0, 0)
+                || !first.enemies.is_empty()
+                || first.monsters.as_slice()
+                    != [
+                        (402, 107000906, 15, 0, 0, 255),
+                        (403, 107000907, 15, 0, 0, 255),
+                    ]
+            {
+                return Err(invalid());
+            }
+            Ok(data)
+        })
+        .as_ref()
+        .map_err(|e| *e)
+}
+pub(super) fn layout() -> Result<&'static Ordinary3Layout, StoreError> {
+    Ok(&directory()?.layout)
+}
+
+/// Exact fixed source Packets.StartMap for the two actual first-room friends.
+/// This function accepts no map/actor input and cannot serialize later rooms.
+pub(super) fn first_room_body() -> Result<Vec<u8>, StoreError> {
+    let first = &directory()?.first_room;
+    let mut body = vec![first.x, first.y, 0];
+    body.extend(523124044u32.to_le_bytes());
+    body.extend([2, 0]);
+    body.extend(1u32.to_le_bytes());
+    body.push(1);
+    body.extend(first.id.to_le_bytes());
+    body.push(u8::try_from(first.monsters.len()).map_err(|_| invalid())?);
+    for (index, &(actor, code, level, wire_type, passive, passive_index)) in
+        first.monsters.iter().enumerate()
+    {
+        // No phase, team or alternate index in this real source room.
+        body.extend(0u16.to_le_bytes());
+        body.extend(u32::try_from(index).map_err(|_| invalid())?.to_le_bytes());
+        body.extend(actor.to_le_bytes());
+        body.extend(code.to_le_bytes());
+        body.extend([level, wire_type, 0, passive, passive_index]);
+        body.extend(0u32.to_le_bytes());
+        // IsExtendedFriend: both original placements are absent from Enemies.
+        body.push(u8::from(!first.enemies.contains(&actor)));
+    }
+    body.extend([0, 0, 0, 255]);
+    if body.len() != 23 + 22 * first.monsters.len() {
+        return Err(invalid());
+    }
+    Ok(body)
+}
+
+/// Never select unrelated ordinary dungeon 8 if either current or physical
+/// accepted quest explicitly requests this original story.
+pub(super) fn requested(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    dungeon: u32,
+) -> Result<bool, StoreError> {
+    Ok(dungeon == 8
+        && (runtime.accepted_quests.contains(&3150)
+            || crate::quests::accepted_ids(&row.state()?)?.contains(&3150)))
+}
+
+pub(super) struct EntryObservation {
+    remaining_fatigue: i32,
+}
+
+/// Only the selected currently registered physical owner and exact ordinary
+/// source qualification can reach the existing C16 storage CAS. Historical
+/// receipt validation is read-only; it is not the new entry's authority.
+pub(super) fn preflight(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    difficulty: u8,
+    now: i64,
+    entered_ticks: i64,
+) -> Result<Option<EntryObservation>, StoreError> {
+    if !current_owner
+        || snapshot.account.id != row.account_id
+        || snapshot
+            .characters
+            .iter()
+            .filter(|p| p.id == row.id)
+            .count()
+            != 1
+        || !snapshot.characters.iter().any(|p| p == row)
+        || runtime.phase != "Town"
+        || runtime.town != 38
+        || runtime.area != 2
+        || runtime.player_dead
+        || runtime.x <= 0
+        || runtime.y <= 0
+        || runtime.dir > 7
+        || runtime.accepted_quests.as_slice() != [3150]
+        || difficulty != 0
+        || crate::ordinary3_entry::pet_serial(row)? != 0
+        || snapshot
+            .globals
+            .get("DevilServices")
+            .and_then(|services| services.get(&row.account_id))
+            .is_some_and(|value| !value.is_null())
+    {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    if !unprotected_rest_zero(row, &state, now)?
+        || !crate::story3149_archive::next_3150_reselect_archive_observed(
+            &state, row.job, row.level,
+        )
+        || !state["story_clear_entry"]
+            .as_i64()
+            .is_some_and(|old| old > 0 && entered_ticks > old)
+    {
+        return Ok(None);
+    }
+    let quests = crate::quests::NativeQuestCatalog::pinned()?;
+    let done = quests.effective_completed(row)?.into_iter().collect();
+    if !quests.acceptance_character_eligible(row, 3150)?
+        || !quests.requirements_state(3150, &done)
+        || !quests.manual_acceptance_scope(3150)
+    {
+        return Ok(None);
+    }
+    let _ = layout()?;
+    let _ = first_room_body()?;
+    let fatigue = crate::daily_fatigue::normalize_fatigue(&state, now)?;
+    let number = |value: Option<&Value>, default: i32| {
+        value
+            .and_then(Value::as_i64)
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(default)
+    };
+    let raw_limit = number(fatigue.get("fatigue_limit"), 156);
+    let limit = raw_limit.clamp(0, 65535);
+    let available = number(fatigue.get("fatigue"), limit).clamp(0, limit);
+    let readable = fatigue
+        .get("fatigue")
+        .and_then(Value::as_i64)
+        .and_then(|v| i32::try_from(v).ok())
+        .map_or(156, |v| v.clamp(0, raw_limit.max(0)));
+    if available <= 0 || readable != available {
+        return Ok(None);
+    }
+    Ok(Some(EntryObservation {
+        remaining_fatigue: available - 1,
+    }))
+}
+
+/// Verify the actual normal planner's candidate before its single CAS.
+pub(super) fn candidate_matches(
+    observation: &EntryObservation,
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+    runtime: &RoomRuntime,
+    entered_ticks: i64,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let old = before.state()?;
+    let new = after.state()?;
+    let mut expected = crate::daily_fatigue::normalize_fatigue(&old, now)?;
+    expected["fatigue"] = json!(observation.remaining_fatigue);
+    // The existing source commit projection can prune expired skill-switch
+    // entries. The verified early story has no changed skill-switch state.
+    Ok(before.id == after.id
+        && before.account_id == after.account_id
+        && before.slot == after.slot
+        && before.job == after.job
+        && before.level == after.level
+        && before.name == after.name
+        && before.favorite_slot == after.favorite_slot
+        && before.other == after.other
+        && expected == new
+        && old["dungeon_reward_receipts"] == new["dungeon_reward_receipts"]
+        && old["story_clear_entry"] == new["story_clear_entry"]
+        && crate::story3149_archive::next_3150_reselect_archive_observed(
+            &new,
+            after.job,
+            after.level,
+        )
+        && runtime.phase == "DungeonSelect"
+        && runtime.dungeon_id == 8
+        && runtime.dungeon_difficulty == 0
+        && runtime.siroco_chain_quest == 3150
+        && runtime.active_dungeon_route.as_ref()
+            == Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
+        && runtime.accepted_quests.as_slice() == [3150]
+        && runtime.map_id == 76171
+        && runtime.room == 0
+        && runtime.pending_room == Some([0, 0, 76171])
+        && runtime.room_load
+        && runtime.loaded_rooms.is_empty()
+        && runtime.killed_by_map.is_empty()
+        && runtime.ground_drops.is_empty()
+        && !runtime.settlement_started
+        && !runtime.settlement_published
+        && runtime.story3149_entry.is_none()
+        && runtime.story3149_terminal.is_none()
+        && runtime.story3149_settled.is_none()
+        && runtime.story3149_pickup_ledger.is_none()
+        && runtime.story3148_entry.is_none()
+        && runtime.story3147_entry.is_none()
+        && runtime.story3146_terminal.is_none()
+        && runtime.material_run_paid
+        && runtime.entry_pet_serial == 0
+        && runtime.pet_fatigue_paid == 0
+        && runtime.dungeon_entered_at_ticks == entered_ticks
+        && runtime.pre_dungeon_town == 38
+        && runtime.pre_dungeon_area == 2)
+}
+
+fn unprotected_rest_zero(
+    row: &CharacterRecord,
+    state: &Value,
+    now: i64,
+) -> Result<bool, StoreError> {
+    Ok(crate::town_rest::rest_seconds(row)? == 0
+        && state
+            .get("pc_rest_guard_until")
+            .and_then(Value::as_i64)
+            .is_none_or(|until| until <= now.saturating_mul(1000)))
+}
+
+/// A loaded or pending first cell is an observation of the actual current
+/// normal entry runtime and its still-current physical owner. The old
+/// closed receipts are only checked for unchanged historical shape.
+pub(super) fn first_room_scope(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    now: i64,
+    require_loaded: bool,
+) -> Result<bool, StoreError> {
+    if !current_owner
+        || snapshot.account.id != row.account_id
+        || snapshot
+            .characters
+            .iter()
+            .filter(|p| p.id == row.id)
+            .count()
+            != 1
+        || !snapshot.characters.iter().any(|p| p == row)
+        || !first_slice_active(runtime)
+        || runtime.dungeon_difficulty != 0
+        || runtime.accepted_quests.as_slice() != [3150]
+        || runtime.map_id != 76171
+        || runtime.room != 0
+        || runtime.active_dungeon_route.as_ref()
+            != Some(&serde_json::to_value(layout()?).map_err(|_| invalid())?)
+        || !runtime.material_run_paid
+        || runtime.entry_pet_serial != 0
+        || runtime.pet_fatigue_paid != 0
+        || runtime.player_dead
+        || runtime.kills != 0
+        || runtime.op43_count != 0
+        || runtime.op31_sent
+        || !runtime.room_kills.is_empty()
+        || !runtime.killed_by_map.is_empty()
+        || !runtime.ground_drops.is_empty()
+        || !runtime.picked_drops.is_empty()
+        || !runtime.destroyed_quest_objects.is_empty()
+        || runtime.pending_story_object.is_some()
+        || runtime.settlement_started
+        || runtime.settlement_published
+        || runtime.story3146_terminal.is_some()
+        || runtime.story3146_settled.is_some()
+        || runtime.story3146_pickup_ledger.is_some()
+        || runtime.story3147_entry.is_some()
+        || runtime.story3147_terminal.is_some()
+        || runtime.story3147_settled.is_some()
+        || runtime.story3147_pickup_ledger.is_some()
+        || runtime.story3148_entry.is_some()
+        || runtime.story3148_terminal.is_some()
+        || runtime.story3148_settled.is_some()
+        || runtime.story3148_pickup_ledger.is_some()
+        || runtime.story3149_entry.is_some()
+        || runtime.story3149_terminal.is_some()
+        || runtime.story3149_settled.is_some()
+        || runtime.story3149_pickup_ledger.is_some()
+        || runtime.pre_dungeon_town != 38
+        || runtime.pre_dungeon_area != 2
+    {
+        return Ok(false);
+    }
+    let state = row.state()?;
+    if !unprotected_rest_zero(row, &state, now)?
+        || !crate::story3149_archive::next_3150_reselect_archive_observed(
+            &state, row.job, row.level,
+        )
+        || !state["story_clear_entry"]
+            .as_i64()
+            .is_some_and(|old| old > 0 && runtime.dungeon_entered_at_ticks > old)
+    {
+        return Ok(false);
+    }
+    let pending = runtime.phase == "DungeonSelect"
+        && runtime.room_load
+        && runtime.pending_room == Some([0, 0, 76171])
+        && runtime.loaded_rooms.is_empty();
+    let loaded = runtime.phase == "Dungeon"
+        && !runtime.room_load
+        && runtime.pending_room.is_none()
+        && runtime.loaded_rooms.as_slice() == [[0, 0, 76171]];
+    Ok(loaded || !require_loaded && pending)
+}
+
+/// The ordinary source exit planner must propose only the proven rest save
+/// and restored town location before its existing independent CAS. No
+/// settlement/collection/title or receipt operation can enter this slice.
+pub(super) fn retreat_plan_matches(
+    row: &CharacterRecord,
+    before: &RoomRuntime,
+    plan: &crate::ordinary3_exit::Ordinary3ExitPlan,
+) -> Result<bool, StoreError> {
+    let mut expected = row.clone();
+    let mut state = row.state()?;
+    state["town_rest_seconds"] = json!(600);
+    expected.state_json = plan.character.state_json.clone();
+    let rest_matches = if let Some(rest) = plan.rest_candidate.as_ref() {
+        rest.id == row.id && rest.account_id == row.account_id && rest.state()? == state
+    } else {
+        false
+    };
+    Ok(rest_matches
+        && plan.title_candidate.is_none()
+        && plan.town_rest_reset == Some(600)
+        && plan.character == expected
+        && plan.character.state()? == state
+        && plan.runtime.phase == "Town"
+        && plan.runtime.town == before.pre_dungeon_town
+        && plan.runtime.area == before.pre_dungeon_area
+        && plan.runtime.x == before.pre_dungeon_x
+        && plan.runtime.y == before.pre_dungeon_y
+        && plan.runtime.dir == before.pre_dungeon_dir
+        && !plan.runtime.settlement_started
+        && !plan.runtime.settlement_published)
+}
+
+/// Only the source-proven C16/C37/C42 first cell is active; C7/C4 or
+/// disconnect remains independent. No movement, combat or rewards.
+pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
+    runtime.dungeon_id == 8
+        && runtime.siroco_chain_quest == 3150
+        && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
+}
+
+pub(super) fn downstream_blocked(opcode: u16) -> bool {
+    matches!(
+        opcode,
+        18 | 38 | 39 | 43 | 40 | 41 | 46 | 117 | 45 | 69 | 70 | 71 | 72
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downstream_scope_excludes_every_unrelated_quest_operation() {
+        for op in [18, 38, 39, 43, 40, 41, 46, 117, 45, 69, 70, 71, 72] {
+            assert!(downstream_blocked(op));
+        }
+        for op in [16, 37, 42, 4, 7] {
+            assert!(!downstream_blocked(op));
+        }
+    }
+
+    #[test]
+    fn first_room_serialization_only_contains_source_friends() {
+        let body = first_room_body().unwrap();
+        assert!(body.len() == 67 && body[0..3] == [0, 0, 0] && body[13] == 1);
+        assert_eq!(u32::from_le_bytes(body[14..18].try_into().unwrap()), 76171);
+        assert_eq!(body[18], 2);
+        assert_eq!(body[40], 1);
+        assert_eq!(body[62], 1);
+        assert_eq!(body[63..], [0, 0, 0, 255]);
+        for phase in ["Town", "CharacterList", "DungeonSelect", "Dungeon"] {
+            let runtime = RoomRuntime {
+                phase: phase.into(),
+                dungeon_id: 8,
+                siroco_chain_quest: 3150,
+                ..Default::default()
+            };
+            assert_eq!(
+                first_slice_active(&runtime),
+                matches!(phase, "DungeonSelect" | "Dungeon")
+            );
+        }
+    }
+}

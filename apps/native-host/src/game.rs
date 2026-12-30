@@ -5246,6 +5246,34 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            // A live 3150 first-cell slice has no supported downstream
+            // cube payment, event skill, combat, movement, card or settlement.
+            // Preserve connection-local receipt rollover above, then fence
+            // before generic handlers and business/post-command effects.
+            if crate::story3150_entry::first_slice_active(&session.room_runtime)
+                && crate::story3150_entry::downstream_blocked(packet.key.opcode)
+            {
+                match packet.key.opcode {
+                    40 | 46 | 117 => {}
+                    71 | 72 => {
+                        for denied in crate::ordinary3_cards::unselected_packets(packet.key.opcode)
+                            .map_err(db)?
+                        {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: denied.class,
+                                    opcode: denied.opcode,
+                                },
+                                &denied.body,
+                                denied.compressed,
+                            )?;
+                        }
+                    }
+                    _ => send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?,
+                }
+                drop(command_guard.take());
+                continue;
+            }
             guild_application_delivery::adopt_pending(&mut session)?;
             live_activity_delivery::refresh(&mut session, services)?;
             if matches!(packet.key.opcode, 4 | 6 | 7 | 13 | 30) {
@@ -5962,6 +5990,72 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 &services.store,
                                 &snapshot,
                                 crate::adventure_day::WarmAradRecruitScope {
+                                    row,
+                                    cache: &cache,
+                                    body: &packet.body,
+                                    now: (now / 1000) as i64,
+                                    runtime: &session.room_runtime,
+                                    guild: (session.scene_guild, session.scene_circle),
+                                },
+                            )
+                            .map_err(db)?
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    };
+                    if let Some(change) = change {
+                        if let Some((snapshot, cache)) = change.saved {
+                            session.owner_snapshot = Some(snapshot.clone());
+                            session.adopt_roster_snapshot(&snapshot);
+                            session.endpoint.set_adventure(Some(cache)).map_err(db)?;
+                        }
+                        crate::town_title::publish(&change.packets, |packet| {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: packet.class,
+                                    opcode: packet.opcode,
+                                },
+                                &packet.body,
+                                packet.compressed,
+                            )
+                        })?;
+                    } else {
+                        send(&mut writer, 1, opcode, &[0, 1, 0])?;
+                    }
+                }
+                1802 => {
+                    // Ordinary first-grade mercenary capsule upgrade. The
+                    // verified warm owner/solitary/default-region gate
+                    // matches the preceding genuine paid recruit path.
+                    let opcode = packet.key.opcode;
+                    let change = if packet.body.len() == 13
+                        && session.arad_region == 0
+                        && session.room_runtime.phase == "Town"
+                        && session.room_runtime.backpack_init_sent
+                        && !session.entry_quest_pending
+                        && session.arad_refresh_at == 0
+                        && current_town_owner(&session, services)?
+                        && let (Some(row), Ok(Some(cache))) =
+                            (session.selected.as_ref(), session.endpoint.adventure())
+                        && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                    {
+                        let solitary = {
+                            let online = services
+                                .online
+                                .lock()
+                                .map_err(|_| io::Error::other("online session lock"))?;
+                            snapshot
+                                .characters
+                                .iter()
+                                .all(|r| online.get(&r.id).is_none_or(|peer| *peer == session.peer))
+                        };
+                        if solitary {
+                            crate::adventure_day::warm_arad_upgrade(
+                                &services.store,
+                                &snapshot,
+                                crate::adventure_day::WarmAradUpgradeScope {
                                     row,
                                     cache: &cache,
                                     body: &packet.body,
@@ -8236,7 +8330,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
-                    let story_entered_ticks = if story3147 || story3148 || story3149 {
+                    let story3150 = if let Some(row) = session.selected.as_ref() {
+                        crate::story3150_entry::requested(row, &session.room_runtime, dungeon)
+                            .map_err(db)?
+                    } else {
+                        false
+                    };
+                    let story_entered_ticks = if story3147 || story3148 || story3149 || story3150 {
                         Some(crate::room_session::entered_at_ticks(now).map_err(db)?)
                     } else {
                         None
@@ -8254,7 +8354,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 .store
                                 .account_snapshot(&row.account_id)
                                 .map_err(db)?;
-                            let supported = if story3149 {
+                            let supported = if story3150 {
+                                crate::story3150_entry::preflight(
+                                    &snapshot,
+                                    row,
+                                    &session.room_runtime,
+                                    true,
+                                    packet.body[4],
+                                    (now / 1000) as i64,
+                                    entered_ticks,
+                                )
+                                .map_err(db)?
+                                .is_some()
+                            } else if story3149 {
                                 crate::story3149_entry::preflight(
                                     &snapshot,
                                     row,
@@ -8311,7 +8423,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if remember_admitted {
                         remember_public_town(&mut session, services, now)?;
                     }
-                    if (story3147 || story3148 || story3149)
+                    if (story3147 || story3148 || story3149 || story3150)
                         && !story3147_current_town_owner(&session, services)?
                     {
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
@@ -9118,6 +9230,44 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    let story3150 =
+                        crate::story3150_entry::first_slice_active(&session.room_runtime);
+                    // Exact source current-owner first load and incomplete
+                    // return only, independently checked against physical state.
+                    let first3150_snapshot = if story3150 {
+                        let Some(row) = session.selected.as_ref() else {
+                            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                            continue;
+                        };
+                        if !story3147_current_town_owner(&session, services)?
+                            || session.scene_guild != 0
+                            || session.scene_circle != 0
+                        {
+                            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                            continue;
+                        }
+                        let physical = services
+                            .store
+                            .account_snapshot(&row.account_id)
+                            .map_err(db)?;
+                        if !matches!(packet.key.opcode, 37 | 42)
+                            || !crate::story3150_entry::first_room_scope(
+                                &physical,
+                                row,
+                                &session.room_runtime,
+                                true,
+                                (now / 1000) as i64,
+                                packet.key.opcode == 42,
+                            )
+                            .map_err(db)?
+                        {
+                            send(&mut writer, 1, packet.key.opcode, &[0, 20, 0])?;
+                            continue;
+                        }
+                        Some(physical)
+                    } else {
+                        None
+                    };
                     if packet.key.opcode == 42
                         && wisdom_delivery::return_to_town(
                             &mut writer,
@@ -9164,9 +9314,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if packet.key.opcode == 42
                         && crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
                     {
-                        let snapshot = session
-                            .owner_snapshot
+                        let snapshot = first3150_snapshot
                             .as_ref()
+                            .or(session.owner_snapshot.as_ref())
                             .ok_or_else(|| io::Error::other("missing ordinary exit snapshot"))?;
                         let adventure = crate::adventure::NativeAdventureProfile::from_snapshot(
                             snapshot,
@@ -9194,6 +9344,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             pending_clear: false,
                             unclaimed_free_card: false,
                         };
+                        if story3150 {
+                            let preview =
+                                crate::ordinary3_exit::plan(snapshot, row, &packet.body, &context)
+                                    .map_err(db)?;
+                            if !crate::story3150_entry::retreat_plan_matches(
+                                row,
+                                &session.room_runtime,
+                                &preview,
+                            )
+                            .map_err(db)?
+                            {
+                                send(&mut writer, 1, 42, &[0, 20, 0])?;
+                                continue;
+                            }
+                        }
                         let step = crate::ordinary3_exit_session::prepare_exit(
                             &services.store,
                             snapshot,
@@ -9222,6 +9387,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.owner_snapshot = Some(step.snapshot);
                         session.rest_cache = step.rest_cache;
                         for packet in step.packets {
+                            // The fixed fd72 C42 publishes N1734 followed by
+                            // the quest snapshot; only the historical town
+                            // exit publisher retains legacy N345. Keep that
+                            // publisher unchanged outside this proven route.
+                            if story3150 && packet.class == 0 && packet.opcode == 345 {
+                                continue;
+                            }
                             observe_full_rest_profile(&mut session, services, &packet)?;
                             writer.write_packet(
                                 MessageKey {
@@ -12240,6 +12412,56 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             .map_err(|_| StoreError::Unavailable)
                     })
                     .map_err(db)?;
+                }
+                26 => {
+                    let current = story3147_current_town_owner(&session, services)?;
+                    let activities = crate::skin_slot_unlock::visible_configured_events(
+                        services.activity_file.as_deref(),
+                    )
+                    .map_err(db)?;
+                    let scope = crate::ordinary_starter_disassembly::Context {
+                        current,
+                        original_town: session.room_runtime.phase == "Town"
+                            && session.room_runtime.town == 40
+                            && session.room_runtime.area == 1
+                            && session.room_runtime.backpack_init_sent
+                            && !session.room_runtime.in_login_room
+                            && !session.entry_quest_pending
+                            && session.room_runtime.active_dungeon_route.is_none()
+                            && session.room_runtime.dungeon_id == 0
+                            && !session.room_runtime.player_dead,
+                        activities_closed: !activities.contains(&2520)
+                            && !activities.contains(&389)
+                            && !services.journey_schedule.current().enabled,
+                        now: (now / 1000) as i64,
+                        fixed_revision: session
+                            .selected
+                            .as_ref()
+                            .and_then(|row| session.roster_authority.get(&row.id))
+                            .and_then(|view| view.fixed_revision),
+                    };
+                    let outcome = crate::ordinary_starter_disassembly::execute(
+                        &services.store,
+                        session.selected.as_ref(),
+                        &packet.body,
+                        scope,
+                    )
+                    .map_err(db)?;
+                    if let Some(saved) = outcome.saved {
+                        session.selected = Some(saved.character);
+                        session.owner_snapshot = Some(saved.snapshot.clone());
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    }
+                    for packet in outcome.packets {
+                        writer.write_packet(
+                            MessageKey {
+                                class: packet.class,
+                                opcode: packet.opcode,
+                            },
+                            &packet.body,
+                            packet.compressed,
+                        )?;
+                    }
                 }
                 23 => {
                     let current = session.selected.as_ref().is_some_and(|row| {
