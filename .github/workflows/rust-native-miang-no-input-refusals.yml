@@ -1,7 +1,7 @@
 name: Original and native isolated Miang no-input refusal
 on:
   push:
-    branches: ['hold/prd-miang-no-input-refusals-native-20261230']
+    branches: ['draft/prd-miang-no-input-refusals-native-20261230']
     paths:
       - 'tools/csharp-miang-preview-refusal-source-oracle/**'
       - 'apps/native-host/src/miang_no_input_refusal.rs'
