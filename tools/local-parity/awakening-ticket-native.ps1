@@ -139,7 +139,7 @@ try {
         $clean=InvokePrivate $git @('-C',$pair[1],'status','--porcelain=v1','--untracked-files=all') ($pair[0]+'-after')
         if ($clean.Output.Trim()) {Fail 'checkout-changed'}
     }
-    $script:Summary.Status='passed';$script:Summary['Tests']=@($sourceMarker)
+    $script:Summary['IncludesTcp']=[bool]$IncludeTcp;$script:Summary.Status='passed';$script:Summary['Tests']=@($sourceMarker)
     $resultCode=0;Write-Host "LOCAL_HOST_END suite=$Suite status=passed"
 } catch {
     $category=if ($_.Exception.Message -match '^LOCAL_PARITY_CATEGORY=([a-z0-9-]+)$') {$Matches[1]} else {'runner-exception'}

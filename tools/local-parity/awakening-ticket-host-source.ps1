@@ -45,7 +45,7 @@ try {
     if (-not $program.Contains($SourcePin) -or -not $program.Contains('CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9')) {Fail 'changed-source-contract'}
     if ($Plan -or -not $Execute) {
         Write-Host "LOCAL_AWAKENING_TICKET_PLAN suite=$Suite source=$SourcePin expected-marker=$sourceMarker"
-        Write-Host 'LOCAL_GROWTH_EQUIP_HOST_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
+        Write-Host 'LOCAL_AWAKENING_TICKET_PLAN no-processes-started no-credentials-read no-schema-or-user-created'
         exit 0
     }
     if (-not $IsWindows) {Fail 'windows-required'}

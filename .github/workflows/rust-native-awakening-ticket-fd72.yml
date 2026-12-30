@@ -1,0 +1,122 @@
+name: Native fd72 first and second awakening tickets 119 and 122
+on:
+  push:
+    branches: ['integration/prd-awakening-ticket-fd72-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-awakening-ticket-oracle/**', 'tools/csharp-growth-equip-ticket-oracle/CaptureStream.cs', '.github/workflows/rust-native-awakening-ticket-fd72.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-awakening-ticket-fd72-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  awakening-ticket:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with: {dotnet-version: '10.0.100'}
+      - name: Affected formatting and strict compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/awakening-ticket
+          printf 'SOURCE_PIN=%s\nRUST_HEAD=%s\n' "$SOURCE_COMMIT" "$GITHUB_SHA" > artifacts/awakening-ticket/summary.txt
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/awakening_ticket.rs apps/native-host/src/awakening_ticket/service.rs apps/native-host/src/premium_reconcile.rs apps/native-host/src/growth_equip_ticket.rs apps/native-host/src/growth_equip_ticket/service.rs apps/native-host/src/game_growth_equip_ticket.rs apps/native-host/src/game_awakening_ticket.rs apps/native-host/tests/awakening_ticket.rs apps/native-host/tests/awakening_ticket_transaction.rs apps/native-host/tests/awakening_ticket_tcp.rs
+          cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --lib --bin dof100-native-host --test awakening_ticket --test awakening_ticket_transaction --test awakening_ticket_tcp --test growth_equip_ticket_transaction --test growth_equip_pass_host_tcp -- -D warnings
+          git diff --check
+      - name: Original source, atomic facts, complete SQL and real TCP
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          export MYSQL_ROOT_PASSWORD="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          export RUST_BAG_PROTECTION_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export CN100_SYNTHETIC_LOGIN_SECRET="$(openssl rand -hex 16)"
+          export CN100_BAG_PROTECTION_MAC="$(openssl rand -hex 6)"
+          for secret in "$MYSQL_ROOT_PASSWORD" "$password" "$CN100_SYNTHETIC_LOGIN_SECRET" "$CN100_BAG_PROTECTION_MAC"; do echo "::add-mask::$secret"; done
+          fixture_dir="$(mktemp -d "$RUNNER_TEMP/native-awakening-ticket-XXXXXX")"
+          chmod 700 "$fixture_dir"
+          label="native-awakening-ticket-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          cid=''
+          cleanup() {
+            if [[ -n "$cid" ]] && [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid")" == "$label" ]]; then docker rm -f "$cid" >/dev/null; fi
+            if [[ "$fixture_dir" == "$RUNNER_TEMP"/native-awakening-ticket-* && -d "$fixture_dir" ]]; then rm -rf -- "$fixture_dir"; fi
+          }
+          trap cleanup EXIT
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" --memory=2g --cpus=2 -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea --local-infile=OFF --skip-log-bin)"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          { printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_BAG_PROTECTION_SQL_USER" "$password"; for kind in source rust; do for part in 0 1 2; do database="dnf100_awakening_ticket_${kind}_${suffix}${part}"; printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$RUST_BAG_PROTECTION_SQL_USER"; done; done; } | sql > "$fixture_dir/setup.log" 2>&1
+          export DOTNET_CLI_HOME="$fixture_dir/dotnet-home" NUGET_PACKAGES="$fixture_dir/packages" NUGET_HTTP_CACHE_PATH="$fixture_dir/nuget-http"
+          export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 NUGET_PLUGIN_PATHS='' NUGET_FALLBACK_PACKAGES=''
+          feed="$GITHUB_WORKSPACE/.csharp-reference/100CN/构建支持/离线包"
+          printf '<configuration><packageSources><clear/><add key="public-offline" value="%s"/></packageSources><packageSourceCredentials/><fallbackPackageFolders><clear/></fallbackPackageFolders></configuration>\n' "$feed" > "$fixture_dir/NuGet.Config"
+          project=tools/csharp-awakening-ticket-oracle/Oracle.csproj
+          props=("-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" '-p:UseArtifactsOutput=true' "-p:ArtifactsPath=$fixture_dir/build" '-p:NuGetAudit=false' "-p:RestoreConfigFile=$fixture_dir/NuGet.Config" "-p:RestorePackagesPath=$NUGET_PACKAGES" "-p:RestoreSources=$feed" '-p:RestoreAdditionalProjectSources=' '-p:RestoreFallbackFolders=')
+          dotnet build "$project" "${props[@]}" > "$fixture_dir/build.log" 2>&1 || { echo 'AWAKENING_TICKET_CI_FAIL stage=source-build'; grep -oE 'error CS[0-9]{4}' "$fixture_dir/build.log" | sort -u || true; exit 1; }
+          original() {
+            local tag="$1" marker="$2"; shift 2
+            dotnet run --project "$project" "${props[@]}" --no-build --no-restore -- "$@" > "$fixture_dir/source-$tag.log" 2>&1 || { echo "AWAKENING_TICKET_CI_FAIL stage=source-$tag"; grep -E '^AWAKENING_TICKET_(HOST_FAIL checkpoint=[a-z0-9-]+|SOURCE_FAIL) type=[A-Za-z0-9]+$' "$fixture_dir/source-$tag.log" | tail -1 || true; exit 1; }
+            grep -Fx "$marker" "$fixture_dir/source-$tag.log" | tee -a artifacts/awakening-ticket/summary.txt
+          }
+          source_database() { export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$RUST_BAG_PROTECTION_SQL_USER;Password=$password;Database=dnf100_awakening_ticket_source_${suffix}$1;SSL Mode=None;AllowPublicKeyRetrieval=true"; }
+          export CSHARP_AWAKENING_TICKET_METADATA_JSON="$fixture_dir/metadata.json"
+          original metadata 'CSHARP_FD72_AWAKENING_TICKET_METADATA_PASS rules=9 profiles=195 initial=693 branches=96 host=false no-mysql=true' --metadata "$CSHARP_AWAKENING_TICKET_METADATA_JSON"
+          export CSHARP_AWAKENING_TICKET_STORE_JSON="$fixture_dir/store.json"
+          source_database 0
+          original store 'CSHARP_FD72_AWAKENING_TICKET_STORE_PASS rules=9 cases=18 saves=18 first-prerequisites=10 host=false' --store "$CSHARP_AWAKENING_TICKET_STORE_JSON"
+          export CSHARP_AWAKENING_TICKET_HOST_JSON="$fixture_dir/host.json"
+          source_database 1
+          original host 'CSHARP_FD72_AWAKENING_TICKET_HOST_PASS rules=9 cases=18 saves=18 frames=254 negatives=54 repeats=18 first-prerequisites=10 original-entry=true' --host-normal "$CSHARP_AWAKENING_TICKET_HOST_JSON"
+          export CSHARP_AWAKENING_TICKET_LEGACY_JSON="$fixture_dir/legacy.json"
+          source_database 2
+          original legacy 'CSHARP_FD72_AWAKENING_LEGACY_ENTRY_PASS prior=1 refused=1 failure=NullReferenceException original-entry=true native=false' --host "$CSHARP_AWAKENING_TICKET_LEGACY_JSON"
+          for family in METADATA STORE HOST LEGACY; do
+            variable="CSHARP_AWAKENING_TICKET_${family}_JSON"; digest_variable="CSHARP_AWAKENING_TICKET_${family}_SHA256"
+            digest="$(sha256sum "${!variable}" | cut -d' ' -f1)"
+            export "$digest_variable=$digest"
+            printf '%s_SHA256=%s\n' "$family" "$digest" >> artifacts/awakening-ticket/summary.txt
+          done
+          native() {
+            local target="$1" exact="$2" marker="$3"
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test "$target" "$exact" -- --ignored --exact --nocapture --test-threads=1 > "$fixture_dir/native-$exact.log" 2>&1 || { echo "AWAKENING_TICKET_CI_FAIL stage=native-$target exact=$exact"; grep -E "^(AWAKENING_TICKET_[A-Z_]+ (index=[0-9]+|hidden=(true|false)|roster|selection)|thread 'actual_fd72_[a-z_]+' panicked at [A-Za-z0-9_./\\\\:-]+)$" "$fixture_dir/native-$exact.log" | tail -2 || true; grep -oE 'error\[E[0-9]{4}\]' "$fixture_dir/native-$exact.log" | sort -u || true; exit 1; }
+            grep -q '^test result: ok. 1 passed; 0 failed;' "$fixture_dir/native-$exact.log"
+            grep -Fx "$marker" "$fixture_dir/native-$exact.log" | tee -a artifacts/awakening-ticket/summary.txt
+          }
+          export RUST_AUTH_TEST_PASSWORD="$password"
+          export RUST_PROTECTION_AUTHORITY_LOGIN_PASSWORD="$CN100_SYNTHETIC_LOGIN_SECRET" RUST_PROTECTION_AUTHORITY_MAC="$CN100_BAG_PROTECTION_MAC"
+          native awakening_ticket actual_fd72_awakening_ticket_catalog_and_skill_inputs 'NATIVE_FD72_AWAKENING_TICKET_METADATA_PASS rules=9 profiles=195 initial=693 branches=96 host=false no-mysql=true'
+          native awakening_ticket actual_fd72_awakening_ticket_plan_and_skill_grants 'NATIVE_FD72_AWAKENING_TICKET_PLAN_PASS rules=9 cases=18 first-prerequisites=10 raw-state=true host=false no-mysql=true'
+          export RUST_AWAKENING_TICKET_DATABASE="dnf100_awakening_ticket_rust_${suffix}1"
+          native awakening_ticket_transaction actual_fd72_awakening_ticket_atomic_store_and_publication 'NATIVE_FD72_AWAKENING_TICKET_SQL_PASS rules=9 saves=18 frames=254 negatives=54 repeats=18 raw-state=true current-cache-only=true'
+          native awakening_ticket_tcp actual_fd72_awakening_ticket_native_tcp 'NATIVE_FD72_AWAKENING_TICKET_TCP_PASS rules=9 saves=18 frames=254 negatives=54 repeats=18 selections=18'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: awakening-ticket-fd72-summary
+          path: artifacts/awakening-ticket/summary.txt
+          retention-days: 7
