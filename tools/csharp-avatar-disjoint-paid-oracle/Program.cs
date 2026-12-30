@@ -235,6 +235,8 @@ try{
             await Step(fresh,"fresh-unfunded",64,Buy(),false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
             await Exit(fresh);
         }else{
+        phase="malformed-disjoint";
+        await Step(client,"malformed-disjoint",202,Disjoint(slot)[..5],false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
         phase="wrong-avatar";
         await Step(client,"wrong-avatar",202,Disjoint(slot,item+1),false,()=>Need(CharStore.GetAvatarInventory(Row()).SequenceEqual(CharStore.GetAvatarInventory(paidRow))));
         phase="source-rollback";
