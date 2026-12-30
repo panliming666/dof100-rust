@@ -1,0 +1,37 @@
+name: Native fd72 paid Wisdom original ground pickup
+on:
+  push:
+    branches: ['feat/prd-wisdom-loot-fd72-20261230', 'feat/prd-wisdom-pickup-candidate-20261230']
+    paths: ['apps/native-host/**', 'tools/csharp-wisdom-pillar-oracle/**', '.github/workflows/rust-native-wisdom-pickup-fd72.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-wisdom-pickup-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  entry-source-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Source pool246/receipts773/full dispatch2, SQL/RNG TCP2/CAS6/IO4
+        shell: bash
+        run: bash tools/csharp-wisdom-pillar-oracle/ci-pickup.sh
