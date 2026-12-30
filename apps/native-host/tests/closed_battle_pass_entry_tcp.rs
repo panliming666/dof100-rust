@@ -31,7 +31,7 @@ fn actual_fd72_closed_battle_pass_entry_tcp() {
     assert_eq!(login.len(), 32);
     assert_eq!(mac.len(), 12);
     let store = Arc::new(
-        NativeMysqlStore::open(
+        NativeMysqlStore::initialize_empty(
             NativeMysqlConfig::local(
                 "127.0.0.1:33360".parse().unwrap(),
                 &name,
