@@ -64,6 +64,7 @@ pub mod wisdom_pillar;
 pub use collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus};
 mod compass_display;
 pub mod completion_projection;
+pub mod completion_ticket_catalog;
 pub mod craft;
 pub mod creature_hatch;
 pub mod custody_replay;
