@@ -943,7 +943,15 @@ fn plan43_inner(
             {
                 return Err(invalid());
             }
-            let original = crate::inventory::runtime_row(snapshot, row, context.now)?;
+            // Wisdom receives the retained Source Selected view, including
+            // its twelve account-fixed cells. GetInventory reads that view
+            // directly; projecting it as physical SQL would add/audit twice.
+            // Keep the original byte-fence input and ordinary route unchanged.
+            let original = if wisdom_options.is_some() {
+                row.clone()
+            } else {
+                crate::inventory::runtime_row(snapshot, row, context.now)?
+            };
             let before = crate::tutorial_flags::inventory(&original.state()?, context.now);
             let mut items = before.clone();
             if !place(&state, &mut items, rule, drop.count) {
