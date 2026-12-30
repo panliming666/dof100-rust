@@ -40,7 +40,21 @@ fn select_frame(frames: &[Vec<u8>], class: u8, opcode: u16) -> &Vec<u8> {
     frames
         .iter()
         .rfind(|frame| frame[0] == class && op(frame) == opcode)
-        .expect("expected fixture frame")
+        .unwrap_or_else(|| {
+            // Only known fixture opcodes are diagnostic metadata; never
+            // expose any packet body, identifier or owner-specific value.
+            if matches!(
+                (class, opcode),
+                (1, 1298 | 1294 | 1296 | 352)
+                    | (
+                        0,
+                        14 | 53 | 70 | 127 | 283 | 488 | 1819 | 1821 | 1912 | 1914
+                    )
+            ) {
+                println!("NATIVE_F080_MISSING_FRAME:{class}:{opcode}");
+            }
+            panic!("expected fixture frame")
+        })
 }
 
 fn source_frame(case: &Value, class: u8, opcode: u16) -> Vec<u8> {
@@ -298,16 +312,22 @@ fn pending_peer(peer: &mut Client) -> Vec<Vec<u8>> {
 #[test]
 #[ignore = "actual current-source owner guild join prerequisite; private loopback only"]
 fn actual_native_source_guild_join_prerequisite() {
-    actual_join(false);
+    actual_join(false, false);
 }
 
 #[test]
 #[ignore = "actual source/native two member paid send, no recipient claim"]
 fn actual_native_source_two_member_envelope_send() {
-    actual_join(true);
+    actual_join(true, false);
 }
 
-fn actual_join(paid_send: bool) {
+#[test]
+#[ignore = "actual source/native first distinct member claim from genuine paid send"]
+fn actual_native_source_first_recipient_claim() {
+    actual_join(true, true);
+}
+
+fn actual_join(paid_send: bool, recipient_claim: bool) {
     let required = |name: &str| std::env::var(name).expect("isolated test environment required");
     let source: Value =
         serde_json::from_slice(&std::fs::read(required("F080_SOURCE_RECEIPT")).unwrap()).unwrap();
@@ -486,6 +506,14 @@ fn actual_join(paid_send: bool) {
     );
     assert!(cera(&fixture_row(&store, &recipient, member.id)) == 0);
     let before_invite = snapshot(&mut sql);
+    if recipient_claim {
+        let original = source_case(&source, "unguilded-reject");
+        let actual = receiver.exchange(1298, &source_body(original));
+        assert!(
+            payload(select_frame(&actual, 1, 1298)) == payload(&source_frame(original, 1, 1298))
+        );
+        assert!(snapshot(&mut sql) == before_invite);
+    }
     invite_actual(&mut sender, &mut receiver, &source, &birth);
     assert!(
         snapshot(&mut sql) == before_invite,
@@ -586,18 +614,16 @@ fn actual_join(paid_send: bool) {
         retire(sender, &game, founder.id, 0);
         sender = authenticated(auth_address, address, &owner, &owner_password, &owner_mac);
         select(&mut sender, &game, founder.id);
-        two_member_send(
-            &mut sql,
-            &store,
-            &mut sender,
-            &mut receiver,
-            &source,
-            &birth,
-            &owner,
-            &recipient,
-            &founder,
-            &member,
-        );
+        let pair = F080Pair {
+            store: &store,
+            source: &source,
+            birth: &birth,
+            owner: &owner,
+            recipient: &recipient,
+            founder: &founder,
+            member: &member,
+        };
+        two_member_send(&mut sql, &mut sender, &mut receiver, &pair);
         println!("NATIVE_F080_SEND_STAGE:fresh-reselect");
         let committed = snapshot(&mut sql);
         pending_peer(&mut receiver);
@@ -624,6 +650,31 @@ fn actual_join(paid_send: bool) {
             snapshot(&mut sql) == committed
                 && cera(&fixture_row(&store, &recipient, member.id)) == 0
         );
+        if recipient_claim {
+            let amount = first_recipient_claim(&mut sql, &mut sender, &mut receiver, &pair);
+            println!("NATIVE_F080_CLAIM_STAGE:fresh-reselect");
+            let claimed = snapshot(&mut sql);
+            pending_peer(&mut receiver);
+            retire(receiver, &game, member.id, 0);
+            receiver = authenticated(
+                auth_address,
+                address,
+                &recipient,
+                &recipient_password,
+                &recipient_mac,
+            );
+            select(&mut receiver, &game, member.id);
+            assert!(
+                snapshot(&mut sql) == claimed
+                    && cera(&fixture_row(&store, &recipient, member.id)) == amount
+            );
+            let case = source_case(&source, "fresh-repeat");
+            let repeat = receiver.exchange(1298, &source_body(case));
+            verify_refusal(&repeat, case);
+            assert!(snapshot(&mut sql) == claimed);
+            verify_claim_readback(&mut receiver, &source, &store, &birth, &recipient, amount);
+            assert!(snapshot(&mut sql) == claimed);
+        }
     }
     pending_peer(&mut receiver);
     retire(receiver, &game, member.id, 0);
@@ -631,7 +682,11 @@ fn actual_join(paid_send: bool) {
     retire(sender, &game, founder.id, 0);
     game.stop();
     auth_host.stop();
-    if paid_send {
+    if recipient_claim {
+        println!(
+            "NATIVE_F080_CLAIM_PASS actual_join=1 paid=5000 held-debit=1 claim=1 rng-observed=1 rollback=3 repeat=1 reselect=1 no_other_credit=true"
+        );
+    } else if paid_send {
         println!(
             "NATIVE_F080_SEND_PASS actual_join=1 paid=5000 held-debit=1 shares=5 total=4000 rollback=2 repeat=1 no_recipient_claim=true"
         );
@@ -707,18 +762,32 @@ fn same_sender_delta(before: &Value, after: &Value, owner: &str, paid: bool) {
     }
 }
 
+#[derive(Clone, Copy)]
+struct F080Pair<'a> {
+    store: &'a NativeMysqlStore,
+    source: &'a Value,
+    birth: &'a GuildBirth,
+    owner: &'a str,
+    recipient: &'a str,
+    founder: &'a CharacterRecord,
+    member: &'a CharacterRecord,
+}
+
 fn two_member_send(
     sql: &mut Conn,
-    store: &NativeMysqlStore,
     sender: &mut Client,
     receiver: &mut Client,
-    source: &Value,
-    birth: &GuildBirth,
-    owner: &str,
-    recipient: &str,
-    founder: &CharacterRecord,
-    member: &CharacterRecord,
+    pair: &F080Pair<'_>,
 ) {
+    let F080Pair {
+        store,
+        source,
+        birth,
+        owner,
+        recipient,
+        founder,
+        member,
+    } = *pair;
     let buy = source_case(source, "buy");
     let give = source_case(source, "send");
     let before = snapshot(sql);
@@ -812,10 +881,270 @@ fn two_member_send(
     let peer = pending_peer(receiver);
     assert!(
         peer.iter()
-            .all(|f| !(f[0] == 0 && matches!(op(f), 53 | 14)) && !(f[0] == 1 && op(f) == 1298))
+            .all(|f| !(f[0] == 0 && matches!(op(f), 53 | 14) || f[0] == 1 && op(f) == 1298))
     );
     assert!(cera(&fixture_row(store, recipient, member.id)) == 0);
     let repeat = sender.exchange(1297, &source_body(give));
     assert!(has(&repeat, 1297, &[0, 34, 0, 0, 0, 0, 0]));
     assert!(snapshot(sql) == sent);
+}
+
+fn verify_refusal(actual: &[Vec<u8>], original: &Value) {
+    for (class, op) in [(1, 1298), (0, 488)] {
+        assert!(
+            payload(select_frame(actual, class, op)) == payload(&source_frame(original, class, op))
+        );
+    }
+}
+fn guild_normalized_receipts(ext: &mut Value) {
+    let mut vals = serde_json::Map::new();
+    for r in ext["Receipts"].as_object().unwrap().values() {
+        let key = r["Input"].as_str().unwrap().to_owned();
+        assert!(vals.insert(key, r.clone()).is_none());
+    }
+    ext["Receipts"] = Value::Object(vals);
+}
+struct ClaimObserved {
+    amount: i64,
+    start: u64,
+    end: u64,
+}
+fn verify_claim_source_book(
+    actual: &Value,
+    original: &Value,
+    old: &Value,
+    pair: &F080Pair<'_>,
+    observed: ClaimObserved,
+    original_case: &Value,
+) {
+    let F080Pair {
+        birth,
+        recipient: owner,
+        ..
+    } = *pair;
+    let ClaimObserved { amount, start, end } = observed;
+    let mut a = actual.clone();
+    let mut b = original.clone();
+    let ae = &mut a["Groups"][&birth.key]["Extension"];
+    let be = &mut b["Groups"][&birth.key]["Extension"];
+    let old_e = &old["Groups"][&birth.key]["Extension"];
+    assert!(ae["Envelopes"][0]["Ends"] == old_e["Envelopes"][0]["Ends"]);
+    let old_receipts = old_e["Receipts"].as_object().unwrap();
+    let receipts = ae["Receipts"].as_object().unwrap();
+    assert!(old_receipts.len() == 1 && receipts.len() == 2);
+    assert!(old_receipts.iter().all(|(k, v)| receipts.get(k) == Some(v)));
+    let added = receipts
+        .iter()
+        .find(|(k, _)| !old_receipts.contains_key(*k))
+        .unwrap()
+        .1;
+    assert!(added["Value"] == amount && added["Message"] == "红包奖励已保存到账号点券。");
+    let source_input = added["Input"].as_str().unwrap().to_owned();
+    let t = &mut ae["Envelopes"][0]["Takes"];
+    let st = &be["Envelopes"][0]["Takes"];
+    assert!(t.as_array().unwrap().len() == 1 && st.as_array().unwrap().len() == 1);
+    let at = t[0]["At"].as_u64().unwrap();
+    let source_at = st[0]["At"].as_u64().unwrap();
+    let source_amount = st[0]["Amount"].as_i64().unwrap();
+    assert!((start..=end).contains(&at));
+    assert!(
+        (original_case["At"].as_u64().unwrap()..=original_case["EndedAt"].as_u64().unwrap())
+            .contains(&source_at)
+    );
+    assert!((1..1600).contains(&amount) && (1..1600).contains(&source_amount));
+    assert!(t[0]["Amount"] == amount && t[0]["Account"] == owner);
+    t[0]["At"] = json!(source_at);
+    t[0]["Amount"] = json!(source_amount);
+    // Ends independently validated during actual paid send; conserve exact
+    // own value and normalize only the known cross-run clock offset.
+    ae["Envelopes"][0]["Ends"] = be["Envelopes"][0]["Ends"].clone();
+    guild_normalized_receipts(ae);
+    guild_normalized_receipts(be);
+    ae["Receipts"][&source_input]["Value"] = json!(source_amount);
+    assert!(birth.same_book(&a, &b), "exact only source claim mutations");
+}
+
+fn first_recipient_claim(
+    sql: &mut Conn,
+    sender: &mut Client,
+    receiver: &mut Client,
+    pair: &F080Pair<'_>,
+) -> i64 {
+    let F080Pair {
+        store,
+        source,
+        birth,
+        owner,
+        recipient,
+        founder,
+        member,
+    } = *pair;
+    let before = snapshot(sql);
+    let old_book = guild_state(store);
+    let case = source_case(source, "claim");
+    assert!(cera(&fixture_row(store, recipient, member.id)) == 0);
+    assert!(cera(&fixture_row(store, owner, founder.id)) == 0);
+    pending_peer(sender);
+    println!("NATIVE_F080_CLAIM_STAGE:invalid");
+    let wrong = source_case(source, "invalid-envelope");
+    verify_refusal(&receiver.exchange(1298, &source_body(wrong)), wrong);
+    assert!(snapshot(sql) == before);
+    // Scope deliberately excludes the payer's own claim; no source-wide
+    // statement is made about otherwise valid sender participation.
+    let denied = sender.exchange(1298, &source_body(case));
+    assert!(has(&denied, 1298, &[0, 34, 0, 0, 0, 0, 0]));
+    assert!(snapshot(sql) == before);
+    println!("NATIVE_F080_CLAIM_STAGE:rollback");
+    let fault = source_case(source, "claim-rollback");
+    sql.query_drop("CREATE TRIGGER f080_claim_fault AFTER UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated recipient rollback'").unwrap();
+    let rejected = receiver.exchange(1298, &source_body(fault));
+    sql.query_drop("DROP TRIGGER f080_claim_fault").unwrap();
+    verify_refusal(&rejected, fault);
+    assert!(snapshot(sql) == before);
+    println!("NATIVE_F080_CLAIM_STAGE:actual");
+    let start = wall_seconds();
+    let frames = receiver.exchange(1298, &source_body(case));
+    let end = wall_seconds();
+    let after = snapshot(sql);
+    assert!(after["Revision"].as_i64().unwrap() == before["Revision"].as_i64().unwrap() + 1);
+    let amount = cera(&fixture_row(store, recipient, member.id));
+    assert!((1..1600).contains(&amount));
+    assert!(cera(&fixture_row(store, owner, founder.id)) == 0);
+    for field in ["Accounts", "Documents"] {
+        assert!(before[field] == after[field]);
+    }
+    let mut bw: Value = serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
+    let aw: Value = serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
+    assert!(bw["AccountCera"][recipient] == 0 && aw["AccountCera"][recipient] == amount);
+    bw["AccountCera"][recipient] = json!(amount);
+    bw["Guilds"] = aw["Guilds"].clone();
+    assert!(bw == aw, "only current recipient wallet and guild changed");
+    let before_rows = before["Characters"].as_array().unwrap();
+    let after_rows = after["Characters"].as_array().unwrap();
+    assert!(before_rows.len() == 2 && after_rows.len() == 2);
+    for (b, a) in before_rows.iter().zip(after_rows) {
+        let old: CharacterRecord = serde_json::from_str(b.as_str().unwrap()).unwrap();
+        let mut next: CharacterRecord = serde_json::from_str(a.as_str().unwrap()).unwrap();
+        if old.account_id == recipient {
+            assert!(old.id == member.id);
+            let mut st = next.state().unwrap();
+            st["cera"] = json!(0);
+            assert!(st == old.state().unwrap());
+            next.state_json = old.state_json.clone();
+        }
+        assert!(old == next, "unchanged nonrecipient/identity/assets");
+    }
+    let saved_book = guild_state(store);
+    verify_claim_source_book(
+        &saved_book,
+        source_guild(case, "After"),
+        &old_book,
+        pair,
+        ClaimObserved { amount, start, end },
+        case,
+    );
+    println!("NATIVE_F080_CLAIM_STAGE:durable");
+    let mut actual_ack = payload(select_frame(&frames, 1, 1298));
+    let original_ack = payload(&source_frame(case, 1, 1298));
+    let src_amt =
+        source_guild(case, "After")["Groups"][&birth.key]["Extension"]["Envelopes"][0]["Takes"][0]
+            ["Amount"]
+            .as_i64()
+            .unwrap();
+    assert!(actual_ack.len() == 13 && original_ack.len() == 13);
+    assert!(u32::from_le_bytes(actual_ack[9..13].try_into().unwrap()) == amount as u32);
+    assert!(u32::from_le_bytes(original_ack[9..13].try_into().unwrap()) == src_amt as u32);
+    actual_ack[9..13].copy_from_slice(&(src_amt as u32).to_le_bytes());
+    assert!(actual_ack == original_ack);
+    println!("NATIVE_F080_CLAIM_STAGE:ack");
+    for (class, op) in [
+        (0, 127),
+        (0, 70),
+        (0, 283),
+        (0, 1819),
+        (0, 1821),
+        (0, 1912),
+        (0, 1914),
+    ] {
+        assert!(birth.same_packet(
+            op,
+            select_frame(&frames, class, op),
+            &source_frame(case, class, op)
+        ));
+    }
+    // The actual original recipient is default grade4, which has no
+    // Approve bit. The founder has it. Do not expose the application-list
+    // packet to this recipient; assert original and native both omit it.
+    assert!(!frames.iter().any(|f| f[0] == 1 && op(f) == 352));
+    assert!(
+        !case["Frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(raw_source_frame)
+            .any(|f| f[0] == 1 && op(&f) == 352)
+    );
+    println!("NATIVE_F080_CLAIM_STAGE:recipient-packets");
+    // Source C1298 has no inventory/gold/wallet delta notification.
+    assert!(
+        frames
+            .iter()
+            .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53)))
+    );
+    let peer = pending_peer(sender);
+    assert!(
+        peer.iter().filter(|f| f[0] == 1 && op(f) == 352).count() == 1,
+        "actual current founder still gets own approval-list view"
+    );
+    assert!(
+        peer.iter()
+            .all(|f| !(f[0] == 0 && matches!(op(f), 14 | 53) || f[0] == 1 && op(f) == 1298))
+    );
+    let repeat = source_case(source, "repeat-claim");
+    verify_refusal(&receiver.exchange(1298, &source_body(repeat)), repeat);
+    assert!(snapshot(sql) == after);
+    amount
+}
+fn verify_claim_readback(
+    receiver: &mut Client,
+    source: &Value,
+    store: &NativeMysqlStore,
+    birth: &GuildBirth,
+    owner: &str,
+    amount: i64,
+) {
+    println!("NATIVE_F080_CLAIM_STAGE:readback");
+    let saved = guild_state(store);
+    let envelope = &saved["Groups"][&birth.key]["Extension"]["Envelopes"][0];
+    assert!(
+        saved["EnvelopeAccounts"][owner]["Taken"] == 1 && envelope["Takes"][0]["Amount"] == amount
+    );
+    let list = source_case(source, "fresh-list");
+    let frames = receiver.exchange(1294, &source_body(list));
+    let mut a = payload(select_frame(&frames, 1, 1294));
+    let b = payload(&source_frame(list, 1, 1294));
+    assert!(a.len() == 59 && b.len() == 59);
+    assert!(u32::from_le_bytes(a[7..11].try_into().unwrap()) == 1);
+    let ae = envelope["Ends"].as_u64().unwrap() as u32;
+    let be = source_guild(list, "After")["Groups"][&birth.key]["Extension"]["Envelopes"][0]["Ends"]
+        .as_u64()
+        .unwrap() as u32;
+    assert!(
+        u32::from_le_bytes(a[55..59].try_into().unwrap()) == ae
+            && u32::from_le_bytes(b[55..59].try_into().unwrap()) == be
+    );
+    a[55..59].copy_from_slice(&be.to_le_bytes());
+    assert!(a == b);
+    let hist = source_case(source, "fresh-history");
+    let frames = receiver.exchange(1296, &source_body(hist));
+    let mut a = payload(select_frame(&frames, 1, 1296));
+    let b = payload(&source_frame(hist, 1, 1296));
+    assert!(a.len() == 41 && b.len() == 41);
+    let src=source_guild(hist,"After")["Groups"][&birth.key]["Extension"]["Envelopes"][0]["Takes"][0]["Amount"].as_u64().unwrap() as u32;
+    assert!(
+        u32::from_le_bytes(a[36..40].try_into().unwrap()) == amount as u32
+            && u32::from_le_bytes(b[36..40].try_into().unwrap()) == src
+    );
+    a[36..40].copy_from_slice(&src.to_le_bytes());
+    assert!(a == b);
 }

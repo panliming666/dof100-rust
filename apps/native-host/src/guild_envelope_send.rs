@@ -503,3 +503,275 @@ pub(crate) fn give(
         packets,
     }))
 }
+
+// F080: one first distinct ordinary recipient of the actual #558 paid
+// envelope. No generic currency credit or second/share-chain activation.
+const CLAIMED: &str = "该红包已领取、过期或领完。";
+const MISSING: &str = "公会红包已不存在。";
+const CLAIM_MESSAGE: &str = "红包奖励已保存到账号点券。";
+
+pub(crate) fn claim_body(body: &[u8]) -> Option<u32> {
+    if body.len() != 17 || body[..13].iter().any(|&b| b != 0) {
+        return None;
+    }
+    Some(u32::from_le_bytes(body[13..17].try_into().ok()?))
+}
+
+/// Only the checked current-owner claim planner below can construct this
+/// transaction input. The storage stage derives the owner wallet itself.
+pub(crate) struct ClaimStage {
+    next: CharacterRecord,
+    guilds: Value,
+    amount: i64,
+}
+impl ClaimStage {
+    pub(crate) fn into_fields(self) -> (CharacterRecord, Value, i64) {
+        (self.next, self.guilds, self.amount)
+    }
+}
+
+fn original_receipt_key(key: &str, actor: u16, opcode: u16) -> bool {
+    let parts = key.split(':').collect::<Vec<_>>();
+    parts.len() == 5
+        && parts[0].parse::<u16>().ok() == Some(actor)
+        && parts[1].len() == 32
+        && parts[1]
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && parts[2].parse::<u64>().is_ok()
+        && parts[3].parse::<u16>().is_ok()
+        && parts[4].parse::<u16>().ok() == Some(opcode)
+}
+
+fn hex_input(body: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(body.len() * 2);
+    for byte in body {
+        write!(&mut out, "{byte:02X}").expect("writing to string cannot fail");
+    }
+    out
+}
+
+pub(crate) fn claim(
+    store: &NativeMysqlStore,
+    scope: Scope<'_>,
+    body: &[u8],
+    receipt: &str,
+    input: &str,
+) -> Result<Result<Given, &'static str>, StoreError> {
+    use crate::ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom};
+    let Some(id) = claim_body(body) else {
+        return Ok(Err(MISSING));
+    };
+    if scope.expected.account.id != scope.row.account_id
+        || scope.expected.characters.len() != 1
+        || scope.now <= 0
+        || !original_receipt_key(receipt, scope.row.id, 1298)
+        || input != hex_input(body)
+    {
+        return Ok(Err(STALE));
+    }
+    let (snapshot, roster) = match store.account_snapshot_with_all_characters(&scope.row.account_id)
+    {
+        Ok(v) => v,
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(Err(STALE));
+        }
+        Err(e) => return Err(e),
+    };
+    if snapshot.revision != scope.expected.revision
+        || snapshot.globals != scope.expected.globals
+        || snapshot.account.id != scope.expected.account.id
+        || snapshot.characters != scope.expected.characters
+        || snapshot.characters.len() != 1
+        || roster.len() != 2
+        || crate::legacy_fixed::blocked(&snapshot.globals, &scope.row.account_id)
+        || fixed_view_revision(&snapshot, &scope.row.account_id)?
+            != fixed_view_revision(scope.expected, &scope.row.account_id)?
+    {
+        return Ok(Err(STALE));
+    }
+    let row = &snapshot.characters[0];
+    let logical = source_selected_runtime(&snapshot, row)?;
+    if row.id != scope.row.id
+        || row.account_id != scope.row.account_id
+        || (row != scope.row && logical != *scope.row)
+        || row.level != 1
+        || row.job != 2
+    {
+        return Ok(Err(STALE));
+    }
+    let Some(sender) = roster.iter().find(|r| r.id != row.id) else {
+        return Ok(Err(STALE));
+    };
+    if sender.account_id == row.account_id || sender.level != 20 || sender.job != 0 {
+        return Ok(Err(STALE));
+    }
+    let Some(raw) = snapshot.globals.get("Guilds").filter(|v| !v.is_null()) else {
+        return Ok(Err(STALE));
+    };
+    let mut book = normalize_book(raw)?;
+    if map(&book["People"])?.len() != 2
+        || map(&book["Groups"])?.len() != 1
+        || !book["Applications"]
+            .as_object()
+            .is_some_and(|m| m.is_empty())
+    {
+        return Ok(Err(STALE));
+    }
+    let current_member = &book["People"][row.id.to_string()];
+    let guild = n(current_member, "Guild")?;
+    let group_key = guild.to_string();
+    let group = &book["Groups"][&group_key];
+    if guild <= 0
+        || n(group, "Id")? != guild
+        || n(group, "Leader")? != i64::from(sender.id)
+        || n(&book["People"][sender.id.to_string()], "Guild") != Ok(guild)
+        || n(group, "Tier")? != 1
+        || n(group, "Promotion")? != 0
+        || n(group, "Funds")? != 0
+        || n(group, "Wins")? != 0
+        || n(group, "Crystals")? != 0
+    {
+        return Ok(Err(STALE));
+    }
+    let ext = &group["Extension"];
+    for field in [
+        "Permissions",
+        "GradeNames",
+        "Grades",
+        "Facilities",
+        "Circles",
+        "Trainer",
+    ] {
+        if !map(&ext[field])?.is_empty() {
+            return Ok(Err(STALE));
+        }
+    }
+    if ext["Benefits"].as_array().is_none_or(|v| !v.is_empty()) {
+        return Ok(Err(STALE));
+    }
+    let (day, _, _) = super::period(scope.now)?;
+    let mut original = super::roll_member(super::member_defaults(), scope.now)?;
+    original["Guild"] = json!(guild);
+    original["Login"] = json!(day);
+    original["Points"] = json!(100);
+    original["Monthly"] = json!(100);
+    original["Total"] = json!(100);
+    if *current_member != original {
+        return Ok(Err(STALE));
+    }
+    if id != 1 {
+        return Ok(Err(MISSING));
+    }
+    let envelopes = ext["Envelopes"].as_array().ok_or_else(invalid)?;
+    if envelopes.is_empty() {
+        return Ok(Err(MISSING));
+    }
+    if envelopes.len() != 1 || n(ext, "NextEnvelope")? != 2 || n(ext, "NextCircle")? != 1 {
+        return Ok(Err(STALE));
+    }
+    let envelope = &envelopes[0];
+    let ends = n(envelope, "Ends")?;
+    if n(envelope, "Id")? != 1
+        || n(envelope, "Item")? != ITEM
+        || envelope["Sender"].as_str() != Some(sender.name.as_str())
+        || n(envelope, "Shares")? != i64::from(SHARES)
+        || n(envelope, "Total")? != TOTAL
+    {
+        return Ok(Err(STALE));
+    }
+    let takes = envelope["Takes"].as_array().ok_or_else(invalid)?;
+    if ends <= scope.now
+        || takes
+            .iter()
+            .any(|t| t["Account"].as_str() == Some(row.account_id.as_str()))
+    {
+        return Ok(Err(CLAIMED));
+    }
+    if !takes.is_empty()
+        || ends > scope.now.checked_add(86400).ok_or_else(invalid)?
+        || n(ext, "Revision")? != 1
+        || !map(&book["EnvelopeAccounts"])?.is_empty()
+    {
+        return Ok(Err(STALE));
+    }
+    let receipts = map(&ext["Receipts"])?;
+    let mut original_give = [0u8; 18];
+    original_give[13..17].copy_from_slice(&(ITEM as u32).to_le_bytes());
+    original_give[17] = SHARES;
+    let exact_send =
+        json!({"Input":hex_input(&original_give),"Message":"公会红包已发送。","Value":1});
+    if receipts.len() != 1
+        || !receipts
+            .iter()
+            .any(|(k, v)| original_receipt_key(k, sender.id, 1297) && *v == exact_send)
+    {
+        return Ok(Err(STALE));
+    }
+    // Genuine first payer's prior receipt and contemporaneous physical
+    // wallet/held consumption; no virtual prize or supplied amount.
+    let sender_state = sender.state()?;
+    let Some(sender_bag) = canonical_bag(&sender_state, scope.now) else {
+        return Ok(Err(STALE));
+    };
+    if sender_state["cera"] != 0
+        || snapshot.globals["AccountCera"][&sender.account_id] != 0
+        || sender_bag.iter().any(|r| r.1 == ITEM)
+        || row.state()?["cera"] != 0
+        || logical.state()?["cera"] != 0
+        || snapshot.globals["AccountCera"][&row.account_id] != 0
+    {
+        return Ok(Err(STALE));
+    }
+    // Source first share: Random.Shared.Next(1,min(3997,1600)).
+    // Draw from trusted host entropy only after every genuine prerequisite.
+    let amount = TrustedLootRandom.draw(DrawKind::NextRange, 1, 1600)?;
+    let old_book = book.clone();
+    let mut next = row.clone();
+    let mut state = next.state()?;
+    state["cera"] = json!(amount);
+    next.state_json = state.to_string();
+    let ext = &mut book["Groups"][&group_key]["Extension"];
+    let previous_circles = ext["Circles"].clone();
+    ext["Envelopes"][0]["Takes"] =
+        json!([{"Account":row.account_id,"Name":row.name,"Amount":amount,"At":scope.now}]);
+    ext["Receipts"][receipt] = json!({"Input":input,"Message":CLAIM_MESSAGE,"Value":amount});
+    ext["Revision"] = json!(2);
+    book["EnvelopeAccounts"][&row.account_id] = json!({"Day":day,"Spent":0,"Taken":1});
+    normalize_extensions(&mut book, &roster, &snapshot.globals, scope.now)?;
+    let mut observed = book.clone();
+    let e = &mut observed["Groups"][&group_key]["Extension"];
+    let prior = &old_book["Groups"][&group_key]["Extension"];
+    for key in ["Revision", "Envelopes", "Receipts"] {
+        e[key] = prior[key].clone();
+    }
+    observed["EnvelopeAccounts"] = old_book["EnvelopeAccounts"].clone();
+    if observed != old_book {
+        return Ok(Err(STALE));
+    }
+    let saved = match store.save_native_guild_envelope_claim_stage(
+        &snapshot,
+        ClaimStage {
+            next,
+            guilds: book,
+            amount,
+        },
+    ) {
+        Ok(v) => v,
+        Err(StoreError::CommitOutcomeUnknown) => return Err(StoreError::CommitOutcomeUnknown),
+        Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
+            return Ok(Err(SAVE_FAILURE));
+        }
+        Err(e) => return Err(e),
+    };
+    let mut ack = vec![1];
+    ack.extend([0; 8]);
+    ack.extend((amount as u32).to_le_bytes());
+    Ok(Ok(Given {
+        saved,
+        guild,
+        previous_circles,
+        packets: vec![packet(1, 1298, ack)],
+    }))
+}

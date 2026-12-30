@@ -579,6 +579,58 @@ impl NativeMysqlStore {
         })
     }
 
+    /// Exactly one original current-recipient guild envelope transaction.
+    /// The opaque owner-checked planner supplies a single eligible source
+    /// share and corresponding durable guild receipt, never arbitrary input.
+    pub(crate) fn save_native_guild_envelope_claim_stage(
+        &self,
+        expected: &NativeAccountSnapshot,
+        claim: crate::guild::envelope_send::ClaimStage,
+    ) -> Result<PreparedSessionCommand, StoreError> {
+        let (next, guilds, amount) = claim.into_fields();
+        if expected.characters.len() != 1 || !(1..1600).contains(&amount) {
+            return Err(StoreError::InvalidRecord);
+        }
+        let before = &expected.characters[0];
+        if before.account_id != expected.account.id
+            || next.id != before.id
+            || next.account_id != before.account_id
+            || source_cera(before)? != 0
+            || i64::from(source_cera(&next)?) != amount
+        {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut identity = next.clone();
+        identity.state_json = before.state_json.clone();
+        let mut state = next.state()?;
+        state["cera"] = serde_json::json!(0);
+        if identity != *before || state != before.state()? {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut globals = expected.globals.clone();
+        let ledger = globals["AccountCera"]
+            .as_object_mut()
+            .ok_or(StoreError::InvalidRecord)?;
+        if ledger.get(&expected.account.id).and_then(Value::as_i64) != Some(0) {
+            return Err(StoreError::RevisionConflict);
+        }
+        ledger.insert(expected.account.id.clone(), serde_json::json!(amount));
+        globals["Guilds"] = guilds;
+        let result = self.save_native_world_stage_inner(
+            expected,
+            before,
+            &next,
+            &globals,
+            true,
+            CeraSaveMode::MirrorCreditedOwner,
+        )?;
+        Ok(PreparedSessionCommand {
+            snapshot: result.snapshot,
+            character: result.character,
+            packets: Vec::new(),
+        })
+    }
+
     /// The original cash mutation charges one account wallet and mirrors
     /// that exact post-debit balance to every durable role of its owner.
     /// Keep this validation separate from the nonnegative mail-credit path.
