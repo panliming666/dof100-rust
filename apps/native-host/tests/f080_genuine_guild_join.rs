@@ -164,6 +164,89 @@ fn guild_structure_diagnostic(actual: &Value, expected: &Value) {
     }
 }
 
+// Original C# GuildAction.Create and native guild_create both use real
+// Unix seconds. Observe each independent actual command's wall interval,
+// compare physical stamps to that interval, then reconcile ONLY Created.
+// N147 and N70 source serializers also encode the same persisted stamp.
+struct GuildBirth {
+    key: String,
+    original: u32,
+    native: u32,
+}
+
+fn wall_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("actual local wall time")
+        .as_secs()
+}
+
+impl GuildBirth {
+    fn observed(case: &Value, native: &Value, before: u64, after: u64) -> Self {
+        let original = source_guild(case, "After");
+        let groups = original["Groups"].as_object().unwrap();
+        assert!(groups.len() == 1);
+        let (key, group) = groups.iter().next().unwrap();
+        let stamp = u32::try_from(group["Created"].as_u64().unwrap()).unwrap();
+        let native_stamp =
+            u32::try_from(native["Groups"][key]["Created"].as_u64().unwrap()).unwrap();
+        let source_before = case["At"].as_u64().unwrap();
+        let source_after = case["EndedAt"].as_u64().unwrap();
+        assert!(
+            source_before <= u64::from(stamp) && u64::from(stamp) <= source_after,
+            "original physical creation real command wall interval"
+        );
+        assert!(
+            before <= u64::from(native_stamp) && u64::from(native_stamp) <= after,
+            "native physical creation real command wall interval"
+        );
+        Self {
+            key: key.clone(),
+            original: stamp,
+            native: native_stamp,
+        }
+    }
+    fn same_book(&self, actual: &Value, expected: &Value) -> bool {
+        assert!(actual["Groups"][&self.key]["Created"].as_u64() == Some(u64::from(self.native)));
+        assert!(
+            expected["Groups"][&self.key]["Created"].as_u64() == Some(u64::from(self.original))
+        );
+        let mut comparable = actual.clone();
+        comparable["Groups"][&self.key]["Created"] = json!(self.original);
+        guild_structure_diagnostic(&comparable, expected);
+        comparable == *expected
+    }
+    fn same_packet(&self, opcode: u16, actual: &[u8], expected: &[u8]) -> bool {
+        let mut a = payload(actual);
+        let b = payload(expected);
+        if a.len() != b.len() {
+            return false;
+        }
+        let tail = match opcode {
+            // Original Packets.GuildApplications.Invitation: Created, cap, tier, level.
+            147 => 16,
+            // Original Packets.Guild.GuildInfo: Created, tier, level, xp(u64),
+            // reserved, Funds, Crystals, final byte.
+            70 => 33,
+            _ => return a == b,
+        };
+        let at = a
+            .len()
+            .checked_sub(tail)
+            .expect("source defined timestamp field");
+        assert!(
+            u32::from_le_bytes(a[at..at + 4].try_into().unwrap()) == self.native,
+            "native packet creation equals real native physical metadata"
+        );
+        assert!(
+            u32::from_le_bytes(b[at..at + 4].try_into().unwrap()) == self.original,
+            "original packet creation equals real original physical metadata"
+        );
+        a[at..at + 4].copy_from_slice(&self.original.to_le_bytes());
+        a == b
+    }
+}
+
 fn source_guild<'a>(case: &'a Value, moment: &str) -> &'a Value {
     &case[moment]["Globals"]["Guilds"]
 }
@@ -192,7 +275,7 @@ fn initial_role(source: &Value, owner: &str) -> CharacterRecord {
         .unwrap()
 }
 
-fn invite_actual(sender: &mut Client, receiver: &mut Client, source: &Value) {
+fn invite_actual(sender: &mut Client, receiver: &mut Client, source: &Value, birth: &GuildBirth) {
     assert!(has(
         &sender.exchange(151, &source_body(source_case(source, "invite"))),
         151,
@@ -201,7 +284,7 @@ fn invite_actual(sender: &mut Client, receiver: &mut Client, source: &Value) {
     let incoming = pending_peer(receiver); // drain the real peer publication with an existing barrier
     let expected = raw_source_frame(&source["InvitationNotice"]);
     assert!(
-        payload(select_frame(&incoming, 0, 147)) == payload(&expected),
+        birth.same_packet(147, select_frame(&incoming, 0, 147), &expected),
         "original current recipient invitation"
     );
 }
@@ -348,15 +431,22 @@ fn actual_native_source_guild_join_prerequisite() {
     sender.exchange(17, &source_body(source_case(&source, "create-quote")));
     assert!(snapshot(&mut sql) == before, "founder quote no mutation");
     std::thread::sleep(Duration::from_secs(2));
+    let native_before = wall_seconds();
     sender.exchange(17, &source_body(source_case(&source, "create")));
     let after = snapshot(&mut sql);
+    let native_after = wall_seconds();
     assert!(after["Revision"].as_i64().unwrap() == before["Revision"].as_i64().unwrap() + 1);
-    guild_structure_diagnostic(
+    let birth = GuildBirth::observed(
+        source_case(&source, "create"),
         &guild_state(&store),
-        source_guild(source_case(&source, "create"), "After"),
+        native_before,
+        native_after,
     );
     assert!(
-        guild_state(&store) == *source_guild(source_case(&source, "create"), "After"),
+        birth.same_book(
+            &guild_state(&store),
+            source_guild(source_case(&source, "create"), "After")
+        ),
         "actual native founder source state"
     );
     assert!(
@@ -378,12 +468,15 @@ fn actual_native_source_guild_join_prerequisite() {
     );
     select(&mut receiver, &game, member.id);
     assert!(
-        guild_state(&store) == *source_guild(source_case(&source, "invite"), "Before"),
+        birth.same_book(
+            &guild_state(&store),
+            source_guild(source_case(&source, "invite"), "Before")
+        ),
         "actual current own founder with unguilded newborn"
     );
     assert!(cera(&fixture_row(&store, &recipient, member.id)) == 0);
     let before_invite = snapshot(&mut sql);
-    invite_actual(&mut sender, &mut receiver, &source);
+    invite_actual(&mut sender, &mut receiver, &source, &birth);
     assert!(
         snapshot(&mut sql) == before_invite,
         "invitation no mutation"
@@ -409,14 +502,17 @@ fn actual_native_source_guild_join_prerequisite() {
     );
 
     println!("NATIVE_F080_JOIN_STAGE:accepted");
-    invite_actual(&mut sender, &mut receiver, &source);
+    invite_actual(&mut sender, &mut receiver, &source, &birth);
     assert!(snapshot(&mut sql) == before_invite);
     let frames = receiver.exchange(152, &[1]);
     let expected = source_case(&source, "join");
     for (class, opcode) in [(1, 152), (0, 58), (0, 70)] {
         assert!(
-            payload(select_frame(&frames, class, opcode))
-                == payload(&source_frame(expected, class, opcode)),
+            birth.same_packet(
+                opcode,
+                select_frame(&frames, class, opcode),
+                &source_frame(expected, class, opcode)
+            ),
             "actual source join response"
         );
     }
@@ -429,7 +525,7 @@ fn actual_native_source_guild_join_prerequisite() {
                 - expected["Before"]["Revision"].as_i64().unwrap()
     );
     assert!(
-        guild_state(&store) == *source_guild(expected, "After"),
+        birth.same_book(&guild_state(&store), source_guild(expected, "After")),
         "exact actual source guild member and permission state"
     );
     assert!(cera(&fixture_row(&store, &recipient, member.id)) == 0);
@@ -468,7 +564,7 @@ fn actual_native_source_guild_join_prerequisite() {
     );
     select(&mut receiver, &game, member.id);
     assert!(
-        guild_state(&store) == *source_guild(expected, "After"),
+        birth.same_book(&guild_state(&store), source_guild(expected, "After")),
         "same native role reselect retains original guild"
     );
     assert!(cera(&fixture_row(&store, &recipient, member.id)) == 0);
