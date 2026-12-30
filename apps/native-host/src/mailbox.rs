@@ -309,6 +309,22 @@ fn prepare_mail_inner(
         // Only the support-check view is adjusted: the actual festival and
         // its original Journey field remain untouched for any Grave save.
         let mut support = festival.clone();
+        // Exact source first own Tree fact is a normal selection archive.
+        // Compare raw whole owner state before any other support adjustment,
+        // retaining its actual durable value and all unrelated gates.
+        if let Some(raw_owner) = saved_festival
+            && let Some(raw_tree) = raw_owner.get("Tree")
+        {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_tree != &defaults["Tree"] {
+                if !crate::game::world_tree_delivery::exact_prior_first_tree_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Tree"] = defaults["Tree"].clone();
+            }
+        }
         if let Some(raw) = saved_festival.and_then(|saved| saved.get("Journey")) {
             let defaults = catalog.normalize_account(None)?;
             if raw != &defaults["Journey"] {

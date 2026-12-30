@@ -317,6 +317,7 @@ pub mod weekly_attendance;
 mod weekly_mission_default;
 mod weekly_mission_default_lifecycle;
 mod weekly_mission_login;
+mod world_tree_login;
 
 pub(crate) mod terranium_sale;
 
