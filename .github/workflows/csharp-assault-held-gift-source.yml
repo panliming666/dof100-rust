@@ -122,7 +122,8 @@ jobs:
           echo "::add-mask::$CN100_MYSQL_CONNECTION"
           if ! dotnet run --project tools/csharp-assault-held-gift-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
             grep -Ex 'CSHARP_ASSAULT_HELD_GIFT_STAGE:(own-auth|first-entry|operator-enable|visible-mail|actual-mail-claim|direct-use-refusal|operator-close|open-rollback|proper-open)' "$private_dir/source.log" | tail -8 || true
-            grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            grep -oE 'Original Assault held gift routing invariant: (one actual source request ACK|actual source direct use refusal|no rejected bag/wallet/avatar writes|read-only panel durable state|actual closed original gift refuses held box|actual proper-open save failure retains source box|one actual original fixed result, source decides positive|actual original non-Assault role denied potion use|actual old box request rejected)|Source read-only barrier missing|System\.(InvalidOperationException|InvalidDataException|OperationCanceledException|TimeoutException|IO\.IOException|Net\.Sockets\.SocketException)' "$private_dir/source.log" | sort -u | tail -n 8 || true
             echo 'Original earned held gift route split failed (private log withheld)'
             exit 1
           fi
