@@ -21,12 +21,15 @@ Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"e
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
+string? reloginMode=Environment.GetEnvironmentVariable("PIXEL_ACTIVE_RELOGIN_ONLY");
+Need(reloginMode is null or "1","explicit optional original relogin mode");
+bool reloginOnly=reloginMode=="1";
 var options=new MySqlConnectionStringBuilder(connection);
-Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,"^dnf100_pixel_dispatch_return_source_[0-9]+$"),"isolated original MySQL");
+Need(Regex.IsMatch(dbUser,"^audit_[0-9a-f]{12}$")&&options.Server=="127.0.0.1"&&options.Port==33360&&options.UserID==dbUser&&Regex.IsMatch(options.Database,reloginOnly?"^dnf100_pixel_active_relogin_source_[0-9]+$":"^dnf100_pixel_dispatch_return_source_[0-9]+$"),"isolated original MySQL");
 var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWORD");var mac=Env("CN100_TEST_GAME_MAC");
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
-Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("pixel-dispatch-return-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith(reloginOnly?"pixel-active-relogin-source-":"pixel-dispatch-return-source-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -271,7 +274,7 @@ async Task<JsonNode> ActualOriginalDefaultHero(GameSession actor){
          "actual original default hero not seeded or modified");
     return observed;
 }
-async Task DispatchReturn(Peer peer,int day,byte[] actualVisible){
+async Task<(JsonNode Active,JsonNode DefaultHero)> DispatchReturn(Peer peer,int day,byte[] actualVisible,bool leaveActive=false){
     var actor=Current();
     Need(actualVisible.SequenceEqual(PixelView(1))&&BitConverter.ToInt32(actualVisible,0xe24)==Hero&&BitConverter.ToInt32(actualVisible,0xe24+4)==1&&
          BitConverter.ToInt32(actualVisible,0xe24+12)==156&&BitConverter.ToInt32(actualVisible,0xe24+28)==0,
@@ -289,6 +292,7 @@ async Task DispatchReturn(Peer peer,int day,byte[] actualVisible){
     expected["Pixel"]!["Revision"]=2;expected["Pixel"]!["Today"]!["1"]=1;
     var dispatch=Action(13,Hero,Route);
     await ActualAction(peer,day,"actual-dispatch",dispatch,expected,2);
+    if(leaveActive)return(expected,hero);
     // Source same-route repeat is a successful Town version update only;
     // it does not add a second expedition fact or create another trip.
     var repeated=expected.DeepClone();repeated["Town601"]!["Version"]=3;
@@ -299,8 +303,49 @@ async Task DispatchReturn(Peer peer,int day,byte[] actualVisible){
     returned["Town601"]!["Roster"]![Hero.ToString()]=hero.DeepClone();
     await ActualAction(peer,day,"actual-return",Action(13,Hero,0),returned,4);
     await Deny(peer,"duplicate-return-denied",Action(13,Hero,0));
+    return(expected,hero);
 }
 try{
+    if(reloginOnly){
+        int day=ActualDay();JsonNode? retained=null;
+        JsonNode? active=null,defaultHero=null;
+        using(var peer=await Authenticate("closed-auth")){
+            await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
+            Configure(true);await Pulse(peer,"enabled-prior-view",true,true);
+            byte[] entered=await Enter(peer,day);
+            (active,defaultHero)=await DispatchReturn(peer,day,entered,leaveActive:true);
+            retained=Capture();
+            Need(JsonNode.DeepEquals(active,await ReadExactSource("ReadSide03Async",Current(),PixelEvent)),"actual original own active trip before exit");
+            Same(retained,Capture());await Exit(peer);Same(retained,Capture());
+        }
+        using(var fresh=await Authenticate("fresh-enabled-auth")){
+            // Source fresh login projects the returned hero in N1940, not a
+            // persisted return. No automatic original request or write is seeded.
+            await SelectAndReady(fresh,"fresh-enabled-entry",enabled:true,pixelStage:4);
+            Same(retained!,Capture());
+            var book=await ReadExactSource("ReadSide03Async",Current(),PixelEvent);
+            Need(JsonNode.DeepEquals(active,book)&&book["Town601"]!["Roster"]![Hero.ToString()]!["Route"]!.GetValue<int>()==Route&&
+                 book["Town601"]!["Roster"]![Hero.ToString()]!["Owner"]!.GetValue<int>()==role.Id&&
+                 book["Town601"]!["Roster"]![Hero.ToString()]!["Trip"]!.GetValue<long>()==1&&ActualDay()==day,
+                 "fresh original visible return leaves durable active trip unchanged");
+            Same(retained!,Capture());
+            await Deny(fresh,"fresh-projected-return-denied",Action(13,Hero,0));
+            Same(retained!,Capture());
+            // The ordinary existing source entry action now saves its projected
+            // current town under original version and current-owner checks.
+            var returned=active!.DeepClone();returned["Town601"]!["Version"]=3;
+            returned["Town601"]!["Roster"]![Hero.ToString()]=defaultHero!.DeepClone();
+            await ActualAction(fresh,day,"fresh-ordinary-entry",Action(14,1),returned,4);
+            var stored=await ReadExactSource("ReadSide03Async",Current(),PixelEvent);
+            Need(JsonNode.DeepEquals(returned,stored)&&JsonNode.DeepEquals(stored["Town601"]!["Roster"]![Hero.ToString()],await ActualOriginalDefaultHero(Current())),
+                 "actual original next legitimate entry persists projected returned hero");
+            await Deny(fresh,"duplicate-return-denied",Action(13,Hero,0));
+            var committed=Capture();Configure(false);await Pulse(fresh,"closed-again-pulse",false,true);
+            Same(committed,Capture());await Exit(fresh);Same(committed,Capture());
+        }
+        Need(online.Count==0,"all generated owner sockets retired");
+        Console.WriteLine("CSHARP_PIXEL_ACTIVE_RELOGIN_PASS real_auth=2 original_entry=1 original_dispatch=1 active_exit_no_write=1 fresh_projected_return=1 fresh_durable_active=1 duplicate_projected_return_denied=1 actual_next_entry=1 persisted_returned=1 exact_own_doc_commits=3 no_battle_asset_reward=1");
+    }else{
     int day=ActualDay();JsonNode? retained=null;
     using(var peer=await Authenticate("closed-auth")){
         await SelectAndReady(peer,"closed-entry");await Pulse(peer,"closed-pulse",false,false);
@@ -324,6 +369,7 @@ try{
     }
     Need(online.Count==0,"all generated owner sockets retired");
     Console.WriteLine("CSHARP_PIXEL_DISPATCH_RETURN_PASS real_auth=2 original_entry=1 actual_default_hero=1 actual_dispatch=1 same_route_no_fact_repeat=1 actual_return=1 duplicate_return_denied=1 exact_own_doc_commits=4 fresh_no_orphan=1 no_battle_assets_reward=1");
+    }
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
 {
