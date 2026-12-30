@@ -7,6 +7,9 @@
 #[path = "game_airship_first_navigation.rs"]
 pub(super) mod navigation_preview;
 pub(crate) use navigation_preview::NavigationWrite;
+#[path = "game_airship_first_purchase.rs"]
+pub(super) mod purchase_delivery;
+pub(crate) use purchase_delivery::TradeWrite;
 
 use super::*;
 use crate::airship_first_fleet::formation::{self, ExpectedFormation};

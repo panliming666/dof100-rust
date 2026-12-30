@@ -5,6 +5,9 @@
 #[path = "airship_navigation_evidence.rs"]
 mod navigation_evidence;
 pub(crate) use navigation_evidence::KnownNavigation;
+#[path = "airship_trade_evidence.rs"]
+mod trade_evidence;
+pub(crate) use trade_evidence::KnownTrade;
 
 use super::*;
 use crate::store::NativeAccountSnapshot;
