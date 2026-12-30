@@ -209,6 +209,25 @@ fn actual_source_controlled_3150_middle_cells() {
     controlled_3149_story(true, true, true, true);
 }
 
+#[test]
+#[ignore = "actual fd72 terminal, ordinary settlement and source-proven own ready/pending recovery, isolated DB only"]
+fn actual_source_controlled_3150_terminal_recovery() {
+    let source: Value = serde_json::from_slice(
+        &std::fs::read(
+            std::env::var("NATURAL_PREFLIGHT_SOURCE_JSON")
+                .expect("private original terminal recovery fixture"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(source["Next3150"]["Terminal"]["ActualEvents"] == 7);
+    assert!(
+        source["Next3150"]["Settlement"].is_object()
+            || source["Next3150"]["ReadyRecovery"].is_object()
+    );
+    controlled_3149_story(true, true, true, true);
+}
+
 fn controlled_3149_story(accept_next: bool, enter_next: bool, adjacent: bool, one_event: bool) {
     let aggregate: Value = serde_json::from_slice(
         &std::fs::read(
@@ -838,23 +857,28 @@ fn observe_next3150_entry(
     use sha2::{Digest, Sha256};
     let whole_cell = source["WholeCell"].is_object();
     let middle_cells = source["MiddleCells"].is_object();
+    let terminal = source["Terminal"].is_object();
     let directory = &source["Directory"];
     let cleanup = &source["Cleanup"];
     let first_return = &source["FirstReturn"];
-    assert!(
-        first_return["FirstLoadZero"] == 1
-            && first_return["IncompleteReturn"] == 1
-            && first_return["RestSeconds"] == 600
-            && first_return["NoReward"] == true
-            && first_return["ReturnRevisionDelta"] == 1
-            && first_return["PaidFatiguePreserved"] == true
-    );
-    assert!(
-        cleanup["RosterReturn"] == 1
-            && cleanup["Reselect"] == 1
-            && cleanup["PaidFatiguePreserved"] == true
-            && cleanup["NoReward"] == true
-    );
+    if !terminal {
+        assert!(
+            first_return["FirstLoadZero"] == 1
+                && first_return["IncompleteReturn"] == 1
+                && first_return["RestSeconds"] == 600
+                && first_return["NoReward"] == true
+                && first_return["ReturnRevisionDelta"] == 1
+                && first_return["PaidFatiguePreserved"] == true
+        );
+        assert!(
+            cleanup["RosterReturn"] == 1
+                && cleanup["Reselect"] == 1
+                && cleanup["PaidFatiguePreserved"] == true
+                && cleanup["NoReward"] == true
+        );
+    } else {
+        assert!(source["FirstLoadOps"].is_array());
+    }
     let static_directory: Value =
         serde_json::from_str(include_str!("support/story3150-static-room-directory.json")).unwrap();
     assert!(static_directory["SourceCommit"] == "fd72e69992bcdf9cf46257469944832420df8a28");
@@ -967,7 +991,15 @@ fn observe_next3150_entry(
     println!("NATIVE_CONTROLLED_3150_ENTRY_CASE first-load");
     let loaded = client.exchange(37, &[]);
     controlled_reply(&loaded, 37, true);
-    require_order("first-load", &loaded, &first_return["LoadOps"]);
+    require_order(
+        "first-load",
+        &loaded,
+        if terminal {
+            &source["FirstLoadOps"]
+        } else {
+            &first_return["LoadOps"]
+        },
+    );
     assert!(
         !controlled_notice(&loaded, 31)
             && !controlled_notice(&loaded, 34)
@@ -1755,15 +1787,31 @@ fn observe_next3150_entry(
                                 && snapshot(sql) == after
                         );
                     }
-                    // Fifth cell is presentation/retreat only. The real
-                    // book-bearing actors and terminal route are not opened.
-                    controlled_reply(&client.exchange(39, &fifth_actor), 39, false);
+                    if terminal {
+                        observe3150_terminal_recovery(
+                            client,
+                            sql,
+                            TerminalEvidence {
+                                source,
+                                clock,
+                                after,
+                                current,
+                                ground_count,
+                                origin: &origin,
+                                static_maps,
+                                provider: &provider,
+                                require_order,
+                            },
+                        );
+                        return;
+                    }
+                    // This historical source case ends at fifth presentation;
+                    // preserve invalid cross-room actor and nonadjacent checks,
+                    // not the former intentionally unsupported valid next edge.
                     controlled_reply(&client.exchange(39, &event), 39, false);
                     controlled_reply(&client.exchange(43, &[]), 43, false);
-                    let mut next_terminal = [0u8; 64];
-                    next_terminal[0] = 3;
-                    next_terminal[1] = 2;
-                    require_move_rejection(&client.exchange(45, &next_terminal));
+                    let reverse = [0u8; 64];
+                    require_move_rejection(&client.exchange(45, &reverse));
                     assert!(snapshot(sql) == after);
                 }
             }
@@ -1851,6 +1899,773 @@ fn observe_next3150_entry(
     } else {
         println!(
             "NATIVE_CONTROLLED_3150_ENTRY_PASS prior3149=actual accepted=1 wrong-gate-zero=1 fresh-entry=1 first-map=76171 first-actors=2 first-enemies=0 first-load-zero=1 incomplete-return=1 rest=600 roster-return=1 reselect=1 no-reward=1"
+        );
+    }
+}
+
+struct TerminalEvidence<'a> {
+    source: &'a Value,
+    clock: &'a SystemHostClock,
+    after: Value,
+    current: CharacterRecord,
+    ground_count: usize,
+    origin: &'a [u8],
+    static_maps: &'a [Value],
+    provider: &'a Value,
+    require_order: fn(&str, &[Vec<u8>], &Value),
+}
+
+fn observe3150_terminal_recovery(
+    client: &mut Client,
+    sql: &mut Conn,
+    evidence: TerminalEvidence<'_>,
+) {
+    use sha2::{Digest, Sha256};
+    let TerminalEvidence {
+        source,
+        clock,
+        mut after,
+        mut current,
+        mut ground_count,
+        origin,
+        static_maps,
+        provider,
+        require_order,
+    } = evidence;
+    let terminal = &source["Terminal"];
+    assert!(
+        terminal["PriorActualEvents"] == 19
+            && terminal["ActualEvents"] == 7
+            && terminal["CurrentMap"] == 76176
+            && terminal["Ready"] == 1
+            && terminal["Clear"] == 1
+            && terminal["SettlementPublished"] == false
+            && terminal["NoPickup"] == true
+            && terminal["NoCard"] == true
+    );
+    let initial = current.state().unwrap();
+    let history = initial["dungeon_reward_receipts"].clone();
+    let previous = initial["story_clear_entry"].as_i64().unwrap();
+    let providers: Value = serde_json::from_str(include_str!(
+        "../resources/native-entry/story3150-terminal-providers.json"
+    ))
+    .unwrap();
+    let cells = terminal["Cells"].as_array().unwrap();
+    assert_eq!(cells.len(), 2);
+    for (room_index, cell) in cells.iter().enumerate() {
+        let source_index = room_index + 4;
+        let raw = &static_maps[source_index]["Room"];
+        let boss = room_index == 1;
+        let records = cell["Events"].as_array().unwrap();
+        let count = if boss { 1 } else { 6 };
+        assert!(
+            cell["Map"] == raw["Id"] && cell["ActualEvents"] == count && records.len() == count
+        );
+        for (index, original) in records.iter().enumerate() {
+            println!(
+                "NATIVE_CONTROLLED_3150_TERMINAL_CASE event-{}-{}",
+                source_index + 1,
+                index + 1
+            );
+            let actor = u16::try_from(raw["Enemies"][index].as_u64().unwrap()).unwrap();
+            let placement = raw["Monsters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m[0] == actor)
+                .unwrap();
+            let code = placement[1].as_u64().unwrap();
+            let level = placement[2].as_u64().unwrap();
+            let kind = placement[3].as_u64().unwrap();
+            let facts = &original["Effects"];
+            let observed = &facts["Provider"];
+            let (metadata, hash, book, independent) = match (actor, code, level, kind) {
+                (426, 12, 14, 0) => (
+                    &providers["Levels"][0],
+                    "df12b7165dc1c0789672906b8062331a30b6e20d936d2ddd510525a80d99760b",
+                    1,
+                    0,
+                ),
+                (429, 62523, 15, 3) => (
+                    &providers["Levels"][1],
+                    "060b10c06cb303a0f9f2b7a419db20c2f608842583dfce4b4381abed45819ad6",
+                    1,
+                    1,
+                ),
+                _ => (
+                    provider,
+                    "060b10c06cb303a0f9f2b7a419db20c2f608842583dfce4b4381abed45819ad6",
+                    0,
+                    0,
+                ),
+            };
+            assert!(
+                original["Ordinal"] == index + 1
+                    && observed["Map"] == raw["Id"]
+                    && observed["Level"] == level
+                    && observed["Grade"] == kind
+                    && observed["RulesSha256"] == hash
+                    && observed["PureRuleTableEqual"] == true
+                    && observed["StaticMaterialTableEqual"] == true
+                    && observed["StaticItemMetadataEqual"] == true
+                    && observed["ItemCount"] == metadata["Items"].as_array().unwrap().len()
+                    && observed["BookSources"] == book
+                    && observed["IndependentSources"] == independent
+                    && observed["ExtraProviderZero"] == (book == 0 && independent == 0)
+                    && observed["ModifiersDisabled"] == true
+                    && facts["TerminalReady"] == boss
+                    && facts["ExactCharacterProjection"] == true
+                    && facts["AccountsUnchanged"] == true
+                    && facts["OtherRowsUnchanged"] == true
+                    && facts["GlobalsUnchanged"] == true
+                    && facts["DocumentsUnchanged"] == true
+                    && facts["GroundWireExact"] == true
+                    && facts["NoPickup"] == true
+                    && facts["NoSettlement"] == true
+                    && facts["AdventureProgressOnly"] == true
+                    && (index == 0 || facts["DurabilityChanges"] == 0)
+            );
+            let mut report = [0u8; 38];
+            report[..4].copy_from_slice(&u32::from(actor).to_le_bytes());
+            let hit = client.exchange(39, &report);
+            let physical = snapshot(sql);
+            let role = story_role(&physical);
+            controlled_unchanged_other(&after, &physical);
+            let total =
+                current.effective_experience().unwrap() + original["ExpDelta"].as_u64().unwrap();
+            let new_level = dof100_domain::native_level_progression::level_for_experience(total);
+            let projected = dof100_native_host::premium_reconcile::grant_growth_experience(
+                &current, total, new_level,
+            )
+            .unwrap();
+            let mut expected = projected.state().unwrap();
+            let actual = role.state().unwrap();
+            let old_dur = expected["durability"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            let new_dur = actual["durability"]
+                .as_object()
+                .cloned()
+                .unwrap_or_default();
+            let changed = old_dur
+                .keys()
+                .chain(new_dur.keys())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .filter(|k| old_dur.get(*k) != new_dur.get(*k))
+                .collect::<Vec<_>>();
+            assert!(
+                changed.len() <= 3
+                    && (index == 0 || changed.is_empty())
+                    && changed
+                        .iter()
+                        .filter(|k| matches!(k.parse::<i32>().unwrap() - 65536, 12..=16))
+                        .count()
+                        <= 1
+            );
+            for key in &changed {
+                let part = key.parse::<i32>().unwrap() - 65536;
+                assert!(matches!(part, 11 | 12..=16 | 25));
+                let value = new_dur[*key].as_i64().unwrap();
+                assert!(value > 0);
+                if let Some(before) = old_dur.get(*key).and_then(Value::as_i64) {
+                    assert_eq!(value, before - 1);
+                }
+            }
+            if !changed.is_empty() {
+                expected["durability"] = actual["durability"].clone();
+            }
+            if boss {
+                expected["wisdom_map_ready"] = json!({"3150":true});
+            }
+            let mut identity = projected.clone();
+            identity.state_json = role.state_json.clone();
+            assert!(
+                identity == role
+                    && expected == actual
+                    && controlled_revision(&physical)
+                        == controlled_revision(&after)
+                            + i64::from(projected != current)
+                            + i64::from(!changed.is_empty())
+                            + i64::from(boss)
+                    && role.effective_experience().unwrap() == total
+                    && role.level == new_level
+                    && controlled_fatigue(&role, clock) == controlled_fatigue(&current, clock)
+                    && story_assets(&role) == story_assets(&current)
+                    && controlled_wallet(&role, "gold") == controlled_wallet(&current, "gold")
+                    && controlled_wallet(&role, "cera") == controlled_wallet(&current, "cera")
+                    && actual["story_clear_entry"] == previous
+                    && actual["dungeon_reward_receipts"] == history
+            );
+            assert_eq!(facts["LevelChanged"], json!(role.level != current.level));
+            assert_eq!(
+                facts["SkillChanged"],
+                json!(current.state().unwrap()["skills"] != actual["skills"])
+            );
+            assert_eq!(
+                facts["SpChanged"],
+                json!(current.state().unwrap()["sp_spent"] != actual["sp_spent"])
+            );
+            assert_eq!(
+                facts["ExpertChanged"],
+                json!(current.state().unwrap()["expert_job"] != actual["expert_job"])
+            );
+            let core = hit
+                .iter()
+                .filter(|f| !(f[0] == 0 && op(f) == 14))
+                .cloned()
+                .collect::<Vec<_>>();
+            let mut expected_ops = original["EventOps"].as_array().unwrap().clone();
+            expected_ops.retain(|k| k != &json!([0, 14]));
+            require_order("terminal-event", &core, &json!(expected_ops));
+            assert_eq!(
+                hit.iter().filter(|f| f[0] == 0 && op(f) == 14).count(),
+                changed.len()
+            );
+            let exp = controlled_view(&hit, 37);
+            assert_eq!(exp[0], role.level);
+            assert_eq!(u64::from_le_bytes(exp[1..9].try_into().unwrap()), total);
+            if facts["AdventureWireSha256"].is_null() {
+                assert!(!controlled_notice(&hit, 1337));
+            } else {
+                assert!(
+                    facts["AdventureWireSha256"]
+                        == format!("{:x}", Sha256::digest(controlled_view(&hit, 1337)))
+                );
+            }
+            let drops = controlled_ground(&hit, actor);
+            for (ordinal, (key, item, count)) in drops.iter().enumerate() {
+                assert_eq!(
+                    *key,
+                    202000 + u32::try_from(ground_count + ordinal).unwrap()
+                );
+                if *item == 0 {
+                    let base = metadata["Rules"]["Gold"][1].as_u64().unwrap();
+                    let range = metadata["Rules"]["Gold"][2].as_u64().unwrap();
+                    assert!(
+                        (base * (100 - range) / 100).max(1) <= u64::from(*count)
+                            && u64::from(*count) <= (base * (100 + range) / 100).max(1)
+                    );
+                } else {
+                    assert!(
+                        *count == 1
+                            && metadata["Items"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|r| r["Item"] == *item)
+                    );
+                }
+            }
+            ground_count += drops.len();
+            assert!(!controlled_notice(&hit, 34) && !controlled_notice(&hit, 35));
+            if boss {
+                assert!(
+                    controlled_view(&hit, 31) == [0]
+                        && original["ReadyWireSha256"]
+                            == format!("{:x}", Sha256::digest(controlled_view(&hit, 561)))
+                );
+            } else {
+                assert!(!controlled_notice(&hit, 31) && !controlled_notice(&hit, 561));
+            }
+            current = role;
+            after = physical;
+        }
+        if !boss {
+            let next_raw = &static_maps[source_index + 1]["Room"];
+            let mut movement = [0u8; 64];
+            movement[0] = u8::try_from(next_raw["X"].as_u64().unwrap()).unwrap();
+            movement[1] = u8::try_from(next_raw["Y"].as_u64().unwrap()).unwrap();
+            let moved = client.exchange(45, &movement);
+            controlled_reply(&moved, 45, true);
+            require_order("terminal-move", &moved, &cell["MoveOps"]);
+            let body = controlled_view(&moved, 29);
+            assert!(
+                cell["Body29Length"] == body.len()
+                    && cell["Body29Sha256"] == format!("{:x}", Sha256::digest(body))
+                    && snapshot(sql) == after
+            );
+            let loaded = client.exchange(37, &[]);
+            controlled_reply(&loaded, 37, true);
+            require_order("terminal-load", &loaded, &cell["LoadOps"]);
+            assert!(
+                !controlled_notice(&loaded, 31)
+                    && !controlled_notice(&loaded, 34)
+                    && !controlled_notice(&loaded, 35)
+                    && snapshot(sql) == after
+            );
+        }
+    }
+    observe3150_completion(
+        client,
+        sql,
+        CompletionEvidence {
+            source,
+            clock,
+            after,
+            current,
+            origin,
+            require_order,
+        },
+    );
+}
+
+struct CompletionEvidence<'a> {
+    source: &'a Value,
+    clock: &'a SystemHostClock,
+    after: Value,
+    current: CharacterRecord,
+    origin: &'a [u8],
+    require_order: fn(&str, &[Vec<u8>], &Value),
+}
+
+fn source3150_globals(before: &Value, row: &CharacterRecord, now: i64, gold: Option<i32>) -> Value {
+    let mut globals: Value = serde_json::from_str(before["Globals"].as_str().unwrap()).unwrap();
+    let old = globals["AdventureAccounts"].get(&row.account_id);
+    let account = dof100_native_host::adventure_account::normalized_account(old, now).unwrap();
+    let updated = if let Some(amount) = gold {
+        dof100_native_host::challenges::ChallengeCatalog::pinned()
+            .unwrap()
+            .gain_gold(&account, amount, now)
+            .unwrap()
+    } else {
+        account
+    };
+    let next =
+        dof100_native_host::adventure_account::account_challenges(old, &updated, now).unwrap();
+    globals["AdventureAccounts"][&row.account_id] = next;
+    globals
+}
+fn source3150_compare_globals(
+    before: &Value,
+    after: &Value,
+    row: &CharacterRecord,
+    start: i64,
+    end: i64,
+    gold: Option<i32>,
+) {
+    for key in ["Accounts", "Documents"] {
+        assert!(
+            before[key] == after[key],
+            "other physical owner state unchanged"
+        );
+    }
+    let actual: Value = serde_json::from_str(after["Globals"].as_str().unwrap()).unwrap();
+    assert!(end >= start && end - start <= 30);
+    assert!(
+        (start..=end).any(|now| source3150_globals(before, row, now, gold) == actual),
+        "exact source account effects at actual command time"
+    );
+}
+
+fn source3150_max_durability(item: u32) -> u16 {
+    let data = include_bytes!("../resources/native-entry/DurabilityCatalog.bin");
+    assert_eq!(&data[..4], b"NDR1");
+    data[12..]
+        .chunks_exact(6)
+        .find(|r| u32::from_le_bytes(r[..4].try_into().unwrap()) == item)
+        .map_or(0, |r| u16::from_le_bytes(r[4..6].try_into().unwrap()))
+}
+
+/// Verify exactly the new original free-card or fixed quest copies, in
+/// legal first-free bag slots. Other raw physical inventory and durability
+/// survive; the source never chooses a random replacement for these items.
+fn source3150_add_items(before: &Value, actual: &Value, expected: &mut Value, items: &[u32]) {
+    use std::collections::BTreeSet;
+    let old = before["inventory"].as_array().unwrap();
+    let new = actual["inventory"].as_array().unwrap();
+    assert!(old.iter().all(|row| new.contains(row)));
+    let added = new
+        .iter()
+        .filter(|row| !old.contains(row))
+        .collect::<Vec<_>>();
+    assert_eq!(added.len(), items.len());
+    let mut occupied = old
+        .iter()
+        .map(|row| row[0].as_i64().unwrap())
+        .collect::<BTreeSet<_>>();
+    for (row, item) in added.iter().zip(items) {
+        let unlocked = |slot: i64| {
+            ["equipment_lock", "inventory_locks", "sort_lock"]
+                .iter()
+                .all(|key| {
+                    before
+                        .get(key)
+                        .filter(|value| !value.is_null())
+                        .is_none_or(|value| {
+                            value
+                                .as_object()
+                                .is_some_and(|m| !m.contains_key(&slot.to_string()))
+                        })
+                })
+        };
+        let slot = (9..=64)
+            .find(|slot| !occupied.contains(slot) && unlocked(*slot))
+            .unwrap();
+        assert!(row[0] == slot && row[1] == *item && row[2] == 1);
+        occupied.insert(slot);
+        let maximum = source3150_max_durability(*item);
+        if maximum > 0 {
+            if !expected["durability"].is_object() {
+                expected["durability"] = json!({});
+            }
+            expected["durability"][slot.to_string()] = json!(maximum);
+        }
+    }
+    assert!(
+        new.windows(2)
+            .all(|pair| pair[0][0].as_i64().unwrap() < pair[1][0].as_i64().unwrap())
+    );
+    expected["inventory"] = actual["inventory"].clone();
+}
+
+fn observe3150_completion(client: &mut Client, sql: &mut Conn, evidence: CompletionEvidence<'_>) {
+    use sha2::{Digest, Sha256};
+    let CompletionEvidence {
+        source,
+        clock,
+        mut after,
+        mut current,
+        origin,
+        require_order,
+    } = evidence;
+    let ready_recovery = source["ReadyRecovery"].is_object();
+    let settlement = &source["Settlement"];
+    let pending_recovery = settlement["RecoveredOnSelect"] == true;
+    let hand_source = if ready_recovery {
+        &source["ReadyRecovery"]
+    } else {
+        settlement
+    };
+    let state = current.state().unwrap();
+    let previous = state["story_clear_entry"].as_i64().unwrap();
+    let mut receipts = state["dungeon_reward_receipts"].clone();
+    assert!(
+        state["wisdom_map_ready"] == json!({"3150":true})
+            && state["accepted_quests"] == json!([3150])
+    );
+    let mut current_marker = previous;
+    if ready_recovery {
+        assert!(
+            source["ReadyRecovery"]["Reselect"] == 1
+                && source["ReadyRecovery"]["HandIn"] == 1
+                && source["ReadyRecovery"]["NoCurrentCard"] == 1
+        );
+        println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE ready-recovery");
+        assert!(
+            client
+                .exchange(7, &[])
+                .iter()
+                .any(|f| f[0] == 1 && op(f) == 7)
+        );
+        assert!(snapshot(sql) == after);
+        let selected = client.exchange(4, &[0, 0]);
+        controlled_reply(&selected, 4, true);
+        assert!(
+            !controlled_notice(&selected, 34)
+                && !controlled_notice(&selected, 35)
+                && snapshot(sql) == after
+        );
+    } else {
+        assert!(
+            settlement["ActualTerminal"] == 1
+                && settlement["Settled"] == 1
+                && settlement["Card"] == 1
+                && settlement["HandIn"] == 1
+                && settlement["ExactSettlementProjection"] == true
+                && settlement["ExactCardProjection"] == true
+                && settlement["ExactHandInProjection"] == true
+        );
+        // Isolated rollback: only the actual current ready role's new clear
+        // receipt save fails. No real database or external account exists.
+        if !pending_recovery {
+            println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE clear-rollback");
+            sql.query_drop("CREATE TRIGGER story3150_clear_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF JSON_UNQUOTE(JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.wisdom_map_ready.\"3150\"'))='true' AND NOT (JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.story_clear_entry') <=> JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.story_clear_entry')) THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated 3150 clear rollback'; END IF; END").unwrap();
+            let failed = client.exchange(46, &[0; 16]);
+            assert!(
+                !controlled_notice(&failed, 34)
+                    && !controlled_notice(&failed, 35)
+                    && snapshot(sql) == after
+            );
+            sql.query_drop("DROP TRIGGER story3150_clear_fault")
+                .unwrap();
+        }
+        println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE settlement");
+        let start = (clock.unix_millis().unwrap() / 1000) as i64;
+        let settled_frames = client.exchange(46, &[0; 16]);
+        let end = (clock.unix_millis().unwrap() / 1000) as i64;
+        require_order(
+            "terminal-settlement",
+            &settled_frames,
+            &settlement["SettlementOps"],
+        );
+        let physical = snapshot(sql);
+        let settled = story_role(&physical);
+        let exact = settled.state().unwrap();
+        current_marker = exact["story_clear_entry"].as_i64().unwrap();
+        assert!(
+            current_marker > previous
+                && exact["dungeon_reward_receipts"] == receipts
+                && controlled_revision(&physical) == controlled_revision(&after) + 1
+        );
+        let key = format!("card:{current_marker}");
+        let draw = &exact["pending_story_cards"][&key];
+        let item = u32::try_from(draw["item"].as_u64().unwrap()).unwrap();
+        let gold = u32::try_from(draw["gold"].as_u64().unwrap()).unwrap();
+        assert!(
+            exact["pending_story_cards"] == json!({(key.clone()):{"item":item,"gold":gold}})
+                && gold >= u32::from(current.level) * 170
+                && gold <= u32::from(current.level) * 230
+        );
+        let n35 = controlled_view(&settled_frames, 35);
+        let paid = u32::from_le_bytes(n35[188..192].try_into().unwrap());
+        let clear_xp = u32::try_from(settlement["ClearExperience"].as_u64().unwrap()).unwrap();
+        assert_eq!(
+            n35,
+            dof100_native_host::ordinary3_settlement::clear_reward(
+                clear_xp,
+                dof100_native_host::ordinary3_settlement::CardDraw {
+                    free: item,
+                    paid,
+                    gold
+                }
+            )
+            .unwrap()
+        );
+        let card_catalog = dof100_native_host::ordinary3_settlement::metadata().unwrap();
+        let pool = card_catalog["CardPools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["Level"] == current.level)
+            .unwrap();
+        assert!(
+            pool["Items"].as_array().unwrap().iter().any(|v| v == item)
+                && pool["Items"].as_array().unwrap().iter().any(|v| v == paid)
+        );
+        assert!(
+            settlement["PreClearLevel"] == current.level
+                && settlement["CardPoolSha256"]
+                    == format!(
+                        "{:x}",
+                        Sha256::digest(serde_json::to_vec(&pool["Items"]).unwrap())
+                    )
+        );
+        let total = current.effective_experience().unwrap() + u64::from(clear_xp);
+        let level = dof100_domain::native_level_progression::level_for_experience(total);
+        let projected =
+            dof100_native_host::premium_reconcile::grant_growth_experience(&current, total, level)
+                .unwrap();
+        let mut expected = projected.state().unwrap();
+        expected["pending_story_cards"] = exact["pending_story_cards"].clone();
+        expected["story_clear_entry"] = json!(current_marker);
+        let mut identity = projected.clone();
+        identity.state_json = settled.state_json.clone();
+        assert!(
+            identity == settled
+                && expected == exact
+                && controlled_fatigue(&settled, clock) == controlled_fatigue(&current, clock)
+        );
+        source3150_compare_globals(&after, &physical, &current, start, end, None);
+        let repeat = client.exchange(46, &[0; 16]);
+        assert!(
+            !controlled_notice(&repeat, 34)
+                && !controlled_notice(&repeat, 35)
+                && snapshot(sql) == physical
+        );
+        current = settled;
+        after = physical;
+        println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE current-card");
+        let card_before = after.clone();
+        let action_start = (clock.unix_millis().unwrap() / 1000) as i64;
+        if pending_recovery {
+            // A distinct actual original pending C46 -> C4 reservation. The
+            // failed isolated asset CAS retains it for the same owner's retry.
+            assert!(
+                client
+                    .exchange(7, &[])
+                    .iter()
+                    .any(|f| f[0] == 1 && op(f) == 7)
+                    && snapshot(sql) == after
+            );
+            sql.query_drop("CREATE TRIGGER story3150_pending_fault BEFORE UPDATE ON cn100_characters FOR EACH ROW BEGIN IF JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(OLD.snapshot_json,'$.StateJson')),'$.pending_story_cards') IS NOT NULL AND JSON_EXTRACT(JSON_UNQUOTE(JSON_EXTRACT(NEW.snapshot_json,'$.StateJson')),'$.pending_story_cards') IS NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='isolated 3150 pending rollback'; END IF; END").unwrap();
+            controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+            assert!(snapshot(sql) == after);
+            sql.query_drop("DROP TRIGGER story3150_pending_fault")
+                .unwrap();
+            assert!(
+                client
+                    .exchange(7, &[])
+                    .iter()
+                    .any(|f| f[0] == 1 && op(f) == 7)
+                    && snapshot(sql) == after
+            );
+            let recovered = client.exchange(4, &[0, 0]);
+            controlled_reply(&recovered, 4, true);
+            assert!(
+                !controlled_notice(&recovered, 34)
+                    && !controlled_notice(&recovered, 35)
+                    && !recovered.iter().any(|f| f[0] == 1 && op(f) == 71)
+            );
+        } else {
+            let returned = client.exchange(42, &[]);
+            controlled_reply(&returned, 42, true);
+            require_order("terminal-return", &returned, &settlement["ReturnOps"]);
+            assert!(
+                controlled_view(&returned, 23) == origin
+                    && !controlled_notice(&returned, 34)
+                    && !controlled_notice(&returned, 35)
+            );
+        }
+        let action_end = (clock.unix_millis().unwrap() / 1000) as i64;
+        let card_after = snapshot(sql);
+        let claimed = story_role(&card_after);
+        let actual = claimed.state().unwrap();
+        let before_state = current.state().unwrap();
+        let mut expected = before_state.clone();
+        source3150_add_items(&before_state, &actual, &mut expected, &[item]);
+        expected["talisman_inventory"] = before_state
+            .get("talisman_inventory")
+            .cloned()
+            .unwrap_or(json!([]));
+        expected
+            .as_object_mut()
+            .unwrap()
+            .remove("pending_story_cards");
+        receipts[&key] = json!(true);
+        expected["dungeon_reward_receipts"] = receipts.clone();
+        expected["gold"] = json!(controlled_wallet(&current, "gold") + i64::from(gold));
+        let mut identity = current.clone();
+        identity.state_json = claimed.state_json.clone();
+        assert!(
+            identity == claimed
+                && expected == actual
+                && controlled_revision(&card_after) == controlled_revision(&card_before) + 1
+        );
+        source3150_compare_globals(
+            &card_before,
+            &card_after,
+            &current,
+            action_start,
+            action_end,
+            Some(i32::try_from(gold).unwrap()),
+        );
+        current = claimed;
+        after = card_after;
+        assert!(
+            client
+                .exchange(7, &[])
+                .iter()
+                .any(|f| f[0] == 1 && op(f) == 7)
+                && snapshot(sql) == after
+        );
+        controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+        assert!(snapshot(sql) == after);
+    }
+    println!("NATIVE_CONTROLLED_3150_TERMINAL_CASE hand-in");
+    let mut request = controlled_quest(34);
+    request[2..4].copy_from_slice(&3150u16.to_le_bytes());
+    let finished_frames = client.exchange(34, &request);
+    controlled_reply(&finished_frames, 34, true);
+    require_order(
+        "terminal-hand-in",
+        &finished_frames,
+        &hand_source["HandInOps"],
+    );
+    if let Some(hash) = hand_source["HandInProgressSha256"].as_str() {
+        assert_eq!(
+            hash,
+            format!(
+                "{:x}",
+                Sha256::digest(controlled_view(&finished_frames, 1337))
+            )
+        );
+    } else {
+        assert!(!controlled_notice(&finished_frames, 1337));
+    }
+    let physical = snapshot(sql);
+    let done = story_role(&physical);
+    let actual = done.state().unwrap();
+    let before_state = current.state().unwrap();
+    let mut expected = before_state.clone();
+    source3150_add_items(
+        &before_state,
+        &actual,
+        &mut expected,
+        &[20008, 24007, 22006],
+    );
+    expected["accepted_quests"] = json!([]);
+    expected["completed_quests"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(3150));
+    for field in [
+        "npc_quest_ready",
+        "epic_hunt_counts",
+        "quest_hunt_ready",
+        "wisdom_map_ready",
+        "quest_clear_counts",
+        "quest_last_clear_day",
+    ] {
+        if let Some(map) = expected.get_mut(field).and_then(Value::as_object_mut) {
+            map.remove("3150");
+        }
+    }
+    let mut candidate = current.clone();
+    candidate.state_json = expected.to_string();
+    let total =
+        current.effective_experience().unwrap() + hand_source["QuestExperience"].as_u64().unwrap();
+    let level = dof100_domain::native_level_progression::level_for_experience(total);
+    let projected =
+        dof100_native_host::premium_reconcile::grant_growth_experience(&candidate, total, level)
+            .unwrap();
+    assert!(
+        projected.state().unwrap() == actual
+            && done.level == level
+            && done.effective_experience().unwrap() == total
+            && actual["dungeon_reward_receipts"] == receipts
+            && actual["story_clear_entry"] == current_marker
+            && controlled_revision(&physical) == controlled_revision(&after) + 1
+            && hand_source["RewardCount"] == 3
+    );
+    controlled_unchanged_other(&after, &physical);
+    let repeat_hand = client.exchange(34, &request);
+    controlled_reply(&repeat_hand, 34, false);
+    assert!(!controlled_notice(&repeat_hand, 1337) && snapshot(sql) == physical);
+    assert!(
+        client
+            .exchange(7, &[])
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 7)
+            && snapshot(sql) == physical
+    );
+    controlled_reply(&client.exchange(4, &[0, 0]), 4, true);
+    assert!(snapshot(sql) == physical);
+    assert!(
+        dof100_native_host::quests::NativeQuestCatalog::pinned()
+            .unwrap()
+            .available(
+                &done,
+                &dof100_native_host::quests::QuestEnvironment {
+                    visible_events: &std::collections::BTreeSet::new(),
+                    sanctuary_week: -1
+                }
+            )
+            .unwrap()
+            .contains(&3151)
+    );
+    if ready_recovery {
+        println!(
+            "NATIVE_CONTROLLED_3150_READY_RECOVERY_PASS actual-terminal=1 reselect=1 handin=1 no-current-card=1 repeat-zero=1 next3151=1"
+        );
+    } else if pending_recovery {
+        println!(
+            "NATIVE_CONTROLLED_3150_PENDING_RECOVERY_PASS actual-terminal=1 settled=1 card=1 recovered-on-select=1 rollback=1 handin=1 repeat-zero=2 next3151=1"
+        );
+    } else {
+        println!(
+            "NATIVE_CONTROLLED_3150_SETTLEMENT_PASS actual-terminal=1 settled=1 card=1 returned=1 rollback=1 handin=1 repeat-zero=2 next3151=1"
         );
     }
 }

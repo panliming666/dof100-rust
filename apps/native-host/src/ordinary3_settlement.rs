@@ -94,6 +94,17 @@ fn choose(pool: &[u32], random: &mut impl LootRandom) -> Result<u32, StoreError>
         .copied()
         .ok_or_else(invalid)
 }
+/// Existing source-level ordinary card pool. Recovery of an already
+/// reserved current 3150 card verifies its original draw level; it does
+/// not call the random draw or accept the broader legacy item directory.
+pub(super) fn current_level_card_item(level: u8, item: u32) -> Result<bool, StoreError> {
+    Ok(catalog()?
+        .card_pools
+        .iter()
+        .find(|pool| pool.level == level)
+        .is_some_and(|pool| pool.items.contains(&item)))
+}
+
 /// The original free choice precedes the round constructor's paid/gold draws.
 /// An already frozen nonzero CardEquipment is preserved verbatim.
 pub fn draw_round(

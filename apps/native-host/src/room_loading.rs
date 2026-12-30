@@ -145,6 +145,12 @@ pub struct RoomRuntime {
     /// Actual one-event post-commit observation; never read from a room view.
     #[serde(skip)]
     pub story3150_event: Option<crate::story3150_entry::VerifiedStory3150Event>,
+    #[serde(skip)]
+    pub story3150_terminal: Option<crate::story3150_entry::VerifiedStory3150Terminal>,
+    #[serde(skip)]
+    pub story3150_settled: Option<crate::story3150_settlement::VerifiedStory3150Settled>,
+    #[serde(skip)]
+    pub story3150_claimed: Option<crate::story3150_settlement::VerifiedStory3150Claimed>,
     /// Original session card state; selection changes retain the same round.
     #[serde(default)]
     pub cards: crate::ordinary3_settlement::OrdinaryCardState,

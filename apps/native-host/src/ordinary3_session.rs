@@ -753,7 +753,7 @@ fn one_event_partial_wear_failure_is_not_complete() {
 
 // Original C39's progress-only owner N1337; never run the mutable
 // shared full-dispatch suffix for these verified second-cell events.
-fn story3150_progress_only(
+pub(crate) fn story3150_progress_only(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     before: &CharacterRecord,
@@ -1018,18 +1018,33 @@ where
         if projected.globals != planned.globals {
             return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
         }
+        let mut candidate = planned.character.clone();
+        let mut projected_runtime = planned.runtime.clone();
+        if projected_runtime.map_id == 76176 && projected_runtime.room_kills.contains(&429) {
+            // Pure preflight of the source suffix only; no readiness witness,
+            // server flag or persisted state is established by this clone.
+            let mut state = candidate
+                .state()
+                .map_err(|e| failure(OrdinaryStage::Guard, e))?;
+            if state["wisdom_map_ready"] != serde_json::json!({}) {
+                return Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord));
+            }
+            state["wisdom_map_ready"] = serde_json::json!({"3150":true});
+            candidate.state_json = state.to_string();
+            projected_runtime.settlement_started = true;
+        }
         let row = projected
             .characters
             .iter_mut()
             .find(|r| r.id == before.id)
             .ok_or_else(|| failure(OrdinaryStage::Guard, StoreError::InvalidRecord))?;
-        *row = planned.character.clone();
+        *row = candidate.clone();
         Some(
             story3150_progress_only(
                 &projected,
-                &planned.character,
+                &candidate,
                 &before,
-                &planned.runtime,
+                &projected_runtime,
                 &result.state.adventure,
                 context,
                 clock(),
@@ -1283,6 +1298,70 @@ where
         require_one_event_commit_complete(&result.caught, &planned.packets)?;
         let physical = selected_authority(&result.state.snapshot, &result.state.character, false)
             .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        crate::story3150_entry::record_event_after_commit(
+            &event_before,
+            &before,
+            &original_runtime,
+            &result.state.snapshot,
+            &physical,
+            &mut result.state.runtime,
+            clock(),
+        )
+        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        let mut terminal = None;
+        if let Some((candidate, ready_packet)) = crate::story3150_entry::plan_terminal_ready(
+            &result.state.snapshot,
+            &physical,
+            &result.state.runtime,
+            clock(),
+            context.current_owner,
+        )
+        .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?
+        {
+            let prior = result.state.snapshot.clone();
+            // A failed source-ready save cannot create a terminal witness.
+            // Earlier committed XP/wear stand, rather than claim rollback.
+            let saved = store
+                .save_native_character_no_cera_delta_stage(&prior, &candidate)
+                .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+            let proof = crate::story3150_entry::verify_terminal_saved(
+                &prior,
+                &physical,
+                &result.state.runtime,
+                &saved.snapshot,
+                &saved.character,
+                clock(),
+                context.current_owner,
+            )
+            .map_err(|error| failure(OrdinaryStage::StoryReadySave, error))?;
+            adopt(&mut result.state, saved);
+            result.state.character = crate::selection_switch::source_selected_runtime(
+                &result.state.snapshot,
+                &result.state.character,
+            )
+            .map_err(|error| failure(OrdinaryStage::StoryReady561, error))?;
+            publish(
+                result,
+                OrdinaryStage::StoryReady561,
+                vec![ready_packet],
+                publisher,
+            )?;
+            result.state.runtime.settlement_started = true;
+            publish(
+                result,
+                OrdinaryStage::RoomClear,
+                vec![EntryPacket {
+                    class: 0,
+                    opcode: 31,
+                    body: vec![0],
+                    compressed: false,
+                }],
+                publisher,
+            )?;
+            terminal = Some(proof);
+        }
+        let physical = selected_authority(&result.state.snapshot, &result.state.character, false)
+            .map_err(|error| failure(OrdinaryStage::Guard, error))?;
         let (progress, packets) = story3150_progress_only(
             &result.state.snapshot,
             &physical,
@@ -1304,16 +1383,7 @@ where
             publish(result, OrdinaryStage::AdventurePublish, packets, publisher)?;
             result.state.adventure.progress = progress;
         }
-        crate::story3150_entry::record_event_after_commit(
-            &event_before,
-            &before,
-            &original_runtime,
-            &result.state.snapshot,
-            &physical,
-            &mut result.state.runtime,
-            clock(),
-        )
-        .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+        result.state.runtime.story3150_terminal = terminal;
         return Ok(());
     }
     if story3145 {

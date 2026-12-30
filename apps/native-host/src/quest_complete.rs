@@ -678,6 +678,12 @@ fn plan(
         return Ok(None);
     }
     let state = logical.state()?;
+    if id == 3150
+        && (phase != "Town"
+            || !crate::story3150_archive::handin_ready_observed(&state, row.job, row.level))
+    {
+        return Ok(None);
+    }
     if id == crate::mia_faction_prereq::QUEST
         && (phase != "Town"
             || choice != u16::MAX
@@ -745,6 +751,14 @@ fn plan(
     let mut gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let prior_gold = gold;
     let costs = progress.ordinary_finish_costs(id);
+    if id == 3150
+        && (!costs.is_empty()
+            || award.items.len() != 3
+            || award.items.iter().copied().collect::<BTreeSet<_>>()
+                != BTreeSet::from([(20008, 1), (22006, 1), (24007, 1)]))
+    {
+        return Ok(None);
+    }
     if id == crate::mia_faction_prereq::QUEST
         && (award.exp != 2_841_668
             || award.gold != 7_344
