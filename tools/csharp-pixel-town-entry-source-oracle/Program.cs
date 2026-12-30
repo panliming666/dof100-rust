@@ -26,6 +26,12 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("pixel-town-entry-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+string? receiptPath=Environment.GetEnvironmentVariable("CSHARP_PIXEL_ENTRY_RECEIPT_JSON");
+if(receiptPath is not null)Need(Path.GetFullPath(receiptPath)==Path.Combine(dir,"pixel-entry-receipt.json")&&!File.Exists(receiptPath),"private new entry comparison receipt");
+string? priorPanelHex=null;
+string[]? freshPanelHex=null;
+JsonNode? freshTown=null,freshPixel=null;
+var receiptEntries=new List<object>();
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -87,6 +93,10 @@ async Task SelectAndReady(Peer peer,string stage,bool enabled=false, bool entere
     if(enabled)Need(panels.Length>=1&&panels.All(f=>f.AsSpan(16).SequenceEqual(PixelView(entered))),"actual original selected owner's canonical Pixel view");
     else Need(panels.Length==0,"closed pixel view absent");
     Same(before,Capture());
+    if(receiptPath is not null&&enabled&&entered){
+        Need(freshPanelHex is null,"one actual fresh selection receipt");
+        freshPanelHex=panels.Select(f=>Convert.ToHexString(f.AsSpan(16))).ToArray();
+    }
 }
 int ActualDay(){
     var now=DateTimeOffset.UtcNow;
@@ -123,6 +133,10 @@ async Task Pulse(Peer peer,string stage,bool visible,bool changed,bool entered=f
     else Need(panels.Length==0,"no absent or duplicate pixel window");
     Need(frames.Any(f=>Key(f,0,108))==changed,"actual source visibility change");
     Same(before,Capture());
+    if(receiptPath is not null&&visible&&!entered){
+        Need(priorPanelHex is null,"one actual prior panel receipt");
+        priorPanelHex=Convert.ToHexString(panels[0].AsSpan(16));
+    }
 }
 async Task<JsonNode> ReadExactSource(string method, params object[] args){
     // Read-only original source routine after the current owner has passed
@@ -177,6 +191,18 @@ async Task Enter(Peer peer,int day,bool repeat){
     Need(JsonNode.DeepEquals(sourceAuction,actual),"whole original auction state unchanged except own canonical entry");
     var reread=await ReadExactSource("ReadSide03Async",actor,PixelEvent);Need(JsonNode.DeepEquals(reread,expected),"exact actual source visible own persisted entry");
     Same(after,Capture());
+    if(receiptPath is not null){
+        // Only source-owned canonical Pixel state and verified static-layout
+        // response bodies. No account id, role id, world or SQL raw payload.
+        receiptEntries.Add(new{
+            BeforeTown601=town.DeepClone(),BeforePixel=missions.DeepClone(),
+            AfterTown601=reread["Town601"]!.DeepClone(),AfterPixel=reread["Pixel"]!.DeepClone(),
+            PanelHex=Convert.ToHexString(panels[0].AsSpan(16)),
+            AckHex=Convert.ToHexString(frames.Single(f=>Key(f,1,681)).AsSpan(16)),
+            BeforeDocumentRevision=priorDoc==null?0:priorDoc["Revision"]!.GetValue<long>(),
+            AfterDocumentRevision=actualDoc["Revision"]!.GetValue<long>()
+        });
+    }
 }
 async Task Exit(Peer peer){
     using var token=new CancellationTokenSource(TimeSpan.FromSeconds(20));
@@ -226,10 +252,18 @@ try{
         Need(book["Town601"]!["Version"]!.GetValue<long>()==2&&book["Town601"]!["NextTrip"]!.GetValue<long>()==0&&
              book["Town601"]!["Roster"]!.AsObject().Count==0&&book["Pixel"]!["Revision"]!.GetValue<long>()==1&&
              book["Pixel"]!["LastConnect"]!.GetValue<int>()==day&&ActualDay()==day,"fresh same owner true entry retained with no orphan");
-        Same(before,Capture());Configure(false);await Pulse(fresh,"closed-again-pulse",false,true);
+        Same(before,Capture());
+        if(receiptPath is not null){freshTown=book["Town601"]!.DeepClone();freshPixel=book["Pixel"]!.DeepClone();}
+        Configure(false);await Pulse(fresh,"closed-again-pulse",false,true);
         var end=Capture();await Exit(fresh);Same(end,Capture());
     }
     Need(online.Count==0,"all generated owner sockets retired");
+    if(receiptPath is not null){
+        Need(priorPanelHex is not null&&receiptEntries.Count==2&&freshPanelHex is {Length:>0}&&freshTown is not null&&freshPixel is not null,"all actual source entry receipt phases");
+        using var output=new FileStream(receiptPath,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+        JsonSerializer.Serialize(output,new{Schema=1,SourceCommit=Pin,RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Day=day,
+            PriorPanelHex=priorPanelHex,Entries=receiptEntries,FreshPanelsHex=freshPanelHex,FreshTown601=freshTown,FreshPixel=freshPixel});
+    }
     Console.WriteLine("CSHARP_PIXEL_TOWN_ENTRY_PASS real_auth=2 prior_view=1 actual_entry=1 repeat_entry=1 daily_fact_once=1 town_version=2 canonical_assets_unchanged=1 fresh_reselect=1 no_trip=1 no_claim_mail_reward=1");
 }finally{authHost.Stop();stop.Cancel();listener.Stop();await authLoop;await gameLoop;}
 sealed class Peer:IDisposable
