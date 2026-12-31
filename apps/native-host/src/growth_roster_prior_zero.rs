@@ -58,7 +58,7 @@ fn exact_prior(prior: &CurrentPrior<'_>, day: i32) -> Result<bool, StoreError> {
         || row.id == 0
         || row.slot != 0
         || row.job != 2
-        || row.level != 1
+        || !super::supported_designation_role(row)
         || view.own_registration.is_some()
         || view.own_cera != Some(0)
         || view.physical_role_cera != 0
