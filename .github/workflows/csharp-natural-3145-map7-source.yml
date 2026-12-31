@@ -2,7 +2,7 @@ name: CSharp natural 3145 ordinary map7 source
 
 on:
   push:
-    branches: ['prd-natural-3145-map7-source-20261231']
+    branches: ['hold/prd-natural-3145-map7-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-map7-source/**'
       - '.github/workflows/csharp-natural-3145-map7-source.yml'
