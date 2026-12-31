@@ -167,7 +167,7 @@ jobs:
           3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
           8b9f14c760071eb4d800fabec222926ff185456d JadeInventory.cs
           BLOBS
-          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Program.cs)" = faac1acdc1011b44d3a6daa7c192e86804d85b03
+          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Program.cs)" = 9b846bdb69f3c179a191a1664b8a591d829a3340
           test "$PRIOR_SEQUENTIAL_SOURCE_HEAD" = 8c7a090ffe19285cdc2a7e05afb98f88c6411396
           test "$PRIOR_SEQUENTIAL_SOURCE_RUN" = 52983761877
           test "$PRIOR_SEQUENTIAL_SOURCE_JOB" = 164049049745

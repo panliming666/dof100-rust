@@ -1187,23 +1187,23 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                         bytes[^1]=255;return bytes;
                     }
                     byte[] fifth9504Fatigue=new byte[10];fifth9504Fatigue[0]=15;fifth9504Fatigue[2]=156;
-                    phase="natural24-9504-entry";
+                    phase="natural24-9504-selector";
                     var fifth9504Selector=await seqFresh.Exchange(15,[]);
                     OneRewardFrame(fifth9504Selector,1,15,[1,1,0]);OneRewardFrame(fifth9504Selector,0,27,new byte[47]);
                     Need(fifth9504Actor.Phase=="Town");Same(fifth9504Before,Capture());
                     byte[] fifth9504Selection=new byte[5];BinaryPrimitives.WriteUInt32LittleEndian(fifth9504Selection,9504);fifth9504Selection[4]=2;
-                    var fifth9504Entered=await seqFresh.Exchange(16,fifth9504Selection);
+                    phase="natural24-9504-entry-exchange";var fifth9504Entered=await seqFresh.Exchange(16,fifth9504Selection);
                     byte[] fifth9504Info28=new byte[38];BinaryPrimitives.WriteUInt32LittleEndian(fifth9504Info28,9504);
-                    fifth9504Info28[4]=2;fifth9504Info28[8]=2;fifth9504Info28[10]=fifth9504Info28[11]=255;fifth9504Info28[16]=15;fifth9504Info28.AsSpan(20,4).Fill(255);
-                    OneRewardFrame(fifth9504Entered,1,16,[1,3,..BitConverter.GetBytes((ushort)actual.Id)]);
-                    OneRewardFrame(fifth9504Entered,0,28,fifth9504Info28);OneRewardFrame(fifth9504Entered,0,29,Fifth9504Room(0));OneRewardFrame(fifth9504Entered,0,36,fifth9504Fatigue);Fifth9504NoResult(fifth9504Entered);
-                    var fifth9504Bound=fifth9504Actor.AccelerationRun??throw new InvalidDataException();
+                    fifth9504Info28[4]=2;fifth9504Info28[8]=2;fifth9504Info28[10]=fifth9504Info28[11]=255;fifth9504Info28[16]=12;fifth9504Info28.AsSpan(20,4).Fill(255);
+                    phase="natural24-9504-entry-ack";OneRewardFrame(fifth9504Entered,1,16,[1,3,..BitConverter.GetBytes((ushort)actual.Id)]);
+                    phase="natural24-9504-entry-info";OneRewardFrame(fifth9504Entered,0,28,fifth9504Info28);phase="natural24-9504-entry-room";OneRewardFrame(fifth9504Entered,0,29,Fifth9504Room(0));phase="natural24-9504-entry-fatigue";OneRewardFrame(fifth9504Entered,0,36,fifth9504Fatigue);Fifth9504NoResult(fifth9504Entered);
+                    phase="natural24-9504-entry-run";var fifth9504Bound=fifth9504Actor.AccelerationRun??throw new InvalidDataException();
                     Need(fifth9504Bound.Character==actual.Id&&ReferenceEquals(fifth9504Bound.Route,fifth9504Route)&&
                         fifth9504Actor.Phase=="DungeonSelect"&&fifth9504Actor.DungeonId==9504&&fifth9504Actor.MapId==310328&&
                         fifth9504Actor.DungeonDifficulty==2&&fifth9504Actor.ActiveDungeonRoute==null&&fifth9504Actor.SirocoChainQuest==0&&
                         !fifth9504Actor.SettlementStarted&&!fifth9504Actor.SettlementPublished&&!fifth9504Actor.Op31Sent&&
                         fifth9504Actor.EntryPetSerial==0&&fifth9504Actor.AssaultPotionClears==0&&fifth9504Actor.JoannPotionClears==0);
-                    var fifth9504Paid=Capture();var fifth9504PaidState=JsonNode.Parse(fifth9504Role.StateJson)!.AsObject();
+                    phase="natural24-9504-entry-custody";var fifth9504Paid=Capture();var fifth9504PaidState=JsonNode.Parse(fifth9504Role.StateJson)!.AsObject();
                     fifth9504PaidState["fatigue"]=141;var fifth9504ExpectedPaid=fifth9504Role with{StateJson=fifth9504PaidState.ToJsonString()};
                     Need(fifth9504Paid.Revision==fifth9504Before.Revision+1&&fifth9504Paid.Globals==fifth9504Before.Globals&&
                         fifth9504Paid.Accounts.SequenceEqual(fifth9504Before.Accounts)&&fifth9504Paid.Documents.SequenceEqual(fifth9504Before.Documents)&&fifth9504Paid.Characters.Length==1);
