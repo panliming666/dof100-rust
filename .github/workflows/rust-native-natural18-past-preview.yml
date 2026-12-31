@@ -2,7 +2,7 @@ name: Native natural Lv18 read-only past quest preview
 
 on:
   push:
-    branches: ['prd-natural18-past-preview-native-20261231']
+    branches: ['hold/prd-natural18-past-preview-native-20261231']
     paths:
       - 'tools/csharp-natural-3145-natural18-preview-compare/**'
       - 'apps/native-host/tests/natural18_past_preview.rs'
