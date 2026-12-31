@@ -2,7 +2,7 @@ name: Native ordinary natural Lv18 after bounded map8 rounds
 
 on:
   push:
-    branches: ['hold/prd-natural-after-map8-lv18-native-20261231']
+    branches: ['prd-natural-after-map8-lv18-native-20261231']
     paths:
       - 'tools/csharp-natural-3145-natural18-compare/**'
       - 'apps/native-host/tests/natural_after_map7_map8.rs'
