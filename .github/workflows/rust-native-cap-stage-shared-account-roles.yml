@@ -1,7 +1,7 @@
 name: Native isolated CAP shared account roles
 on:
   push:
-    branches: ['cap-stage-shared-account-roles-native']
+    branches: ['hold/cap-stage-shared-account-roles-native']
     paths:
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
       - '.github/workflows/rust-native-cap-stage-shared-account-roles.yml'
