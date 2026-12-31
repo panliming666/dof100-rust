@@ -442,3 +442,22 @@ pub(super) fn already_published_ready(
     }
     valid
 }
+
+/// A013 borrows only the genuine current A012 publication. No new
+/// admission, activity/profile, session or write authority is created.
+pub(super) fn current_source_arad_page(s: &Session, v: &Services, revision: i64) -> bool {
+    if !matches!(revision, 1 | 2) {
+        return false;
+    }
+    s.battlepass_first_page
+        .published
+        .as_ref()
+        .is_some_and(|(who, p, d)| {
+            current(s, v, who, p, *d, false)
+                && s.battle_pass_view.as_ref().is_some_and(|m| {
+                    Some(m.character) == s.selected.as_ref().map(|r| r.id)
+                        && m.day == *d
+                        && m.revision == revision
+                })
+        })
+}

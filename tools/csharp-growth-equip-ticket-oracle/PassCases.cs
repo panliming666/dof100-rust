@@ -54,7 +54,7 @@ internal static class NativeGrowthEquipPass
   var dateMethod=typeof(GameServer).GetMethod("BattlePassDay",BindingFlags.Static|BindingFlags.NonPublic)!;
   Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(output))!);
   File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",Host=false,Type=13,
-   Production=new{Missions=catalog.Missions.Where(m=>m.Type is 13 or 30).Select(m=>new{m.Id,m.Required,m.Type,m.Param}).ToArray(),catalog.Daily,catalog.Weekly,catalog.Seasonal,catalog.WeeklyClaimLimit},
+   Production=new{Missions=catalog.Missions.Where(m=>m.Type is 13 or 30 or 60).Select(m=>new{m.Id,m.Required,m.Type,m.Param}).ToArray(),catalog.Daily,catalog.Weekly,catalog.Seasonal,catalog.WeeklyClaimLimit},
    Cases=cases,ByteCases=byteCases,Dates=times.Select(time=>new{Seconds=time,Day=(long)dateMethod.Invoke(null,[time])!}).ToArray()}));
   Console.WriteLine($"CSHARP_FD72_GROWTH_EQUIP_PASS_FACT_PASS cases={cases.Count} bytes={byteCases.Count} dates={times.Length} type=13 host=false no-mysql=true");
  }
