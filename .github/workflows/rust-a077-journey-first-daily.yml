@@ -224,6 +224,7 @@ jobs:
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_first_earned_daily_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
             grep -oE 'error\[E[0-9]{4}\]|(journey_first_earned_daily_tcp|journey|journey_schedule)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
             grep -Ex '(test actual_native_own_journey_first_earned_daily \.\.\. )?NATIVE_A077_JOURNEY_STAGE:(closed-auth|first-active-pulse|repeat|fresh-active-auth|unearned|earned|claim-repeat|retention)' "$private/native.log" | tail -8 || true
+            grep -Ex '(test actual_native_own_journey_first_earned_daily \.\.\. )?NATIVE_A077_CLOCK_ATTRIBUTION:(current-absent|current-zero|current-multiple|prior-absent|prior-zero|prior-multiple|formula-zero|no-flush-mismatch)' "$private/native.log" | tail -2 || true
             echo 'A077_JOURNEY actual own Journey first login failed (private log withheld)'
             exit 1
           fi

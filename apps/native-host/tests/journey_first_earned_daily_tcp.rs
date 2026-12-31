@@ -334,57 +334,136 @@ fn first_only(before: &Snapshot, after: &Snapshot, expected: &Value) {
     assert!(&serde_json::from_str::<Value>(raw).unwrap() == expected);
 }
 
+// All returned values are the real SystemHostClock results. Only the finite
+// origin of the actual call is retained; a transient Backtrace is never logged,
+// stored, or included in any receipt. No session or production hook is added.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    ConnectionWall,
+    JourneyClaimTick,
+    JourneyOtherTick,
+    Other,
+    Absent,
+}
+fn observed_origin() -> Origin {
+    let transient = std::backtrace::Backtrace::force_capture().to_string();
+    let mut frames = transient
+        .lines()
+        .filter_map(|line| {
+            let (index, symbol) = line.trim().split_once(':')?;
+            index.trim().parse::<u32>().ok()?;
+            Some(symbol.trim())
+        })
+        .filter(|symbol| symbol.starts_with("dof100_native_host::"));
+    let Some(direct) = frames.next() else {
+        return Origin::Absent;
+    };
+    // The dispatch loop is within connection's single result closure.
+    // Only direct dispatch clock observations can supply its actual now.
+    if matches!(
+        direct,
+        "dof100_native_host::game::connection"
+            | "dof100_native_host::game::connection::{{closure}}"
+    ) {
+        return Origin::ConnectionWall;
+    }
+    if direct != "dof100_native_host::game::journey_time" {
+        return Origin::Other;
+    }
+    if frames.any(|symbol| symbol == "dof100_native_host::game::journey_claim") {
+        Origin::JourneyClaimTick
+    } else {
+        Origin::JourneyOtherTick
+    }
+}
 #[derive(Clone, Copy)]
 enum ClockRead {
     Wall(i64),
-    Tick(i64),
+    Tick(i64, Origin),
+    Absent,
+}
+#[derive(Clone, Copy)]
+struct ObservedSample {
+    thread: std::thread::ThreadId,
+    wall: i64,
+    tick: i64,
+    origin: Origin,
 }
 #[derive(Default)]
 struct ObservedClock {
+    recording: std::sync::atomic::AtomicBool,
     reads: Mutex<Vec<(std::thread::ThreadId, ClockRead)>>,
 }
 impl ObservedClock {
+    fn recording(&self, enabled: bool) {
+        self.recording
+            .store(enabled, std::sync::atomic::Ordering::Relaxed);
+    }
     fn position(&self) -> usize {
         self.reads.lock().unwrap().len()
     }
-    fn samples(&self, window: (usize, usize)) -> Vec<(std::thread::ThreadId, i64, i64)> {
+    fn remember(&self, read: ClockRead) {
+        self.reads
+            .lock()
+            .unwrap()
+            .push((std::thread::current().id(), read));
+    }
+    fn samples(&self, window: (usize, usize)) -> (Vec<ObservedSample>, bool) {
         let reads = self.reads.lock().unwrap();
         let mut wall = std::collections::HashMap::new();
         let mut result = Vec::new();
+        let mut absent = false;
         for &(thread, entry) in &reads[window.0..window.1] {
             match entry {
                 ClockRead::Wall(at) => {
                     wall.insert(thread, at);
                 }
-                ClockRead::Tick(tick) => {
+                ClockRead::Tick(tick, origin) => {
                     if let Some(&at) = wall.get(&thread) {
-                        let sample = (thread, at, tick);
-                        if !result.contains(&sample) {
-                            result.push(sample);
-                        }
+                        result.push(ObservedSample {
+                            thread,
+                            wall: at,
+                            tick,
+                            origin,
+                        });
+                    } else {
+                        absent = true;
                     }
                 }
+                ClockRead::Absent => absent = true,
             }
         }
-        result
+        (result, absent)
     }
 }
 impl HostClock for ObservedClock {
     fn unix_millis(&self) -> std::io::Result<u64> {
         let wall = SystemHostClock.unix_millis()?;
-        let at = i64::try_from(wall).map_err(std::io::Error::other)?;
-        self.reads
-            .lock()
-            .unwrap()
-            .push((std::thread::current().id(), ClockRead::Wall(at)));
+        if self.recording.load(std::sync::atomic::Ordering::Relaxed) {
+            match observed_origin() {
+                Origin::ConnectionWall => self.remember(ClockRead::Wall(
+                    i64::try_from(wall).map_err(std::io::Error::other)?,
+                )),
+                Origin::Absent => self.remember(ClockRead::Absent),
+                _ => {}
+            }
+        }
         Ok(wall)
     }
     fn monotonic_millis(&self) -> std::io::Result<i64> {
         let tick = SystemHostClock.monotonic_millis()?;
-        self.reads
-            .lock()
-            .unwrap()
-            .push((std::thread::current().id(), ClockRead::Tick(tick)));
+        if self.recording.load(std::sync::atomic::Ordering::Relaxed) {
+            match observed_origin() {
+                Origin::JourneyClaimTick => {
+                    self.remember(ClockRead::Tick(tick, Origin::JourneyClaimTick))
+                }
+                Origin::JourneyOtherTick => {
+                    self.remember(ClockRead::Tick(tick, Origin::JourneyOtherTick))
+                }
+                Origin::Absent => self.remember(ClockRead::Absent),
+                _ => {}
+            }
+        }
         Ok(tick)
     }
 }
@@ -457,35 +536,102 @@ fn check_claim(
     let time = &actual["Festivals"][owner]["ExploreTime"];
     let mut next_prior = prior;
     let flush = old_time != time;
+    let old_through = old_time["Through"].as_i64().unwrap();
+    let (prior_observed, prior_absent) = clock.samples(prior);
+    let (current_observed, current_absent) = clock.samples((started, end));
+    if current_absent {
+        println!("NATIVE_A077_CLOCK_ATTRIBUTION:current-absent");
+    }
+    assert!(
+        !current_absent,
+        "actual current clock attribution unavailable"
+    );
+    let current = current_observed
+        .iter()
+        .filter(|sample| sample.origin == Origin::JourneyClaimTick)
+        .collect::<Vec<_>>();
+    if current.len() != 1 {
+        println!(
+            "NATIVE_A077_CLOCK_ATTRIBUTION:{}",
+            if current.is_empty() {
+                "current-zero"
+            } else {
+                "current-multiple"
+            }
+        );
+    }
+    assert!(
+        current.len() == 1,
+        "one actual source-attributed journey_claim clock read required"
+    );
+    let current = *current[0];
+    // A new selected session begins with no sample. The first attributed
+    // non-claim journey_time read in the actual fresh C4 interval initializes
+    // it; subsequent non-flush post-dispatch reads below 60 seconds cannot
+    // replace it. For a prior committed flush the exact stored Through and
+    // prior claim-origin observation uniquely identify the earlier sample.
+    if prior_absent {
+        println!("NATIVE_A077_CLOCK_ATTRIBUTION:prior-absent");
+    }
+    assert!(!prior_absent, "actual prior clock attribution unavailable");
+    let prior_samples = if old_through == 0 {
+        prior_observed
+            .iter()
+            .filter(|sample| {
+                sample.thread == current.thread && sample.origin == Origin::JourneyOtherTick
+            })
+            .take(1)
+            .collect::<Vec<_>>()
+    } else {
+        prior_observed
+            .iter()
+            .filter(|sample| {
+                sample.thread == current.thread
+                    && sample.origin == Origin::JourneyClaimTick
+                    && sample.wall == old_through
+            })
+            .collect::<Vec<_>>()
+    };
+    if prior_samples.len() != 1 {
+        println!(
+            "NATIVE_A077_CLOCK_ATTRIBUTION:{}",
+            if prior_samples.is_empty() {
+                "prior-zero"
+            } else {
+                "prior-multiple"
+            }
+        );
+    }
+    assert!(
+        prior_samples.len() == 1,
+        "one actual source-attributed prior sample required"
+    );
+    let before_sample = *prior_samples[0];
+    assert!(current.wall >= before_sample.wall && current.tick >= before_sample.tick);
     if flush {
         let end_at = time["Through"].as_i64().unwrap();
-        let old_through = old_time["Through"].as_i64().unwrap();
         let old_total = old_time["TotalMs"].as_i64().unwrap();
         let increase = time["TotalMs"].as_i64().unwrap() - old_total;
         assert!(increase > 0 && increase < 45000 && (start_wall..=finish_wall).contains(&end_at));
-        let prior_candidates = clock.samples(prior);
-        let current_candidates = clock.samples((started, end));
-        // Only genuine recorded observations, not invented ticks. The amount
-        // must equal the original min(wall delta, monotonic delta), clipped
-        // by the already saved Through. No additional time fields may change.
-        let matches = prior_candidates
-            .iter()
-            .filter(|&&(_, prior_at, _)| old_through == 0 || prior_at == old_through)
-            .flat_map(|&(thread, prior_at, prior_tick)| {
-                current_candidates
-                    .iter()
-                    .filter(move |&&(origin, at, tick)| {
-                        origin == thread
-                            && at == end_at
-                            && tick > prior_tick
-                            && at > prior_at
-                            && tick - prior_tick < 45000
-                            && at - prior_at < 45000
-                            && at - prior_at.max(at - (tick - prior_tick)).max(old_through)
-                                == increase
-                    })
-            })
-            .count();
+        // The original min(wall interval, monotonic interval), clipped by
+        // durable Through, must still give exactly the actual persisted value.
+        let matches = usize::from(
+            current.thread == before_sample.thread
+                && current.wall == end_at
+                && current.tick > before_sample.tick
+                && current.wall > before_sample.wall
+                && current.tick - before_sample.tick < 45000
+                && current.wall - before_sample.wall < 45000
+                && current.wall
+                    - before_sample
+                        .wall
+                        .max(current.wall - (current.tick - before_sample.tick))
+                        .max(old_through)
+                    == increase,
+        );
+        if matches != 1 {
+            println!("NATIVE_A077_CLOCK_ATTRIBUTION:formula-zero");
+        }
         assert!(
             matches == 1,
             "actual flush must bind a unique observed same-thread interval"
@@ -501,6 +647,13 @@ fn check_claim(
         );
         expected["Festivals"][owner]["ExploreTime"] = time.clone();
         next_prior = (started, end);
+    } else {
+        // The fixed source does not flush an equal wall or tick sample.
+        let equal = current.wall == before_sample.wall || current.tick == before_sample.tick;
+        if !equal {
+            println!("NATIVE_A077_CLOCK_ATTRIBUTION:no-flush-mismatch");
+        }
+        assert!(equal, "equal real sample is required for no time flush");
     }
     if success {
         assert!(!claimed && slot == 0);
@@ -796,6 +949,7 @@ fn actual_native_own_journey_first_earned_daily() {
     let fresh_start = Instant::now();
     println!("NATIVE_A077_JOURNEY_STAGE:fresh-active-auth");
     let mut fresh = join();
+    observer.recording(true);
     let prior_begin = observer.position();
     let selected = fresh.select();
     let prior_end = observer.position();
@@ -850,6 +1004,7 @@ fn actual_native_own_journey_first_earned_daily() {
         seconds = read_seconds;
         claimed |= ok;
     }
+    observer.recording(false);
     assert!(claimed && saw_flush && fresh_start.elapsed() < Duration::from_secs(45));
     configure(&control, false);
     heartbeat(&mut fresh, false, true, false, day);
