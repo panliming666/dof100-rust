@@ -1,0 +1,368 @@
+name: Native isolated natural Lv20 normal sequential rewards and fresh retention
+on:
+  push:
+    branches: ['hold/prd-a022-natural20-returned-reward']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_acceleration9503.rs'
+      - 'apps/native-host/src/game_acceleration9503_reward.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/acceleration9501_clear.rs'
+      - 'apps/native-host/src/store/acceleration9501_paid.rs'
+      - 'apps/native-host/src/store/acceleration9502_paid.rs'
+      - 'apps/native-host/src/store/acceleration9503_level20_reward.rs'
+      - 'apps/native-host/src/store/acceleration9503_paid.rs'
+      - 'apps/native-host/src/store/acceleration9503_reward_preimage.rs'
+      - 'apps/native-host/src/store/acceleration9507_paid.rs'
+      - 'apps/native-host/src/store/growth_welcome_first.rs'
+      - 'apps/native-host/tests/ordinary_job2_natural20_returned_sequential_reward_native.rs'
+      - 'apps/native-host/src/game_growth_roster_designation.rs'
+      - 'apps/native-host/src/game_growth_welcome_first.rs'
+      - 'apps/native-host/src/growth_welcome_admission.rs'
+      - 'apps/native-host/src/growth_welcome_first.rs'
+      - 'apps/native-host/src/growth_welcome_level20_archive.rs'
+      - 'apps/native-host/src/store/growth_welcome_level20_archive.rs'
+      - 'apps/native-host/src/town_entry.rs'
+      - 'apps/native-host/src/game_acceleration9502.rs'
+      - 'apps/native-host/src/game_acceleration9502_returned9503.rs'
+      - 'apps/native-host/src/store/acceleration9503_role.rs'
+      - 'apps/native-host/src/town_exit.rs'
+      - 'apps/native-host/src/game_acceleration9507_reward.rs'
+      - 'apps/native-host/src/store/acceleration9507_level10_reward.rs'
+      - 'crates/domain/src/native_blade_song_level_reward_observation.rs'
+      - '.github/workflows/rust-native-natural20-returned-reward.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a022-next-9503-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD: a3b6424d318c96f2e597dfdcf192ccf0519abc95
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN: '52780790484'
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB: '163368867294'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_HEAD: 'f05f5cf25c6d6042e12330388f1461f5fc5df629'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_RUN: '52882392907'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_JOB: '163714047370'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_HEAD: 'ee6c852215e6d100ddbd96bd52ca6a5222da1bed'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_RUN: '52889186824'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_JOB: '163736752163'
+  A032_NATURAL_LV2_SOURCE_PROGRAM: 'd169b51ee62e9f1a60cf975a8b4f3eb3d7506bd3'
+  A030_NATURAL_LV2_PRIOR_NATIVE_HEAD: '0e438c4f7e82b9b770faeaa94e3bb947146345c5'
+  A030_NATURAL_LV2_PRIOR_NATIVE_RUN: '52909316289'
+  A030_NATURAL_LV2_PRIOR_NATIVE_JOB: '163802657414'
+  A030_NATURAL_LV2_SOURCE_HEAD: 'ee6c852215e6d100ddbd96bd52ca6a5222da1bed'
+  A030_NATURAL_LV2_SOURCE_RUN: '52889186824'
+  A030_NATURAL_LV2_SOURCE_JOB: '163736752163'
+  A030_LV1_WELCOME_ACTUAL_HEAD: '0957c6781175c762b123240c5447d99546544af8'
+  A030_LV1_WELCOME_ACTUAL_RUN: '52906548428'
+  A030_LV1_WELCOME_ACTUAL_JOB: '163793622791'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_HEAD: '6a2a8dbdb41ca3b3898b0ece1daf1ce089549bfe'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_RUN: '52912611476'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_JOB: '163813413304'
+  A019_NATURAL_LV2_WELCOME_COMBINED_HEAD: 'd40ea9813bdafbba735444db2ed208e56eeafd19'
+  A019_NATURAL_LV2_WELCOME_COMBINED_RUN: '52914220845'
+  A019_NATURAL_LV2_WELCOME_COMBINED_JOB: '163818690441'
+  A020_PRIOR_CONFIRM_ACTUAL_HEAD: '859168e3e2567fe09960e8d897e66d285c7efda1'
+  A020_PRIOR_CONFIRM_ACTUAL_RUN: '52918286401'
+  A020_PRIOR_CONFIRM_ACTUAL_JOB: '163832014483'
+  A020_FIRST_9501_SOURCE_HEAD: 'c80a87ddd300f000ee69c43021baaa868e4a5fc8'
+  A020_FIRST_9501_SOURCE_RUN: '52890169811'
+  A020_FIRST_9501_SOURCE_JOB: '163740005843'
+  A021_PRIOR_ENTRY_ACTUAL_HEAD: 'f01b7a048020963737211f65d2da8c3ec0c4bad9'
+  A021_PRIOR_ENTRY_ACTUAL_RUN: '52924058720'
+  A021_PRIOR_ENTRY_ACTUAL_JOB: '163850812074'
+  A021_FIRST_CLEAR_SOURCE_HEAD: 'a6259b675b4c726d4ff1c24c9cfaed06b450899c'
+  A021_FIRST_CLEAR_SOURCE_RUN: '52891468830'
+  A021_FIRST_CLEAR_SOURCE_JOB: '163744234826'
+  A022_PRIOR_CLEAR_ACTUAL_HEAD: 'd08d43bb9586462c3b6c056b539ab6685af254db'
+  A022_PRIOR_CLEAR_ACTUAL_RUN: '52927936127'
+  A022_PRIOR_CLEAR_ACTUAL_JOB: '163863436756'
+  A022_NEXT_CLEAR_SOURCE_HEAD: 'ba8e1cb5c6b894f648af87ed7d177c7b33f0e3d8'
+  A022_NEXT_CLEAR_SOURCE_RUN: '52893565534'
+  A022_NEXT_CLEAR_SOURCE_JOB: '163751196811'
+  A022_9502_SOURCE_HEAD: '0755139800821dca0b5b28ca108ea97cdc20cb74'
+  A022_9502_SOURCE_RUN: '52921722084'
+  A022_9502_SOURCE_JOB: '163843189003'
+  A022_9507_ACTUAL_HEAD: 'e4de54a56ab9ca0b1c3c68795858a639478409d6'
+  A022_9507_ACTUAL_RUN: '52935135925'
+  A022_9507_ACTUAL_JOB: '163887304265'
+  A022_9503_SOURCE_HEAD: 'e31f4b221a85942dd83fa917d325ee4566e0baa4'
+  A022_9503_SOURCE_RUN: '52923497769'
+  A022_9503_SOURCE_JOB: '163848979190'
+  A022_9502_ACTUAL_HEAD: '4511f4678c4718f7635bd6fd9f3dff3b0d561a69'
+  A022_9502_ACTUAL_RUN: '52940063257'
+  A022_9502_ACTUAL_JOB: '163903772420'
+  A022_NATURAL20_SOURCE_HEAD: '8c7a090ffe19285cdc2a7e05afb98f88c6411396'
+  A022_NATURAL20_SOURCE_RUN: '52983761877'
+  A022_NATURAL20_SOURCE_JOB: '164049049745'
+  A022_NATURAL20_PRIOR_NATIVE_HEAD: 'f1dc378641402b92c8ccba0d445e3bc15b5420a1'
+  A022_NATURAL20_PRIOR_NATIVE_RUN: '52977641950'
+  A022_NATURAL20_PRIOR_NATIVE_JOB: '164028770995'
+jobs:
+  natural20-returned-reward:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Independent fixed historical source/native actual receipts only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e31f4b221a85942dd83fa917d325ee4566e0baa4
+          path: .9503-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-acceleration-fourth-clear-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4511f4678c4718f7635bd6fd9f3dff3b0d561a69
+          path: .9502-native-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/ordinary_job2_acceleration_9502_clear_native.rs
+            .github/workflows/rust-native-next-9502-clear.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8c7a090ffe19285cdc2a7e05afb98f88c6411396
+          path: .natural20-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural20-reward-source
+            .github/workflows/csharp-natural20-sequential-reward-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f1dc378641402b92c8ccba0d445e3bc15b5420a1
+          path: .9503-native-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs
+            .github/workflows/rust-native-next-9503-clear.yml
+          sparse-checkout-cone-mode: false
+      - name: Verify exact original natural20 sequence and actual prior route, then targeted native preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$(git -C .9503-source-proof rev-parse HEAD)" = "$A022_9503_SOURCE_HEAD"
+          test "$(git -C .9503-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 20a28d2bb04496dbdb971c7e0d66529642bd7716
+          test "$(git -C .9503-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .9503-source-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-acceleration-fourth-clear-source.yml)" = 98727cba5ebc0ebd7cad52261bffc76bc616e9d9
+          test "$(git -C .9502-native-proof rev-parse HEAD)" = "$A022_9502_ACTUAL_HEAD"
+          test "$(git -C .9502-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9502_clear_native.rs)" = 831420538917d213b0c368a492d5da06cf142dd4
+          test "$(git -C .9502-native-proof rev-parse HEAD:.github/workflows/rust-native-next-9502-clear.yml)" = 77919f422fa28bd48ba00f6cf0ad943b266c2922
+          test "$A022_9503_SOURCE_RUN" = 52923497769
+          test "$A022_9503_SOURCE_JOB" = 163848979190
+          test "$A022_9502_ACTUAL_RUN" = 52940063257
+          test "$A022_9502_ACTUAL_JOB" = 163903772420
+          test "$(git -C .natural20-source-proof rev-parse HEAD)" = "$A022_NATURAL20_SOURCE_HEAD"
+          test "$(git -C .natural20-source-proof rev-parse HEAD:tools/csharp-natural20-reward-source/Program.cs)" = 5dc768b2187a88f8339d4687fa55037cc76f22e9
+          test "$(git -C .natural20-source-proof rev-parse HEAD:tools/csharp-natural20-reward-source/Oracle.csproj)" = 236bdf12b2d3173e52f9955a93e8e08e3693346b
+          test "$(git -C .natural20-source-proof rev-parse HEAD:tools/csharp-natural20-reward-source/Natural20SequentialTierFixture.cs)" = c1d3fbe09493fde2b2c86936b3d275ce2784dc20
+          test "$(git -C .natural20-source-proof rev-parse HEAD:tools/csharp-natural20-reward-source/Natural20RewardObservation.cs)" = f83be042b414588acb497e558fb0e4a424ca445c
+          test "$(git -C .natural20-source-proof rev-parse HEAD:.github/workflows/csharp-natural20-sequential-reward-source.yml)" = ac7c52729359cbfe5def9334cc72772511ead445
+          test "$(git -C .9503-native-proof rev-parse HEAD)" = "$A022_NATURAL20_PRIOR_NATIVE_HEAD"
+          test "$(git -C .9503-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs)" = f02624837deec8123a92a129b6f234c4df752243
+          test "$(git -C .9503-native-proof rev-parse HEAD:.github/workflows/rust-native-next-9503-clear.yml)" = a41b76870310f24b7460d6ffcd17c3828e603dbe
+          test "$A022_NATURAL20_SOURCE_RUN" = 52983761877
+          test "$A022_NATURAL20_SOURCE_JOB" = 164049049745
+          test "$A022_NATURAL20_PRIOR_NATIVE_RUN" = 52977641950
+          test "$A022_NATURAL20_PRIOR_NATIVE_JOB" = 164028770995
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 7cb988eb4aba39a6e54182a53e33f81477f8312d
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9503.rs)" = 678d825bed985684de158d8f1c83e9f872ed27cc
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9503_reward.rs)" = f843222fdf972a130be1d7bff13d98460ed0d1cf
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 5edb1bfc1c8858a4ea881f1262b7d5bce69d5e26
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_clear.rs)" = e39c363cd083ff1abc17a60dcd29a03622ced098
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_paid.rs)" = d722aa4c75073525431da913fcfb49a144fc9f5e
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9502_paid.rs)" = a792d9d673abdc12d17b4b7cf4ee9930043b5fb9
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_level20_reward.rs)" = 0fcb419c8f69ca7c5ba317df458d4c79f5cda222
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_paid.rs)" = db3e0ff7271d01b4955fbdc406d95ebf693e0177
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_reward_preimage.rs)" = fdc017bbf456e454c5c4d5b43cb2195a8ce46ee2
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_paid.rs)" = 83523f07f7c31a08c8b299b6392fe5dac3ad7f27
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_first.rs)" = 2a388df67d8e2b3959a6b9606101805dbfbe839c
+          test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_natural20_returned_sequential_reward_native.rs)" = 9edc08046d2ca62892426e42e23d5369d9bb2425
+          test "$(git rev-parse HEAD:apps/native-host/src/game_growth_roster_designation.rs)" = 363ec67a4fd9ac36b7e27eaeeeebe036aa5cfd3e
+          test "$(git rev-parse HEAD:apps/native-host/src/game_growth_welcome_first.rs)" = 6de2e5843472ef1096726b5b57957c76cbf0da42
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_admission.rs)" = 37821e99f7397332ada26ecc948715dc62aa211d
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_first.rs)" = 79610bb37a1f21fd5b25dc6903e6074708c5d822
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_level20_archive.rs)" = 5f9ac91f1b96805109c4bcd473a3b17dbf9bccec
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_level20_archive.rs)" = e4492b2c3425aed1e346b833f93a9de872df74a2
+          test "$(git rev-parse HEAD:apps/native-host/src/town_entry.rs)" = 4405982ce7418deff28fa3979d2aba89abead9a2
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502.rs)" = 1023da6d42b26198e820f38bf8152fbfa50887e7
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502_returned9503.rs)" = 42c8f9a60b969444a33d29bada6d41b3849aeb09
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_role.rs)" = 133d7e8f52a2aba892c6b1b0e66b155e87c75133
+          test "$(git rev-parse HEAD:apps/native-host/src/town_exit.rs)" = 68d7ebe96d0ad163c69a947be607b9925b25af33
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9507_reward.rs)" = 2f27ce8fea812feaf45377b938dfb72d4e731230
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_level10_reward.rs)" = a8c587bd4ff86da18cf03fbd00b96dedf0aef5c0
+          test "$(git rev-parse HEAD:crates/domain/src/native_blade_song_level_reward_observation.rs)" = a03d79326be03f530fcac6012695ef87a0468526
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/a022-next-9503-preflight-XXXXXX")"
+          cleanup_preflight() {
+            local status=$?
+            trap - EXIT
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup_preflight EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'phase=growth-natural-lv2-toolchain pass=0 fail=1'; exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_acceleration9503.rs apps/native-host/src/game_acceleration9503_reward.rs apps/native-host/src/store.rs apps/native-host/src/store/acceleration9501_clear.rs apps/native-host/src/store/acceleration9501_paid.rs apps/native-host/src/store/acceleration9502_paid.rs apps/native-host/src/store/acceleration9503_level20_reward.rs apps/native-host/src/store/acceleration9503_paid.rs apps/native-host/src/store/acceleration9503_reward_preimage.rs apps/native-host/src/store/acceleration9507_paid.rs apps/native-host/src/store/growth_welcome_first.rs apps/native-host/tests/ordinary_job2_natural20_returned_sequential_reward_native.rs apps/native-host/src/game_growth_roster_designation.rs apps/native-host/src/game_growth_welcome_first.rs apps/native-host/src/growth_welcome_admission.rs apps/native-host/src/growth_welcome_first.rs apps/native-host/src/growth_welcome_level20_archive.rs apps/native-host/src/store/growth_welcome_level20_archive.rs apps/native-host/src/town_entry.rs apps/native-host/src/game_acceleration9502.rs apps/native-host/src/game_acceleration9502_returned9503.rs apps/native-host/src/store/acceleration9503_role.rs apps/native-host/src/town_exit.rs apps/native-host/src/game_acceleration9507_reward.rs apps/native-host/src/store/acceleration9507_level10_reward.rs crates/domain/src/native_blade_song_level_reward_observation.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test ordinary_job2_natural20_returned_sequential_reward_native --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -hoE 'error\[E[0-9]{4}\]|(growth_welcome_first|growth_welcome_admission|ordinary_job2_natural20_returned_sequential_reward_native|game)\.rs:[0-9]{1,5}' "$private/fmt.log" "$private/clippy.log" | sort -u | head -8 || true
+            echo 'phase=growth-natural-lv2-confirm-strict pass=0 fail=1'; exit 1
+          fi
+          target=game::acceleration9503_delivery::tests::fixed_first_source_room
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact > "$private/pure.log" 2>&1; then
+            echo '9503 fixed source room pure guard failed (private log withheld)'; exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          for target in \
+            game::acceleration9503_delivery::reward::source_level20_reward_projection_exact_and_repeat_has_no_success_frames \
+            growth_welcome_first::level20_archive::detached_original_level20_archive_positive_and_negative_observations \
+            growth_welcome_first::admission::tests::detached_source_postreward_display_and_archive_read_only_boundaries; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact > "$private/pure.log" 2>&1; then
+              echo 'A022 fixed reward projection or archive pure guard failed (private log withheld)'; exit 1
+            fi
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          done
+          # Require exact discovery before attempting the independent actual fixture.
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_job2_natural20_returned_sequential_reward_native --locked --offline -- --list > "$private/list.log" 2>&1
+          grep -Fxq 'actual_native_natural20_returned_sequential_reward: test' "$private/list.log"
+          grep -Fxq 'native_natural20_returned_reward_name_preflight: test' "$private/list.log"
+          grep -Fxq '2 tests, 0 benchmarks' "$private/list.log"
+          # Real fixture name constructor only at preflight.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_job2_natural20_returned_sequential_reward_native --locked --offline native_natural20_returned_reward_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|ordinary_job2_natural20_returned_sequential_reward_native\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=growth-natural-lv2-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_natural20_returned_reward_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A022_NATURAL20_REWARD_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_reward=true'
+      - name: Actual native same-current earned10 and20 then fresh retained selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Actual service-day boundary UTC 22:00, no simulated clock/day.
+          # Conservative ten-minute real window before SQL and actual test.
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+          }
+          same_day_window
+          label="a022-next-9503-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/a022-next-9503-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A022_NEXT_9503_NATIVE_DATABASE="dnf100_a022_next_9503_$suffix"
+          export A022_NEXT_9503_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A022_NEXT_9503_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A022_NEXT_9503_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A022_NEXT_9503_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A022_NEXT_9503_NATIVE_DATABASE" "$A022_NEXT_9503_NATIVE_OWNER" "$A022_NEXT_9503_NATIVE_PASSWORD" "$A022_NEXT_9503_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A022_NEXT_9503_NATIVE_DATABASE" "$A022_NEXT_9503_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Historical source test is metadata/pinned code only. Actual
+          # native independently establishes the closed-ready fresh roster
+          # prerequisite and actual source designation, no welcome or asset grant.
+          same_day_window
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test ordinary_job2_natural20_returned_sequential_reward_native --locked --offline actual_native_natural20_returned_sequential_reward -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(ordinary_job2_natural20_returned_sequential_reward_native|growth_roster_designation|game_growth_roster_designation)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            grep -Ex 'NATIVE_NATURAL20_SEQUENTIAL_STAGE (claim-10|claim-20|next30-refused|fresh-retained)' "$native_private/native.log" | tail -4 || true
+            echo 'Native actual returned natural20 reward sequence or fresh retention failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_NATURAL20_RETURNED_REWARD_FRESH_PASS natural20=1 actual_current_return=1 actual_level10=1 actual_level20=1 next30_refused=1 final_physical_retained=1 fresh_reselect=true no_attachment_claim=true'
+          grep -Eq "^(test actual_native_natural20_returned_sequential_reward \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A022_NEXT_9503_NATIVE_OWNER A022_NEXT_9503_NATIVE_PASSWORD A022_NEXT_9503_NATIVE_MAC password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a022-next-9503-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

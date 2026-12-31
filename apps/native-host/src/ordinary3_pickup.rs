@@ -52,6 +52,25 @@ struct Catalog {
     power_reward: Option<PowerRewardRule>,
 }
 fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
+    if dungeon == 10 {
+        static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+        return DATA
+            .get_or_init(|| {
+                let data: Catalog = serde_json::from_value(
+                    crate::sky_castle_base_resource::combat_content()?.clone(),
+                )
+                .map_err(|_| invalid())?;
+                if data.items.len() != 550
+                    || !data.power_objects.is_empty()
+                    || data.power_reward.is_some()
+                {
+                    return Err(invalid());
+                }
+                Ok(data)
+            })
+            .as_ref()
+            .map_err(|error| *error);
+    }
     if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
         static DATA_EXTRA: [OnceLock<Result<Catalog, StoreError>>;
             crate::ordinary_catalog::ADDITIONAL_COUNT] =
@@ -1460,5 +1479,41 @@ mod story3149_pickup_catalog_tests {
                 .filter(|rule| rule.voucher_days == 14)
                 .all(|rule| rule.separate_copies && (rule.start, rule.end) == (65, 120))
         );
+    }
+}
+
+#[cfg(test)]
+mod sky_castle_base_pickup_content_tests {
+    use super::*;
+
+    #[test]
+    fn current_source_map10_shared_pickup_catalog_uses_only_original_rows() {
+        let data = catalog(10).unwrap();
+        let source = crate::sky_castle_base_resource::combat_content().unwrap();
+        let original = source["Items"].as_array().unwrap();
+        assert_eq!(data.items.len(), 550);
+        assert_eq!(original.len(), 550);
+        for (rule, raw) in data.items.iter().zip(original) {
+            assert_eq!(raw["Item"], rule.item);
+            assert_eq!(raw["Equipment"], rule.equipment);
+            assert_eq!(raw["Start"], rule.start);
+            assert_eq!(raw["End"], rule.end);
+            assert_eq!(raw["Rarity"], rule.rarity);
+            assert_eq!(raw["WornSlot"], rule.worn_slot);
+            assert_eq!(raw["Durability"], rule.durability);
+            assert_eq!(raw["StackCapacity"], rule.stack_capacity);
+            assert_eq!(raw["SeparateCopies"], rule.separate_copies);
+            assert_eq!(raw["VoucherDays"], rule.voucher_days);
+            assert_eq!(raw["SharedStone"], rule.shared_stone);
+        }
+        assert_eq!(
+            data.items
+                .iter()
+                .filter(|rule| rule.voucher_days == 14)
+                .count(),
+            8
+        );
+        assert!(data.power_objects.is_empty() && data.power_reward.is_none());
+        assert!(!crate::ordinary_catalog::native_ordinary(10));
     }
 }

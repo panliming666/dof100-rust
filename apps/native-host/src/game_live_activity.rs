@@ -26,6 +26,7 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
             None
         };
     super::pixel_entry_delivery::observe_profile(&mut session.pixel_entry, pixel_profile.as_ref());
+    super::pixel_entry_delivery::observe_daily_owner(session, services);
     let jewel_profile = if view.schedule.jewel_refusal_profile
         != crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported
     {
@@ -46,6 +47,30 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .world_tree_portal
         .observe_profile(portal_profile.as_ref());
+    let forest_profile = if session.forest_first_display.tracking() {
+        super::forest_first_display_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session
+        .forest_first_display
+        .observe_profile(forest_profile.as_ref());
+    let honey_profile = if view.schedule.honey_first_profile
+        != crate::honey_first_claim::HoneyProfileKind::Unsupported
+    {
+        super::honey_first_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
+    } else {
+        None
+    };
+    session.honey_first.observe_profile(honey_profile.as_ref());
+    if session.fruit_welfare.tracking() {
+        let fruit_profile = super::fruit_welfare_first_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .fruit_welfare
+            .observe_profile(fruit_profile.as_ref());
+    }
     let jar_quote_profile =
         if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {
             super::jar_quote_delivery::capture_profile(services).filter(|p| p.matches_view(&view))
@@ -55,6 +80,16 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .jar_quote
         .observe_profile(jar_quote_profile.as_ref());
+    if session.jar_free_wood.tracking() {
+        let wood_profile =
+            if view.schedule.jar_shop_default_read_only || view.schedule.jar_shop_default_closed {
+                super::jar_free_wood_delivery::capture_profile(services)
+                    .filter(|p| p.matches_view(&view))
+            } else {
+                None
+            };
+        session.jar_free_wood.observe_profile(wood_profile.as_ref());
+    }
     let miang_profile = if view.schedule.miang_refusal_profile
         != crate::miang_no_input_refusal::MiangRefusalProfile::Unsupported
     {
@@ -75,6 +110,13 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .knight_history
         .observe_profile(knight_profile.as_ref());
+    if session.epic_choice_refusal.tracking() {
+        let epic_profile = super::epic_choice_refusal_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .epic_choice_refusal
+            .observe_profile(epic_profile.as_ref());
+    }
     let elf_song_profile = if view.schedule.elf_song_default_profile
         != crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported
     {
@@ -86,6 +128,20 @@ pub(super) fn refresh(session: &mut Session, services: &Services) -> io::Result<
     session
         .elf_song_default
         .observe_profile(elf_song_profile.as_ref());
+    if session.flower_default.tracking() {
+        let flower_profile = super::flower_default_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .flower_default
+            .observe_profile(flower_profile.as_ref());
+    }
+    if session.airship_first_fleet.tracking() {
+        let airship_profile = super::airship_first_fleet_delivery::capture_profile(services)
+            .filter(|p| p.matches_view(&view));
+        session
+            .airship_first_fleet
+            .observe_profile(airship_profile.as_ref());
+    }
     if session.live_activity.observe(&view) {
         // Source FestivalSample is revision-scoped; never join intervals
         // across an operator switch, rollback or invalid profile.
@@ -678,6 +734,11 @@ pub(super) fn publish_jar_shop_default(
         let mut quote = std::mem::take(&mut session.jar_quote);
         super::jar_quote_delivery::after_closed_ready(&mut quote, observation, session, services);
         session.jar_quote = quote;
+        let mut wood = std::mem::take(&mut session.jar_free_wood);
+        let result =
+            super::jar_free_wood_delivery::observe_closed_ready(session, services, &mut wood);
+        session.jar_free_wood = wood;
+        result?;
         return Ok(());
     }
     if !schedule.jar_shop_default_read_only {
@@ -712,6 +773,11 @@ pub(super) fn publish_jar_shop_default(
         return Ok(());
     }
     let observation = super::jar_quote_delivery::before_panel(session, services);
+    let wood_observation = super::jar_free_wood_delivery::before_default_panel(
+        session,
+        services,
+        &session.jar_free_wood,
+    );
     writer.write_packet(
         MessageKey {
             class: 0,
@@ -726,6 +792,15 @@ pub(super) fn publish_jar_shop_default(
     let mut quote = std::mem::take(&mut session.jar_quote);
     super::jar_quote_delivery::after_panel(&mut quote, observation, &body, session, services);
     session.jar_quote = quote;
+    let mut wood = std::mem::take(&mut session.jar_free_wood);
+    super::jar_free_wood_delivery::after_default_panel(
+        &mut wood,
+        wood_observation,
+        &body,
+        session,
+        services,
+    );
+    session.jar_free_wood = wood;
     Ok(())
 }
 

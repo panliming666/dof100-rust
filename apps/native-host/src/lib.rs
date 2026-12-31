@@ -12,9 +12,15 @@ pub mod adventure_account;
 pub mod adventure_day;
 mod adventure_name;
 pub mod adventure_session;
+mod airship_first_fleet;
 pub mod amplify;
+#[cfg(test)]
+mod anton_flow_test;
+pub(crate) mod anton_maps;
+pub mod anton_wire;
 pub mod arad_catalog;
 mod arad_conquest_no_run_refusal;
+mod arad_gabriel_closed_refusal;
 pub mod arad_packets;
 pub mod arad_progress;
 pub mod arad_roster;
@@ -85,6 +91,7 @@ pub mod entry_dungeons;
 pub mod entry_selection;
 pub mod entry_static;
 pub(crate) mod epic_catalog;
+mod epic_choice_refusal;
 pub(crate) mod epic_liquid;
 mod equipment_repair;
 pub mod event_skill;
@@ -94,9 +101,13 @@ mod expert_machine;
 mod expert_production;
 mod expert_recipe;
 pub mod festival;
+mod flower_default_display;
 pub mod flower_panel;
+mod forest_first_display;
+mod forest_first_display_profile;
 pub mod forest_title_bead;
 mod forge_zero;
+mod fruit_welfare_first;
 pub mod game;
 #[cfg(test)]
 mod game_emblem_ordinary_proof;
@@ -117,13 +128,17 @@ mod game_texture_ordinary_proof;
 pub mod gold_contract_purchase;
 pub mod golden_growth_capsule;
 mod growth_gate_denial;
+mod growth_roster_designation;
+pub(crate) mod growth_welcome_first;
 pub mod guild;
 pub mod guild_packets;
+mod honey_first_claim;
 mod inherit_ordinary;
 pub(crate) mod instant_emotes;
 pub mod inventory;
 pub mod item_options_source_read;
 pub mod jar_contract;
+mod jar_free_wood;
 mod jar_progress_panel;
 mod jar_shop_display;
 mod jar_shop_quote_refusal;
@@ -320,13 +335,20 @@ mod watcher_balance;
 mod weekly_display;
 pub mod worn_inventory;
 
+mod pixel_boss_refusal;
+mod pixel_daily_side_claim;
+mod pixel_default_refusal;
 mod pixel_entry;
+mod pixel_free_shop_model;
+mod pixel_gear_point_refusal;
+mod pixel_jar_down_refusal;
 pub(crate) mod sale;
 pub(crate) mod temporary_relic_sale;
 pub mod weekly_attendance;
 mod weekly_mission_default;
 mod weekly_mission_default_lifecycle;
 mod weekly_mission_login;
+mod world_tree_closed_refusal;
 mod world_tree_login;
 
 pub(crate) mod terranium_sale;
@@ -344,5 +366,27 @@ pub(crate) mod title_return_query;
 
 pub mod myth_light_fd72;
 
+pub mod awakening_scene_room;
+pub mod awakening_trial_progress_observation;
 pub mod awakening_ticket;
 pub mod growth_equip_ticket;
+
+pub mod ordinary_stage_projection;
+pub mod stage_cap_account_view;
+
+mod stage_fame_observation;
+pub use stage_fame_observation::{ExistingNaturalCoatFame, observe_existing_natural_coat_fame};
+pub mod stage_launch_config;
+pub mod stage_resources;
+
+/// Local operator channel inventory validation only; no activation or authority.
+pub mod channel_inventory_preflight;
+
+/// Detached original ordinary clear calculations with the existing stage cap.
+pub mod ordinary_stage_clear_plan;
+
+#[cfg(test)]
+mod weekly_mission_cycle;
+
+/// Fixed public stage template basis observations only.
+pub mod stage_public_nonweapon_fame_basis;

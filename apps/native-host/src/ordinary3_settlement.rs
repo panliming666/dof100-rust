@@ -54,9 +54,76 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
 struct ClearCatalog {
     clear: Vec<ClearInput>,
 }
+// Dedicated fixed-source map10 content for the same ordinary C46 clear
+// calculation. This is not a live route or a current settlement proof.
+// Existing C46 owner/paid/terminal/receipt/card/CAS conditions are unchanged.
+fn base10_clear_catalog() -> Result<&'static ClearCatalog, StoreError> {
+    static DATA: OnceLock<Result<ClearCatalog, StoreError>> = OnceLock::new();
+    const CONTENT: &[u8] = include_bytes!("../resources/native-entry/sky-castle-base10-clear.json");
+    const EXISTING: &[u8] =
+        include_bytes!("../resources/native-entry/sky-castle-base10-resource.json");
+    DATA.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        if CONTENT.len() != 16812
+            || format!("{:x}", Sha256::digest(CONTENT))
+                != "0a27c2c88bb85d56edcf811e93afc3b743b05e592fd61dc80c03f513186fe2da"
+        {
+            return Err(invalid());
+        }
+        crate::sky_castle_base_resource::validate_sky_castle_base_source()?;
+        let original: Value = serde_json::from_slice(EXISTING).map_err(|_| invalid())?;
+        let source: Value = serde_json::from_slice(CONTENT).map_err(|_| invalid())?;
+        if source.as_object().map(|object| object.len()) != Some(5)
+            || source["Schema"] != 1
+            || source["SourceCommit"] != "fd72e69992bcdf9cf46257469944832420df8a28"
+            || source["Dungeon"] != 10
+            || source["Level"] != 20
+        {
+            return Err(invalid());
+        }
+        let bases = original["ClearExperience"].as_array().ok_or_else(invalid)?;
+        let rows = source["Clear"].as_array().ok_or_else(invalid)?;
+        if bases.len() != 5 || rows.len() != 5 {
+            return Err(invalid());
+        }
+        for (index, (row, base)) in rows.iter().zip(bases).enumerate() {
+            let base_value = base.as_u64().ok_or_else(invalid)?;
+            let basis = base_value.checked_mul(3).ok_or_else(invalid)?;
+            let adventure = row["Adventure"].as_array().ok_or_else(invalid)?;
+            if row.as_object().map(|object| object.len()) != Some(4)
+                || row["Difficulty"] != index
+                || row["Base"] != *base
+                || row["Basis"] != basis
+                || adventure.len() != 101
+            {
+                return Err(invalid());
+            }
+            for (level, award) in adventure.iter().enumerate() {
+                if award.as_object().map(|object| object.len()) != Some(2)
+                    || award["Level"] != level
+                    || !award["Experience"]
+                        .as_u64()
+                        .is_some_and(|amount| amount >= basis && amount <= u64::from(u32::MAX))
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        let data: ClearCatalog = serde_json::from_value(source).map_err(|_| invalid())?;
+        if data.clear.first().is_none_or(|row| row.basis != 50592) {
+            return Err(invalid());
+        }
+        Ok(data)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
 fn clear_inputs(dungeon: u32) -> Result<&'static [ClearInput], StoreError> {
     if dungeon == 3 {
         return Ok(&catalog()?.clear);
+    }
+    if dungeon == 10 {
+        return Ok(&base10_clear_catalog()?.clear);
     }
     let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
     static DATA: [OnceLock<Result<ClearCatalog, StoreError>>;
@@ -973,5 +1040,44 @@ mod ordinary_source_clear_matrix_tests {
             }
         }
         assert_eq!(total, 3_030);
+    }
+}
+
+#[cfg(test)]
+mod sky_castle_base_clear_content_tests {
+    use super::*;
+
+    #[test]
+    fn current_source_map10_shared_clear_inputs_match_every_original_vector() {
+        let source: Value = serde_json::from_slice(include_bytes!(
+            "../resources/native-entry/sky-castle-base10-clear.json"
+        ))
+        .unwrap();
+        let rows = source["Clear"].as_array().unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(clear_inputs(10).unwrap().len(), 5);
+        let mut vectors = 0;
+        for (difficulty, row) in rows.iter().enumerate() {
+            for (adventure_level, entry) in row["Adventure"].as_array().unwrap().iter().enumerate()
+            {
+                let result = clear_experience_for_dungeon(
+                    10,
+                    18,
+                    u8::try_from(difficulty).unwrap(),
+                    i32::try_from(adventure_level).unwrap(),
+                    ClearBoosts::default(),
+                )
+                .unwrap();
+                assert_eq!(u64::from(result.basis), row["Basis"].as_u64().unwrap());
+                assert_eq!(
+                    u64::from(result.experience),
+                    entry["Experience"].as_u64().unwrap()
+                );
+                assert!(!result.used_assault && !result.used_joann);
+                vectors += 1;
+            }
+        }
+        assert_eq!(vectors, 505);
+        assert!(!crate::ordinary_catalog::native_ordinary(10));
     }
 }

@@ -45,6 +45,10 @@ pub struct JourneySchedule {
     pub(crate) knight_history_profile: crate::knight_history_denial::KnightHistoryProfile,
     /// Isolated source 4180 default panel only, never generic visibility or entry.
     pub(crate) elf_song_default_profile: crate::elf_song_default_display::ElfSongDefaultProfile,
+    /// Isolated source 2370 default panel only, never generic visibility or claim.
+    pub(crate) flower_default_profile: crate::flower_default_display::FlowerDefaultProfile,
+    /// Isolated source 313 first-tier owner clock; never generic N108.
+    pub(crate) honey_first_profile: crate::honey_first_claim::HoneyProfileKind,
     /// Isolated original 4181 current default panel / ordinary wrong-town refusal only.
     /// Never participates in generic N108 or positive activity admission.
     pub(crate) jewel_refusal_profile: crate::jewel_wrong_town_refusal::JewelRefusalProfile,
@@ -175,6 +179,11 @@ impl JourneySchedule {
                     crate::elf_song_default_display::ElfSongDefaultProfile::from_snapshot(
                         &validated,
                     ),
+                flower_default_profile:
+                    crate::flower_default_display::FlowerDefaultProfile::from_snapshot(&validated),
+                honey_first_profile: crate::honey_first_claim::HoneyProfileKind::from_snapshot(
+                    &validated,
+                ),
                 jewel_refusal_profile:
                     crate::jewel_wrong_town_refusal::JewelRefusalProfile::from_snapshot(&validated),
                 world_tree_isolated_active: snapshot.master_enabled
@@ -294,6 +303,9 @@ impl JourneySchedule {
             knight_history_profile: crate::knight_history_denial::KnightHistoryProfile::Unsupported,
             elf_song_default_profile:
                 crate::elf_song_default_display::ElfSongDefaultProfile::Unsupported,
+            flower_default_profile:
+                crate::flower_default_display::FlowerDefaultProfile::Unsupported,
+            honey_first_profile: crate::honey_first_claim::HoneyProfileKind::Unsupported,
             jewel_refusal_profile:
                 crate::jewel_wrong_town_refusal::JewelRefusalProfile::Unsupported,
             portal_isolated_active: false,

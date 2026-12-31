@@ -201,6 +201,31 @@ pub(crate) fn pickup_route_supported(
     route_supported(snapshot, row, runtime, current_owner)
 }
 
+/// The original already-confirmed terminal death is a read-only replay,
+/// not another kill or permission to enter the completed story.
+pub(super) fn terminal_replay_supported(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    current_owner: bool,
+    actor: u32,
+) -> Result<bool, StoreError> {
+    if !current_owner || runtime.story3146_settled.is_some() || actor > u32::from(u16::MAX) {
+        return Ok(false);
+    }
+    let Some(terminal) = runtime.story3146_terminal.as_ref() else {
+        return Ok(false);
+    };
+    if !terminal.matches_current(snapshot, row, runtime, current_owner)? {
+        return Ok(false);
+    }
+    Ok(runtime
+        .killed_by_map
+        .get(&runtime.map_id)
+        .is_some_and(|dead| dead.contains(&actor))
+        && story3146_enemy_ids(runtime.map_id)?.contains(&actor))
+}
+
 /// The ordinary combat planner selects only an existing eligible enemy from
 /// the actual current loaded source room. Its verified event is still
 /// processed by the existing physical save / production random path.
@@ -945,6 +970,24 @@ mod scope_tests {
             .expect("detached projected source state");
         runtime.story3146_terminal = Some(witness);
         let witness = runtime.story3146_terminal.as_ref().unwrap();
+        // The existing detached terminal verifier is also required for a
+        // zero-loot duplicate, never a fresh opponent or foreign current role.
+        let actor = *runtime.killed_by_map[&layout.boss].iter().next().unwrap();
+        assert!(
+            terminal_replay_supported(&adopted, &projected_row, &runtime, true, actor).unwrap()
+        );
+        assert!(
+            !terminal_replay_supported(&adopted, &projected_row, &runtime, false, actor).unwrap()
+        );
+        assert!(
+            !terminal_replay_supported(&adopted, &projected_row, &runtime, true, u32::MAX).unwrap()
+        );
+        assert!(!terminal_replay_supported(&adopted, &projected_row, &runtime, true, 0).unwrap());
+        let mut silent = runtime.clone();
+        silent.story3146_terminal = None;
+        assert!(
+            !terminal_replay_supported(&adopted, &projected_row, &silent, true, actor).unwrap()
+        );
         assert!(
             witness
                 .matches_current(&adopted, &projected_row, &runtime, true)

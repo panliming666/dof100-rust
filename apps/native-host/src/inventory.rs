@@ -249,12 +249,13 @@ pub fn quickbar_updates(
             let mut body = vec![0, 1, 0];
             let template = item.clamp(0, i64::from(u32::MAX)) as u32;
             let mut attributes = [0; 143];
-            // Exact source-proven ordinary singleton only. This is not a
+            // The fixed known ordinary singletons include the source-verified
+            // starter and earned coats. This is not a
             // repair, a current durability read, or a movement/eligibility
             // check. Preserve this serializer's original Result on any
             // catalog lookup failure (the strict main bag already checks
             // its source catalog in both actual entry packet callers).
-            if item == 10401
+            if matches!(item, 10401 | 400080184 | 400080187)
                 && count == 1
                 && let Ok(maximum) = max_durability(template)
             {
@@ -456,6 +457,54 @@ mod synthetic_fixed_projection_defense_test {
         println!(
             "NATIVE_ORDINARY_QUICKBAR_DISPLAY_PASS templates=3 cases=3 rows=9 repair-max={maximum} aggregate={digest:016x} writes=0"
         );
+    }
+
+    #[test]
+    fn ordinary_known_coats_quickbar_default_does_not_replace_current_main_value() {
+        // Fixed #801 ordinary starter/earned coat templates and fd72
+        // RepairCatalog maximum=40. Detached display only: no real item,
+        // movement, stored wear or repair. The source bare UpdateItem14
+        // does not take the current durability dictionary.
+        let coats = [400080184u32, 400080187];
+        for coat in coats {
+            assert_eq!(crate::repair_catalog::max_durability(coat).unwrap(), 40);
+        }
+        for (first, second) in [(None, None), (Some(0), Some(17)), (Some(25), Some(100))] {
+            let mut snapshot = synthetic_snapshot();
+            snapshot.globals["AccountFixedMaterials"]["synthetic-owner"]["Counts"] =
+                json!(vec![0; 12]);
+            let mut state = json!({
+                "inventory_expansion_stage": 0,
+                "inventory": [[4,coats[1],1],[3,coats[0],1]]
+            });
+            if let (Some(first), Some(second)) = (first, second) {
+                state["durability"] = json!({"3":first,"4":second});
+            }
+            snapshot.characters[0].state_json = state.to_string();
+            let before = snapshot.clone();
+            let row = &snapshot.characters[0];
+            let quick = super::quickbar_updates(&snapshot, row, 0).unwrap();
+            let bag = super::main_bag_body(&snapshot, row, 0).unwrap();
+            assert_eq!(quick.len(), 2);
+            assert_eq!(bag.len(), 5 + 4 * 153);
+            assert_eq!(&bag[..5], &[0, 0, 0, 4, 0]);
+            for (index, coat) in coats.into_iter().enumerate() {
+                let mut expected = vec![0u8; 156];
+                expected[..3].copy_from_slice(&[0, 1, 0]);
+                expected[3..5].copy_from_slice(&(3 + index as u16).to_le_bytes());
+                expected[5..9].copy_from_slice(&coat.to_le_bytes());
+                expected[9..13].copy_from_slice(&1u32.to_le_bytes());
+                expected[14..16].copy_from_slice(&40u16.to_le_bytes());
+                assert_eq!(quick[index], expected);
+                let at = 5 + (index + 2) * 153;
+                let current = [first, second][index].unwrap_or(40).min(40) as u16;
+                expected[14..16].copy_from_slice(&current.to_le_bytes());
+                assert_eq!(&bag[at..at + 153], &expected[3..]);
+            }
+            assert_eq!(snapshot.characters, before.characters);
+            assert_eq!(snapshot.globals, before.globals);
+            assert_eq!(snapshot.revision, before.revision);
+        }
     }
 
     #[test]

@@ -1,0 +1,241 @@
+name: Native isolated natural Lv2 own prior-zero growth designation
+on:
+  push:
+    branches: ['hold/prd-a032-natural-lv2-native-20261231']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_growth_roster_designation.rs'
+      - 'apps/native-host/src/growth_roster_designation.rs'
+      - 'apps/native-host/src/growth_roster_prior_zero.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/growth_roster_designation.rs'
+      - 'apps/native-host/src/store/growth_roster_prior_zero.rs'
+      - 'apps/native-host/tests/growth_roster_natural_lv2_tcp.rs'
+      - '.github/workflows/rust-native-growth-natural-lv2.yml'
+permissions:
+  contents: read
+concurrency:
+  group: growth-natural-lv2-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD: a3b6424d318c96f2e597dfdcf192ccf0519abc95
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN: '52780790484'
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB: '163368867294'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_HEAD: 'f05f5cf25c6d6042e12330388f1461f5fc5df629'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_RUN: '52882392907'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_JOB: '163714047370'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_HEAD: 'ee6c852215e6d100ddbd96bd52ca6a5222da1bed'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_RUN: '52889186824'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_JOB: '163736752163'
+  A032_NATURAL_LV2_SOURCE_PROGRAM: 'd169b51ee62e9f1a60cf975a8b4f3eb3d7506bd3'
+jobs:
+  natural-lv2-own-designation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ee6c852215e6d100ddbd96bd52ca6a5222da1bed
+          path: .a032-natural-lv2-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight/Program.cs
+            tools/csharp-natural-3145-preflight/Oracle.csproj
+            .github/workflows/csharp-ordinary-job2-acceleration-confirm-source.yml
+          sparse-checkout-cone-mode: false
+      - name: Verify native head, prior source evidence and exact affected preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD" = a3b6424d318c96f2e597dfdcf192ccf0519abc95
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN" = 52780790484
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB" = 163368867294
+          # Original source #714 already verified/merged; this is native full exact designation.
+          # Pin its exact tested source oracle, project and workflow bytes in
+          # the current native ancestry; never rerun or import its outcome.
+          test "$(git rev-parse HEAD:tools/csharp-growth-prior-zero-oracle/Program.cs)" = 3a95c1050b6fb40595e75f27a56a7233ca8e98a8
+          test "$(git rev-parse HEAD:tools/csharp-growth-prior-zero-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-growth-prior-zero-source.yml)" = 350423226f01527c92478ecd581f18aaabea42a3
+          # Prior actual #738 and #760 independently verified; no rerun or imported state.
+          test "$JOB2_TUTORIAL_SOURCE_ACTUAL_HEAD" = f05f5cf25c6d6042e12330388f1461f5fc5df629
+          test "$JOB2_TUTORIAL_SOURCE_ACTUAL_RUN" = 52882392907
+          test "$JOB2_TUTORIAL_SOURCE_ACTUAL_JOB" = 163714047370
+          test "$A032_NATURAL_LV2_SOURCE_ACTUAL_HEAD" = ee6c852215e6d100ddbd96bd52ca6a5222da1bed
+          test "$A032_NATURAL_LV2_SOURCE_ACTUAL_RUN" = 52889186824
+          test "$A032_NATURAL_LV2_SOURCE_ACTUAL_JOB" = 163736752163
+          test "$A032_NATURAL_LV2_SOURCE_PROGRAM" = d169b51ee62e9f1a60cf975a8b4f3eb3d7506bd3
+          test "$(git -C .a032-natural-lv2-source-proof rev-parse HEAD)" = "$A032_NATURAL_LV2_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a032-natural-lv2-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = "$A032_NATURAL_LV2_SOURCE_PROGRAM"
+          test "$(git -C .a032-natural-lv2-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .a032-natural-lv2-source-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-acceleration-confirm-source.yml)" = 4fc6e88e6d14c5bbe9cf6ddfa8d97eb61202088a
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 2805d6f7edc42a6698fa7a5db593704d70c7ae92
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 34133882f162fc99ea8d574ca3edebe553a0551f
+          test "$(git rev-parse HEAD:apps/native-host/src/game_growth_roster_designation.rs)" = fa1f0b457c17cd2e2c38dd9783e7e3ee3e2c5cb3
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_roster_designation.rs)" = e848f9b3b127edb41b1afd1fcf71bbe14854b16f
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_roster_prior_zero.rs)" = 389847e52de8fd669245784851a8560d5831f1f4
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_roster_designation.rs)" = adc4660e15be46cc7c6cab7bada4a8d4c466f049
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_roster_prior_zero.rs)" = 155d16711d498b8a7add08eda9991a24a4c7ceda
+          test "$(git rev-parse HEAD:apps/native-host/tests/growth_roster_natural_lv2_tcp.rs)" = 610f7290fd2a27f437d10706f5bbddcba96f6974
+          test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_tutorial_native.rs)" = 41b4fbb01d00f0f61c376d7dfc60d748615cd43b
+          test "$(git rev-parse HEAD:apps/native-host/tests/growth_roster_prior_zero_tcp.rs)" = 5f454031addbc0d7d3405658f762671c13a354a5
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/a032-natural-lv2-preflight-XXXXXX")"
+          cleanup_preflight() {
+            local status=$?
+            trap - EXIT
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup_preflight EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'phase=growth-natural-lv2-toolchain pass=0 fail=1'; exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_growth_roster_designation.rs apps/native-host/src/growth_roster_designation.rs apps/native-host/src/growth_roster_prior_zero.rs apps/native-host/src/store.rs apps/native-host/src/store/growth_roster_designation.rs apps/native-host/src/store/growth_roster_prior_zero.rs apps/native-host/tests/growth_roster_natural_lv2_tcp.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test growth_roster_natural_lv2_tcp --test growth_roster_prior_zero_tcp --test growth_welcome_first_tcp --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -hoE 'error\[E[0-9]{4}\]|(growth_roster_designation|game_growth_roster_designation|game|lib|store)\.rs:[0-9]{1,5}' "$private/fmt.log" "$private/clippy.log" | sort -u | head -8 || true
+            echo 'phase=growth-natural-lv2-strict pass=0 fail=1'; exit 1
+          fi
+          target=growth_roster_designation::tests::observed_natural_lv2_business_subject_only
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact >"$private/pure.log" 2>&1; then
+            echo 'A032 natural Lv2 pure guard failed (private log withheld)'; exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          # Require exact discovery before attempting the independent actual fixture.
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_roster_natural_lv2_tcp --locked --offline -- --list > "$private/list.log" 2>&1
+          grep -Fxq 'actual_native_growth_roster_natural_lv2_designation: test' "$private/list.log"
+          grep -Fxq 'native_growth_roster_natural_lv2_name_preflight: test' "$private/list.log"
+          grep -Fxq '2 tests, 0 benchmarks' "$private/list.log"
+          # Real fixture name constructor only at preflight.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_roster_natural_lv2_tcp --locked --offline native_growth_roster_natural_lv2_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|growth_roster_natural_lv2_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=growth-natural-lv2-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_growth_roster_natural_lv2_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A032_NATURAL_LV2_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_designation=true'
+      - name: Actual native natural Lv2 current own fresh roster designation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Actual service-day boundary UTC 22:00, no simulated clock/day.
+          # Conservative ten-minute real window before SQL and actual test.
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+          }
+          same_day_window
+          label="growth-natural-lv2-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/a032-natural-lv2-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A032_NATURAL_LV2_NATIVE_DATABASE="dnf100_a032_natural_lv2_$suffix"
+          export A032_NATURAL_LV2_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A032_NATURAL_LV2_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A032_NATURAL_LV2_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A032_NATURAL_LV2_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A032_NATURAL_LV2_NATIVE_DATABASE" "$A032_NATURAL_LV2_NATIVE_OWNER" "$A032_NATURAL_LV2_NATIVE_PASSWORD" "$A032_NATURAL_LV2_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A032_NATURAL_LV2_NATIVE_DATABASE" "$A032_NATURAL_LV2_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Historical source test is metadata/pinned code only. Actual
+          # native independently establishes the closed-ready fresh roster
+          # prerequisite and actual source designation, no welcome or asset grant.
+          same_day_window
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_roster_natural_lv2_tcp --locked --offline actual_native_growth_roster_natural_lv2_designation -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(growth_roster_natural_lv2_tcp|growth_roster_designation|game_growth_roster_designation)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native actual natural Lv2 own designation failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A032_NATURAL_LV2_DESIGNATION_PASS actual_auth=2 natural_lv2=1 actual_same_day_adventure_login=1 prior_own_zero=1 own_designation=1 own_zero_unchanged=1 no_c4_welcome_confirmation_or_asset=true'
+          grep -Eq "^(test actual_native_growth_roster_natural_lv2_designation \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A032_NATURAL_LV2_NATIVE_OWNER A032_NATURAL_LV2_NATIVE_PASSWORD A032_NATURAL_LV2_NATIVE_MAC password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="growth-natural-lv2-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

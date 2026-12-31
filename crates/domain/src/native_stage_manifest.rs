@@ -5,6 +5,7 @@ use crate::{
     RogerRecipe, SERIA_SHOP, SeriaOffer,
     content_stage::{ContentAdmission, ContentRequirement, ContentStage, ProgressionPolicy},
     native_clear_quests, native_early_quest4873, native_early_story3145, native_hunts,
+    native_stage_ordinary_catalog::OrdinaryDungeonIdentity,
     native_story, native_story_full_clear, native_tutorial,
     raid_admission::RaidMode,
 };
@@ -24,6 +25,8 @@ pub enum StageContentKey {
         dungeon: u32,
         maze: u8,
     },
+    /// Exact ordinary route identity; not an admission or historical classification.
+    OrdinaryDungeon(OrdinaryDungeonIdentity),
     RaidFirstMap {
         mode: RaidMode,
         map: u32,
@@ -67,6 +70,7 @@ impl StageContentKey {
                     || native_story_full_clear::route(quest, dungeon, maze).is_some()
                     || native_early_story3145::route(quest, dungeon, maze).is_some()
             }
+            Self::OrdinaryDungeon(identity) => identity.source_facts().is_some(),
             Self::RaidFirstMap { mode, map } => mode.first_maps().contains(&map),
             Self::Hunt { quest, dungeon } => native_hunts::definition(quest).is_some_and(|d| {
                 d.source == native_hunts::HuntCreditSource::Ordinary

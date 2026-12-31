@@ -9,6 +9,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 
 // Original source only. Real already-ready generated ordinary owner uses the
 // original C1715 activity pulse after operator config change in disposable DB.
@@ -16,7 +17,8 @@ using System.Text.RegularExpressions;
 const BindingFlags Private=BindingFlags.Instance|BindingFlags.NonPublic;
 const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original Flower pulse invariant: "+stage);}
-Need(args.Length==1&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool dailyRefusalOnly=args.Length==2&&args[1]=="--daily-reward-refusal";
+Need((args.Length==1||dailyRefusalOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -26,6 +28,14 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("flower-progress-pulse-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
+if(dailyRefusalOnly){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    string root=Env("RUNNER_TEMP");var rootDir=new DirectoryInfo(root);var pd=new DirectoryInfo(dir);
+    Need(Path.IsPathFullyQualified(root)&&Path.GetFullPath(root)==root&&rootDir.Exists&&rootDir.LinkTarget==null&&
+        Path.IsPathFullyQualified(args[0])&&args[0]==dir&&pd.LinkTarget==null&&pd.Parent?.FullName==root&&
+        Regex.IsMatch(pd.Name,"^flower-progress-pulse-[A-Za-z0-9]{6}$")&&
+        File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute),"exact private daily refusal receipt directory");
+}
 var config=new AppConfig();CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
@@ -128,6 +138,7 @@ void Configure(bool enabled){
     var actual=updated.Events.Single(e=>e.Id==FlowerEvent);
     Need(updated.Revision==prior.Revision+1&&updated.MasterEnabled==enabled&&actual.Enabled==enabled&&
         actual.StartUtc==original.StartUtc&&actual.EndUtc==original.EndUtc&&updated.Events.Where(e=>e.Enabled).All(e=>e.Id==FlowerEvent),"original operator settings only");
+    if(dailyRefusalOnly)Need(actual.StartUtc==null&&actual.EndUtc==null&&updated.Events.Any(e=>e.Id==2403&&!e.Enabled)&&updated.Events.All(e=>e.Enabled==(enabled&&e.Id==FlowerEvent)),"exact isolated daily refusal profile");
     var now=DateTimeOffset.UtcNow;
     int day=(int)typeof(GameServer).GetMethod("FestivalDay",BindingFlags.Static|BindingFlags.NonPublic)!.Invoke(null,[now])!;
     Need(day==DateOnly.FromDateTime(now.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber&&day>0,"actual original wall-clock FestivalDay");
@@ -135,7 +146,82 @@ void Configure(bool enabled){
     Need(game.Activities.VisibleEventIds().Contains(FlowerEvent)==enabled,"original event visibility");
     Same(before,Capture());
 }
+// A057 only: real current ordinary newborn has no Flower daily fact,
+// and the controlled source operator has only 2370 active. Actual source
+// refusal is tested; no flower, recipient, reward, mailbox or progress
+// state is ever inserted, inferred from elsewhere or modified.
+int DayNow()=>DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+var dailyCases=new List<object>();
+byte[] DailyFeedback(string reason,byte mode){
+    Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    var text=Encoding.GetEncoding(54936).GetBytes(reason);
+    byte[] body=new byte[5+text.Length];body[0]=mode;
+    BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(1),checked((uint)text.Length));text.CopyTo(body,5);
+    return body;
+}
+void NoFlowerFact(JsonNode snapshot){
+    var doc=snapshot["Documents"]!.AsArray().SingleOrDefault(x=>x!["Key"]!.GetValue<string>()=="auction-mailbox");
+    if(doc==null)return;
+    var state=JsonNode.Parse(doc["Raw"]!.GetValue<string>())!;
+    Need(state["Mails"]!.AsArray().Count==0,"no source flower reward mail");
+    var book=state["Festivals"]?[owner];
+    if(book==null)return;
+    Need(book["FlowerCount"]!.GetValue<int>()==0&&book["FlowerDay"]!.GetValue<int>()==-1&&
+        JsonNode.DeepEquals(book["Flower03"],JsonNode.Parse("""{"Day":-1,"Proper":0,"Character":0,"Entry":0,"Paid":-1,"LastStart":0,"DailyRecipient":0,"BouquetRecipients":null}""")),
+        "actual persisted source flower default no daily/recipient/fact");
+}
+async Task RefuseDaily(Peer peer,string stage,bool active,int day){
+    Console.WriteLine("CSHARP_A057_FLOWER_DAILY_STAGE:"+stage);
+    var actor=Current();var selected=actor.Selected!;
+    Need(selected.AccountId==owner&&selected.Id==role.Id&&selected.Level==1&&selected.Job==2&&CharStore.GetGrowType(selected)==1&&
+        actor.Town==38&&actor.Area==1&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&DayNow()==day&&
+        game.Activities.VisibleEventIds().Contains(FlowerEvent)==active,"actual current ordinary owner level1 and source real day");
+    var before=Capture();NoFlowerFact(before);
+    byte[] request=new byte[4];BinaryPrimitives.WriteUInt32LittleEndian(request,FlowerEvent);
+    var frames=await peer.Exchange(681,request);
+    var replies=frames.Where(f=>Key(f,1,681)||Key(f,0,488)||Key(f,0,1198)).ToArray();
+    byte[] ack=new byte[47];BinaryPrimitives.WriteUInt16LittleEndian(ack.AsSpan(1),19);request.CopyTo(ack,3);
+    int off=active?1:0;
+    string reason=active?"赛丽亚的瑰丽花篮 · 请用 17 级以上的角色通关推荐地下城。":"赛丽亚的瑰丽花篮 · 活动未开启。";
+    Need(replies.Length==off+3&&replies.All(f=>f[15]==0)&&
+        Key(replies[off],0,488)&&replies[off].AsSpan(16).SequenceEqual(DailyFeedback(reason,2))&&
+        Key(replies[off+1],0,488)&&replies[off+1].AsSpan(16).SequenceEqual(DailyFeedback(reason,3))&&
+        Key(replies[off+2],1,681)&&replies[off+2].AsSpan(16).SequenceEqual(ack),"exact source daily refusal and own private feedback");
+    if(active)Need(Key(replies[0],0,1198)&&replies[0].AsSpan(16).SequenceEqual(ZeroPanel()),"actual source default zero flower daily eligibility refresh");
+    Need(!frames.Any(f=>f[0]==0&&Op(f) is 13 or 14 or 53 or 99),"no source reward asset or mail output");
+    var after=Capture();Same(before,after);NoFlowerFact(after);
+    Need(ReferenceEquals(Current(),actor)&&DayNow()==day,"actual same source owner/day and no write");
+    dailyCases.Add(new{Stage=stage,Active=active,Frames=replies.Select(f=>new{Kind=f[0],Op=Op(f),Length=f.Length-16,Sha256=Convert.ToHexString(SHA256.HashData(f.AsSpan(16))).ToLowerInvariant()}).ToArray()});
+}
+void WriteDailyReceipt(int day){
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    Need(dailyCases.Count==4&&DayNow()==day,"four exact source refusal cases same actual day");
+    byte[] data=JsonSerializer.SerializeToUtf8Bytes(new{Source=Pin,Native=Env("RUST_COMMIT"),Day=day,Opcode=681,Event=FlowerEvent,Cases=dailyCases});
+    Need(data.Length>0&&data.Length<=8192,"bounded source digest receipt only");
+    using var f=new FileStream(Path.Combine(dir,"flower-daily-refusal.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+    f.Write(data);
+}
 try{
+    if(dailyRefusalOnly){
+        Configure(false);int day=DayNow();
+        using(var first=await Authenticate("closed-auth")){
+            await SelectAndReady(first,"closed-entry");await Pulse(first,"closed-pulse",false,false);
+            var before=Capture();await RefuseDaily(first,"closed",false,day);
+            Configure(true);await Pulse(first,"enabled-pulse",true,true);
+            await RefuseDaily(first,"enabled-unqualified",true,day);
+            await RefuseDaily(first,"enabled-repeat",true,day);
+            Configure(false);await Pulse(first,"closed-again-pulse",false,true);
+            Same(before,Capture());await Exit(first);Same(before,Capture());
+        }
+        using(var fresh=await Authenticate("fresh-closed-auth")){
+            await SelectAndReady(fresh,"fresh-closed-entry");
+            var before=Capture();await RefuseDaily(fresh,"fresh-closed",false,day);
+            await Exit(fresh);Same(before,Capture());
+        }
+        Need(online.Count==0,"actual generated source owner retired");WriteDailyReceipt(day);
+        Console.WriteLine("CSHARP_A057_FLOWER_DAILY_REFUSAL_PASS real_auth=2 source_C681=4 closed=2 unqualified=2 no_daily_fact=true no_claim_flower_mail_reward=true no_player_write=true");
+        return;
+    }
     using(var peer=await Authenticate("closed-auth")){
         await SelectAndReady(peer,"closed-entry");
         await Pulse(peer,"closed-pulse",false,false);

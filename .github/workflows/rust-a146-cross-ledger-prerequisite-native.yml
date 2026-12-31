@@ -1,0 +1,235 @@
+name: Native isolated current own Pixel-Ship preselection prerequisite
+on:
+  push:
+    branches: ['hold/prd-a146-cross-ledger-prerequisite-native-20261230']
+    paths:
+      - 'apps/native-host/tests/pixel_ship_cross_ledger_prerequisite_tcp.rs'
+      - '.github/workflows/rust-a146-cross-ledger-prerequisite-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: pixel-cross-ledger-prereq-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A146_SOURCE_ACTUAL_HEAD: 71af318f53f581f1b1306e2231a40f4060e783bf
+  A146_SOURCE_ACTUAL_RUN: '52778466629'
+  A146_SOURCE_ACTUAL_JOB: '163360945374'
+  A146_NATIVE_PIXEL_PRIOR_HEAD: 29fb5845876fe3a562feb5d107dd2a4d445f373e
+  A146_NATIVE_PIXEL_PRIOR_RUN: '52765065160'
+  A146_NATIVE_PIXEL_PRIOR_JOB: '163315298133'
+  A146_NATIVE_FLEET_PRIOR_HEAD: 9eea9c78054603bb0ab46b38a28a4d5526a04ee2
+  A146_NATIVE_FLEET_PRIOR_RUN: '52757049280'
+  A146_NATIVE_FLEET_PRIOR_JOB: '163288033281'
+jobs:
+  native-pixel-ship-cross-ledger-prerequisite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100-rust
+          ref: 71af318f53f581f1b1306e2231a40f4060e783bf
+          path: .a146-source-proof
+          sparse-checkout: |
+            tools/csharp-pixel-ship-cross-ledger-source-oracle/Program.cs
+            tools/csharp-pixel-ship-cross-ledger-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a146-cross-ledger-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100-rust
+          ref: 29fb5845876fe3a562feb5d107dd2a4d445f373e
+          path: .a146-pixel-proof
+          sparse-checkout: |
+            apps/native-host/tests/pixel_daily_side_claim_tcp.rs
+            .github/workflows/rust-native-pixel-daily-side-claim.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100-rust
+          ref: 9eea9c78054603bb0ab46b38a28a4d5526a04ee2
+          path: .a146-fleet-proof
+          sparse-checkout: |
+            apps/native-host/tests/airship_first_fleet_login.rs
+            .github/workflows/rust-native-first-fleet-login.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify native head, prior source evidence and exact affected preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          # Exact three actual historical fixture scopes; code pins only.
+          # Never rerun or import the prior account, state, mail or RNG.
+          test "$A146_SOURCE_ACTUAL_HEAD" = 71af318f53f581f1b1306e2231a40f4060e783bf
+          test "$A146_SOURCE_ACTUAL_RUN" = 52778466629
+          test "$A146_SOURCE_ACTUAL_JOB" = 163360945374
+          test "$(git -C .a146-source-proof rev-parse HEAD)" = "$A146_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a146-source-proof rev-parse 'HEAD:tools/csharp-pixel-ship-cross-ledger-source-oracle/Program.cs')" = b842d1c0d1860576a10b46ed63556565d88987c1
+          test "$(git -C .a146-source-proof rev-parse 'HEAD:tools/csharp-pixel-ship-cross-ledger-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a146-source-proof rev-parse 'HEAD:.github/workflows/csharp-a146-cross-ledger-source.yml')" = b8aeea3c23e2285202348c19f3baab176f28a37a
+          test "$A146_NATIVE_PIXEL_PRIOR_HEAD" = 29fb5845876fe3a562feb5d107dd2a4d445f373e
+          test "$A146_NATIVE_PIXEL_PRIOR_RUN" = 52765065160
+          test "$A146_NATIVE_PIXEL_PRIOR_JOB" = 163315298133
+          test "$(git -C .a146-pixel-proof rev-parse HEAD)" = "$A146_NATIVE_PIXEL_PRIOR_HEAD"
+          test "$(git -C .a146-pixel-proof rev-parse 'HEAD:apps/native-host/tests/pixel_daily_side_claim_tcp.rs')" = 0621a6d8916885ffc2dc2ba210892902da346392
+          test "$(git -C .a146-pixel-proof rev-parse 'HEAD:.github/workflows/rust-native-pixel-daily-side-claim.yml')" = 8fe0fa3d2357933be159ffbe03e8618e9e90356e
+          test "$A146_NATIVE_FLEET_PRIOR_HEAD" = 9eea9c78054603bb0ab46b38a28a4d5526a04ee2
+          test "$A146_NATIVE_FLEET_PRIOR_RUN" = 52757049280
+          test "$A146_NATIVE_FLEET_PRIOR_JOB" = 163288033281
+          test "$(git -C .a146-fleet-proof rev-parse HEAD)" = "$A146_NATIVE_FLEET_PRIOR_HEAD"
+          test "$(git -C .a146-fleet-proof rev-parse 'HEAD:apps/native-host/tests/airship_first_fleet_login.rs')" = b7108b1b368360379bb9253f9ae035dbc3d31bf2
+          test "$(git -C .a146-fleet-proof rev-parse 'HEAD:.github/workflows/rust-native-first-fleet-login.yml')" = 50afb76ed19644b9c73f7398e541ed1d63382095
+          test "$(git rev-parse HEAD:apps/native-host/tests/pixel_ship_cross_ledger_prerequisite_tcp.rs)" = ba39b897e97b143a3d729d1cf6f92270b35e777a
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/a146-cross-ledger-prereq-preflight-XXXXXX")"
+          cleanup_preflight() {
+            local status=$?
+            trap - EXIT
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup_preflight EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'phase=pixel-cross-ledger-prereq-toolchain pass=0 fail=1'; exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/pixel_ship_cross_ledger_prerequisite_tcp.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test pixel_ship_cross_ledger_prerequisite_tcp --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -hoE 'error\[E[0-9]{4}\]|(pixel_ship_cross_ledger_prerequisite_tcp|pixel_daily_side_claim|game_pixel_entry|game|lib|store)\.rs:[0-9]{1,5}' "$private/fmt.log" "$private/clippy.log" | sort -u | head -8 || true
+            echo 'phase=pixel-cross-ledger-prereq-strict pass=0 fail=1'; exit 1
+          fi
+          # Only the real fixture name constructor; no SQL or actual claim.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_ship_cross_ledger_prerequisite_tcp --locked --offline native_pixel_ship_cross_ledger_prerequisite_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|pixel_ship_cross_ledger_prerequisite_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=pixel-cross-ledger-prereq-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_pixel_ship_cross_ledger_prerequisite_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A146_CROSS_LEDGER_PREREQUISITE_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_claim=true'
+      - name: Actual native current own Pixel claim and fresh roster before C4 only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Actual service-day boundary UTC 22:00, no simulated clock/day.
+          # Conservative ten-minute real window before SQL and actual test.
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+          }
+          same_day_window
+          label="pixel-cross-ledger-prereq-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/pixel-cross-ledger-prereq-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A146_PREREQ_NATIVE_DATABASE="dnf100_a146_cross_ledger_prereq_$suffix"
+          export A146_PREREQ_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A146_PREREQ_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A146_PREREQ_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A146_PREREQ_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A146_PREREQ_NATIVE_DATABASE" "$A146_PREREQ_NATIVE_OWNER" "$A146_PREREQ_NATIVE_PASSWORD" "$A146_PREREQ_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A146_PREREQ_NATIVE_DATABASE" "$A146_PREREQ_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$A146_PREREQ_NATIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Actual own A091/A144 only, then fresh C1/C8 with only2557 enabled.
+          # Stop before C4; no Fleet/Ship write, no new authority or new count.
+          same_day_window
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_ship_cross_ledger_prerequisite_tcp --locked --offline actual_native_own_pixel_ship_cross_ledger_prerequisite -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(pixel_ship_cross_ledger_prerequisite_tcp|pixel_daily_side_claim|game_pixel_entry)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native own Pixel-Ship preselection prerequisite failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A146_CROSS_LEDGER_PREREQUISITE_PASS original_source_run=52778466629 native_pixel_prior_run=52765065160 native_fleet_prior_run=52757049280 actual_auth=2 actual_pixel_entry=1 actual_pixel_claim=1 own_unclaimed_mail=1 virtual_coins=1000 fresh_roster_unchanged=1 no_fleet_c4_no_ship_claim=true'
+          grep -Eq "^(test actual_native_own_pixel_ship_cross_ledger_prerequisite \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A146_PREREQ_NATIVE_OWNER A146_PREREQ_NATIVE_PASSWORD A146_PREREQ_NATIVE_MAC password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="pixel-cross-ledger-prereq-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

@@ -42,7 +42,9 @@ fn checked(view: SelectionPacketView<'_>) -> Result<(), StoreError> {
     crate::town_entry::validate_ordinary_entry_character_with_switch(view.row)?;
     // Read-only packet getters do not consult the disabled pass ledger.
     // Actual C4 execution retains its separate trusted activity-policy guard.
-    crate::town_entry::retained_closed_pass_account(view.snapshot)?;
+    if crate::town_entry::retained_closed_pass_account(view.snapshot).is_err() {
+        crate::town_entry::growth_welcome_packet_account(view.snapshot, view.row)?;
+    }
     if view.row.account_id != view.snapshot.account.id
         || !view.snapshot.characters.iter().any(|row| row == view.row)
     {

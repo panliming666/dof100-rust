@@ -4,13 +4,36 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
 mod adventure_name;
+mod airship_first_fleet;
+pub(crate) mod anton86;
+pub(crate) use airship_first_fleet::formation_evidence::{
+    FormationEvidence, KnownFormation, KnownNavigation, KnownRumor, KnownTrade,
+};
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
+pub(crate) mod battlepass_first_page_evidence;
 mod entry;
+pub(crate) mod epic_choice_refusal;
+pub(crate) mod forest_display_evidence;
+mod fruit_welfare_first;
 mod growth_gate_denial;
+mod growth_roster_designation;
+mod growth_welcome_first;
+pub(crate) use growth_roster_designation::{
+    KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
+};
+pub(crate) use growth_welcome_first::{
+    KnownWelcomeFirst, Verified9501Settled, Verified9502Paid, Verified9502Settled,
+    Verified9503Paid, Verified9503Settled, Verified9507Paid, Verified9507Settled,
+    VerifiedAcceleration9501Entry, VerifiedLevel10Claim,
+};
+mod honey_first;
+mod jar_free_wood;
+pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};
+pub(crate) use jar_free_wood::WoodOwnerView;
 mod jar_quote;
 pub(crate) use jar_quote::JarQuoteOwnerView;
 pub(crate) mod jewel_refusal;
@@ -24,17 +47,34 @@ mod panda;
 mod rename;
 mod role_delete;
 pub(crate) use role_delete::DeleteRequest;
+mod pixel_daily_claim;
+pub(crate) use pixel_daily_claim::{DailyClaimRead, KnownDailyClaim};
+mod pixel_boss_refusal;
 mod pixel_entry;
+mod pixel_held_product;
+mod pixel_manual_recall_evidence;
+pub(crate) use pixel_manual_recall_evidence::{KnownTrip, TripEvidence};
+mod pixel_product_preview;
 mod role_order;
 mod roles;
 mod selection;
 mod session;
+mod stage_account_init;
+mod stage_initial_role_audit;
+mod stage_launch_realm;
+mod stage_realm_bootstrap;
+pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
+#[cfg(test)]
+mod stage_account_init_tests;
+#[cfg(test)]
+mod stage_migration_audit;
 mod validation;
 mod weekly_mission_login;
+mod world_tree_closed_refusal;
 mod world_tree_login;
 pub use arad::PreparedAradOverview;
 #[cfg(target_os = "linux")]
-pub use backup::PrivateBackupError;
+pub use backup::{PrivateBackupError, PrivateRestoreError};
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
 pub use local_gold_trade::{
@@ -141,15 +181,36 @@ impl NativeMysqlConfig {
 /// Actual cn100_* storage. It does not use synthetic adapter fixtures or fall back to memory.
 pub struct NativeMysqlStore {
     config: NativeMysqlConfig,
+    launch_config: crate::stage_launch_config::LaunchConfig,
 }
 impl NativeMysqlStore {
     fn connection(config: &NativeMysqlConfig) -> Result<Conn, StoreError> {
         Conn::new(config.options.clone()).map_err(|_| StoreError::Unavailable)
     }
+    /// Existing historical callers retain the exact original configuration.
     pub fn open(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        Self::open_with_launch_config(
+            config,
+            crate::stage_launch_config::LaunchConfig::historical(),
+        )
+    }
+
+    /// Keep the already parsed immutable local launch policy, without enabling
+    /// any route or account initialization. No database write is added here.
+    pub fn open_with_launch_config(
+        config: NativeMysqlConfig,
+        launch_config: crate::stage_launch_config::LaunchConfig,
+    ) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
         Self::require_schema(&mut connection)?;
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            launch_config,
+        })
+    }
+
+    pub fn launch_config(&self) -> &crate::stage_launch_config::LaunchConfig {
+        &self.launch_config
     }
     fn require_schema(connection: &mut Conn) -> Result<(), StoreError> {
         let version: Option<i32> = connection
@@ -176,6 +237,25 @@ impl NativeMysqlStore {
     }
     /// Explicit initialization is separate from open and accepts an empty selected schema only.
     pub fn initialize_empty(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        Self::initialize_empty_inner(config, None)
+    }
+
+    /// Explicit operator-only initialization candidate for a genuinely empty
+    /// selected schema. No command, registration, or startup caller.
+    pub fn initialize_empty_with_staged_realm(
+        config: NativeMysqlConfig,
+        launch: crate::stage_launch_config::LaunchConfig,
+    ) -> Result<Self, StoreError> {
+        // Reject historical mode before connecting or creating any objects.
+        crate::stage_launch_config::continuity::expected_new_realm(&launch)
+            .map_err(|_| StoreError::InvalidConfig)?;
+        Self::initialize_empty_inner(config, Some(launch))
+    }
+
+    fn initialize_empty_inner(
+        config: NativeMysqlConfig,
+        launch: Option<crate::stage_launch_config::LaunchConfig>,
+    ) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
         // Tables includes views; also refuse any visible routine or event in
         // this exact selected schema. Do not inspect other schemas or contents.
@@ -201,8 +281,14 @@ impl NativeMysqlStore {
             .map_err(|_| StoreError::Unavailable)?;
         tx.query_drop("INSERT INTO cn100_world VALUES (1,0,'{}')")
             .map_err(|_| StoreError::Unavailable)?;
+        if let Some(launch) = launch.as_ref() {
+            stage_realm_bootstrap::insert_new_realm_pair(&mut tx, launch)?;
+        }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
-        Self::open(config)
+        match launch {
+            Some(launch) => Self::open_with_launch_config(config, launch),
+            None => Self::open(config),
+        }
     }
     pub fn world_revision(&self) -> Result<i64, StoreError> {
         let mut connection = Self::connection(&self.config)?;
@@ -314,6 +400,21 @@ impl AccountRepository for NativeMysqlStore {
         hash: &str,
         now_seconds: i64,
     ) -> Result<bool, StoreError> {
+        // Existing live path remains historical, exactly as before.
+        self.create_account_inner(account, hash, now_seconds, None)
+    }
+}
+
+impl NativeMysqlStore {
+    // No live staged caller. Only the future separately reviewed local
+    // startup wiring or private isolated test may supply validated config.
+    fn create_account_inner(
+        &self,
+        account: &str,
+        hash: &str,
+        now_seconds: i64,
+        stage: Option<&crate::stage_launch_config::LaunchConfig>,
+    ) -> Result<bool, StoreError> {
         if account.is_empty()
             || account.len() > 30
             || !account.bytes().all(|b| (b'!'..=b'~').contains(&b))
@@ -341,6 +442,11 @@ impl AccountRepository for NativeMysqlStore {
         if existing.is_some() {
             return Ok(false);
         }
+        // An explicit reviewed mode is validated against persisted realm
+        // and exact own absent stage key before any original writes.
+        let staged = stage
+            .map(|config| stage_account_init::prepare(&mut tx, config, account, revision))
+            .transpose()?;
         let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
         let mut globals: Value =
             serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
@@ -381,6 +487,7 @@ impl AccountRepository for NativeMysqlStore {
         let ordinal: Option<i32> = tx
             .query_first("SELECT COALESCE(MAX(ordinal_value),-1)+1 FROM cn100_accounts")
             .map_err(|_| StoreError::Unavailable)?;
+        let ordinal = ordinal.ok_or(StoreError::InvalidRecord)?;
         let record = AccountRecord {
             id: account.to_owned(),
             created: now_seconds,
@@ -388,10 +495,29 @@ impl AccountRepository for NativeMysqlStore {
             other: BTreeMap::new(),
         };
         let snapshot = serde_json::to_string(&record).map_err(|_| StoreError::InvalidRecord)?;
-        tx.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)", params! {"id"=>account,"ordinal"=>ordinal.ok_or(StoreError::InvalidRecord)?,"snapshot"=>snapshot}).map_err(|_| StoreError::Unavailable)?;
+        tx.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)", params! {"id"=>account,"ordinal"=>ordinal,"snapshot"=>snapshot}).map_err(|_| StoreError::Unavailable)?;
+        let inserted_rows = tx.affected_rows();
         tx.exec_drop("UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old", params! {"next"=>next,"old"=>revision,"globals"=>globals.to_string()}).map_err(|_| StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(StoreError::RevisionConflict);
+        }
+        if let (Some(config), Some(prepared)) = (stage, staged) {
+            if let Err(error) = stage_account_init::complete(
+                &mut tx,
+                config,
+                prepared,
+                inserted_rows,
+                ordinal,
+                now_seconds,
+                next,
+            ) {
+                // Stage doc and the original owner/world writes are one
+                // transaction. No retry on an uncertain outcome.
+                return match tx.rollback() {
+                    Ok(()) => Err(error),
+                    Err(_) => Err(StoreError::CommitOutcomeUnknown),
+                };
+            }
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
         Ok(true)
@@ -405,3 +531,5 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE cn100_characters(character_id INT NOT NULL PRIMARY KEY,account_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,slot_value INT NOT NULL,character_name VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,ordinal_value INT NOT NULL,snapshot_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,UNIQUE KEY account_slot(account_id,slot_value),CONSTRAINT cn100_character_owner FOREIGN KEY(account_id) REFERENCES cn100_accounts(account_id),CHECK(character_id BETWEEN 1 AND 65535),CHECK(JSON_VALID(snapshot_json))) ENGINE=InnoDB",
     "CREATE TABLE cn100_documents(document_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,revision BIGINT NOT NULL,payload LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(JSON_VALID(payload))) ENGINE=InnoDB",
 ];
+
+pub(crate) use growth_welcome_first::Verified9503Reward;

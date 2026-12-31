@@ -30,6 +30,7 @@ use dof100_domain::FatigueDay;
 use dof100_domain::native_encoded_name::{
     VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
 };
+use serde_json::Value;
 use std::{collections::BTreeSet, sync::OnceLock};
 
 pub struct EntryPacket {
@@ -393,6 +394,86 @@ pub fn retained_closed_pass_account(snapshot: &NativeAccountSnapshot) -> Result<
     }
     Ok(())
 }
+/// Exact read-only ordinary packet getter shape. Never establishes selection authority.
+pub(crate) fn growth_welcome_packet_account(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<(), StoreError> {
+    let owner = &row.account_id;
+    let state = row.state()?;
+    if owner.is_empty()
+        || snapshot.account.id != *owner
+        || snapshot.characters.as_slice() != std::slice::from_ref(row)
+        || row.id == 0
+        || row.slot != 0
+        || !crate::growth_welcome_first::welcome_role(row)
+        || row.job != 2
+        || state.get("grow_type").and_then(Value::as_u64) != Some(1)
+        || state.get("blade_song").is_some()
+        || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
+    {
+        return Err(invalid());
+    }
+    for key in ["DevilServices", "BattlePass", "RubyChests"] {
+        if snapshot
+            .globals
+            .get(key)
+            .and_then(|v| v.get(owner))
+            .is_some_and(|v| !v.is_null())
+        {
+            return Err(invalid());
+        }
+    }
+    let blade = snapshot
+        .globals
+        .get("BladeSong")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let saved = blade
+        .get(owner)
+        .filter(|_| blade.len() == 1)
+        .ok_or_else(invalid)?;
+    let registered = saved
+        .get("RegisteredAt")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+        .ok_or_else(invalid)?;
+    let revision = saved
+        .get("Revision")
+        .and_then(Value::as_i64)
+        .ok_or_else(invalid)?;
+    if crate::growth_welcome_first::admission::expected_registration_for_row(
+        row, registered, revision,
+    )
+    .as_ref()
+        != Some(saved)
+    {
+        return Err(invalid());
+    }
+    let cera = snapshot
+        .globals
+        .get("AccountCera")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let adv = snapshot
+        .globals
+        .get("AdventureAccounts")
+        .and_then(Value::as_object)
+        .ok_or_else(invalid)?;
+    let own_adv = adv
+        .get(owner)
+        .filter(|_| adv.len() == 1)
+        .ok_or_else(invalid)?;
+    let day = crate::journey::service_day(registered)?;
+    if cera.len() != 1
+        || cera.get(owner).and_then(Value::as_i64) != Some(0)
+        || own_adv.get("LoginDay").and_then(Value::as_i64) != Some(i64::from(day))
+        || own_adv.get("LoginDays").and_then(Value::as_i64) != Some(1)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}
 fn fresh_reward_counts() -> Result<Vec<u8>, StoreError> {
     let original = include_bytes!("../resources/native-entry/ExitOp1734.bin");
     let mut rows = original[1..]
@@ -618,7 +699,9 @@ fn guild_packets(
     let (legacy_room, account_options_due) = flags;
     validate_ordinary_entry_character(row)?;
     if source_getters {
-        retained_closed_pass_account(snapshot)?;
+        if retained_closed_pass_account(snapshot).is_err() {
+            growth_welcome_packet_account(snapshot, row)?;
+        }
     } else {
         pristine_account(snapshot)?;
     }

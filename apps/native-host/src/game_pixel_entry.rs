@@ -2,8 +2,17 @@
 //! No building, sale, trip, claim or reward route.
 //! A094 permits only the first natural visitor after actual own entry;
 //! later guest-dependent actions remain conservatively blocked.
+#[path = "game_pixel_daily_claim.rs"]
+pub(crate) mod daily_claim;
+#[path = "game_pixel_decoration.rs"]
+pub(crate) mod decoration_delivery;
+#[path = "game_pixel_default_refusal.rs"]
+mod default_refusal_delivery;
 #[path = "game_pixel_dispatch.rs"]
 pub(crate) mod dispatch_delivery;
+pub(crate) use dispatch_delivery::{
+    ProductCommitProposal, ProductFingerprint, ProductSqlPrior, TripWrite,
+};
 #[path = "pixel_market_observed.rs"]
 mod first_market;
 
@@ -130,17 +139,44 @@ pub(super) struct State {
     fresh_auth: Option<dispatch_delivery::FreshConnection>,
     first_dispatch: Option<dispatch_delivery::FirstEntry>,
     fresh_shown: Option<dispatch_delivery::FreshShown>,
+    manual_entry_tick: Option<i64>,
+    manual_fresh_auth: bool,
+    manual_selection_attempt: bool,
+    manual_fresh_selection: bool,
+    manual_live: Option<dispatch_delivery::manual_recall_delivery::PublishedLiveTrip>,
+    manual_fresh: Option<dispatch_delivery::manual_recall_delivery::FreshTripShown>,
+    // Only actual known free placement plus published source N1940/ACK.
+    placed_live: Option<dispatch_delivery::free_shop::PlacedLive>,
+    product_account:
+        Option<dispatch_delivery::free_shop::product_commit::ProductAccountObservation>,
+    produced_live: Option<dispatch_delivery::free_shop::product_commit::ProducedLive>,
+    // A092/A093 read-only fresh proof is separate from dispatch authority.
+    default_refusal: default_refusal_delivery::RefusalState,
+    default_refusal_selection: Option<default_refusal_delivery::PendingFresh>,
+    decoration: decoration_delivery::DecorationState,
+    // Actual one-use first A091 publication, separate from other Pixel paths.
+    daily_claim: Option<daily_claim::DailyClaimWitness>,
 }
 impl State {
     pub(super) fn completed_selection(&mut self, id: u16, captured: Option<ExactProfile>) {
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
         let fresh_auth = self.fresh_auth.take();
+        let manual_fresh_selection =
+            self.manual_fresh_auth && self.manual_selection_attempt && fresh_auth.is_some();
         let auth_observed = self.auth_observed;
+        let mut default_refusal = std::mem::take(&mut self.default_refusal);
+        let default_refusal_selection = default_refusal.completed_selection();
+        let mut decoration = std::mem::take(&mut self.decoration);
+        decoration.completed_selection();
         *self = Self::default();
+        self.default_refusal = default_refusal;
+        self.default_refusal_selection = default_refusal_selection;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
         self.fresh_auth = fresh_auth;
+        self.manual_fresh_selection = manual_fresh_selection;
+        self.decoration = decoration;
         self.market_selection = Some(id);
         self.pending = captured.map(|p| (id, p));
     }
@@ -150,11 +186,50 @@ impl State {
         let mut first_market = std::mem::take(&mut self.first_market);
         first_market.clear_confirmed_view();
         let auth_observed = self.auth_observed;
+        let mut default_refusal = std::mem::take(&mut self.default_refusal);
+        default_refusal.retire();
+        let mut decoration = std::mem::take(&mut self.decoration);
+        decoration.retire();
         *self = Self::default();
+        self.default_refusal = default_refusal;
         self.first_market = first_market;
         self.auth_observed = auth_observed;
+        self.decoration = decoration;
     }
     fn observe(&mut self, profile: Option<&ExactProfile>) {
+        self.default_refusal.observe_profile(profile);
+        self.decoration.observe_profile(profile);
+        if self
+            .daily_claim
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.daily_claim = None;
+        }
+        if self
+            .placed_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.placed_live = None;
+        }
+        if self
+            .product_account
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.product_account = None;
+        }
+        if self
+            .produced_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.produced_live = None;
+        }
+        if profile.is_none() {
+            self.default_refusal_selection = None;
+        }
         if self
             .first_dispatch
             .as_ref()
@@ -168,6 +243,23 @@ impl State {
             .is_some_and(|prior| !prior.matches_observed(profile))
         {
             self.fresh_shown = None;
+        }
+        if self
+            .manual_live
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.manual_live = None;
+        }
+        if self
+            .manual_fresh
+            .as_ref()
+            .is_some_and(|prior| !prior.matches_observed(profile))
+        {
+            self.manual_fresh = None;
+        }
+        if self.first_dispatch.is_none() && self.manual_live.is_none() {
+            self.manual_entry_tick = None;
         }
         if self
             .pending
@@ -219,11 +311,31 @@ pub(super) fn observe_profile(state: &mut State, observed: Option<&ExactProfile>
 
 // Actual successful C1 after existing one-use login and ACK. Repeated C1,
 // C4 or C7 can never mint a new fresh connection marker.
-pub(super) fn observe_authenticated(session: &Session, state: &mut State) {
+pub(super) fn observe_authenticated(session: &Session, state: &mut State, manual_exact_auth: bool) {
     if !state.auth_observed {
         state.auth_observed = true;
         state.fresh_auth = dispatch_delivery::capture_new_auth(session);
+        state.manual_fresh_auth = manual_exact_auth && state.fresh_auth.is_some();
+        state.default_refusal.authenticated(session);
+        state.decoration.observe_authenticated(session);
     }
+}
+pub(super) fn observe_manual_selection_attempt(state: &mut State, exact: bool) {
+    state.manual_selection_attempt = exact;
+}
+pub(super) fn manual_recall_exact_request(body: &[u8]) -> bool {
+    dispatch_delivery::manual_recall_delivery::exact_action(body)
+}
+pub(super) fn try_manual_recall(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::manual_recall_delivery::try_manual_recall(
+        writer, session, services, state, body,
+    )
 }
 pub(super) fn apply_dispatch(
     writer: &mut SharedWriter,
@@ -231,8 +343,149 @@ pub(super) fn apply_dispatch(
     services: &Services,
     state: &mut State,
     request: &[u8],
+    manual_exact_dispatch: bool,
 ) -> io::Result<()> {
-    dispatch_delivery::apply_dispatch(writer, session, services, state, request)
+    dispatch_delivery::apply_dispatch(
+        writer,
+        session,
+        services,
+        state,
+        request,
+        manual_exact_dispatch,
+    )
+}
+
+pub(super) fn try_decoration(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    let mut decoration = std::mem::take(&mut state.decoration);
+    let result =
+        decoration_delivery::try_action(writer, session, services, state, &mut decoration, request);
+    state.decoration = decoration;
+    result
+}
+
+pub(super) fn observe_daily_owner(session: &mut Session, services: &Services) {
+    daily_claim::observe_current_owner(session, services);
+}
+
+pub(super) fn try_daily_claim(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    daily_claim::try_claim(writer, session, services, state, body)
+}
+
+pub(super) fn try_free_shop(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    let had_placed = state.placed_live.is_some();
+    let mut placed = state.placed_live.take();
+    let result = dispatch_delivery::free_shop::apply_free_shop(
+        writer,
+        session,
+        services,
+        state,
+        &mut placed,
+        body,
+    );
+    state.placed_live = placed;
+    // Only a new actual known source placement plus both emitted packets.
+    // Duplicate denial or later archive/selection cannot recapture proof.
+    if !had_placed && state.placed_live.is_some() && result.as_ref().is_ok_and(|handled| *handled) {
+        state.product_account =
+            dispatch_delivery::free_shop::product_commit::remember_after_actual_placement(
+                session, services, state,
+            )
+            .ok()
+            .flatten();
+    } else if state.placed_live.is_none() {
+        state.product_account = None;
+    }
+    result
+}
+
+pub(super) fn try_held_product(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    body: &[u8],
+) -> io::Result<bool> {
+    if crate::pixel_free_shop_model::insufficient_product_request(body) {
+        return dispatch_delivery::free_shop::product_commit::refuse_insufficient(
+            writer, session, services, state, body,
+        );
+    }
+    if !crate::pixel_free_shop_model::product_body_matches(body) {
+        return Ok(false);
+    }
+    let Some(account) = state.product_account.take() else {
+        return Ok(false);
+    };
+    dispatch_delivery::free_shop::product_commit::apply_held_product(
+        writer, session, services, state, account, body,
+    )
+}
+
+pub(super) fn try_boss_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::boss_refusal::try_boss_refusal(writer, session, services, state, body)
+}
+
+pub(super) fn try_jar_down_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    dispatch_delivery::jar_down_refusal::try_jar_down_refusal(
+        writer, session, services, state, body,
+    )
+}
+
+pub(super) fn try_gear_point_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    default_refusal_delivery::try_gear_point_refusal(writer, session, services, state, body)
+}
+
+pub(super) fn try_default_refusal(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    body: &[u8],
+) -> io::Result<bool> {
+    default_refusal_delivery::try_refusal(
+        writer,
+        session,
+        services,
+        state,
+        &state.default_refusal,
+        body,
+    )
 }
 
 fn now_seconds(services: &Services) -> io::Result<i64> {
@@ -458,6 +711,10 @@ pub(crate) fn exact_current_archive(
             .is_some_and(|day| {
                 pixel_entry::exact_entered_archive(raw, day)
                     || pixel_entry::dispatch::exact_relogin_archive(raw, day, row.id)
+                    || pixel_entry::manual_recall::exact_trip_archive(raw, day, row.id)
+                    || pixel_entry::decoration::exact_reselect_image(raw, day)
+                    || pixel_entry::free_shop::exact_placed_archive(raw, day)
+                    || crate::pixel_free_shop_model::exact_product_archive(raw, day)
             })
 }
 fn cache_equal(saved: &JourneyDocument, shared: &Option<JourneyDocument>) -> bool {
@@ -563,8 +820,20 @@ pub(super) fn publish_selection(
 ) -> io::Result<()> {
     let actual_completed = state.market_selection.is_some();
     observe_market_selection(session, services, state);
+    let manual_fresh_selection =
+        actual_completed && std::mem::take(&mut state.manual_fresh_selection);
     let fresh_auth = if actual_completed {
         state.fresh_auth.take()
+    } else {
+        None
+    };
+    let default_refusal_fresh = if actual_completed {
+        state.default_refusal_selection.take()
+    } else {
+        None
+    };
+    let decoration_fresh = if actual_completed {
+        state.decoration.take_fresh()
     } else {
         None
     };
@@ -603,6 +872,47 @@ pub(super) fn publish_selection(
         state.closed_selection = Some((identity, initial));
         return Ok(());
     }
+    // A093 fresh exact produced-only V3 is a read-only source display.
+    if let Some(fresh) = fresh_auth.as_ref()
+        && dispatch_delivery::free_shop::product_commit::publish_fresh_product_view(
+            writer,
+            session,
+            services,
+            fresh,
+            dispatch_delivery::free_shop::product_commit::FreshProductSelection {
+                captured: &initial,
+                identity: &identity,
+                row: &row,
+                snapshot: &snapshot,
+            },
+        )?
+    {
+        state.active_selection = Some(identity);
+        return Ok(());
+    }
+    // Source #664 exact placed-only Version2 is only a fresh own read.
+    // Consume the genuine first-C4 marker already taken above; this never
+    // creates a new ready/entry/dispatch/production or visitor capability.
+    if let Some(fresh) = fresh_auth.as_ref()
+        && dispatch_delivery::free_shop::publish_fresh_placed_view(
+            writer, session, services, fresh, id, &initial,
+        )?
+    {
+        state.active_selection = Some(identity);
+        return Ok(());
+    }
+    // A096 exact fresh repeated-active V3 or retained returned V4 only.
+    // Borrow the actual one-use fresh marker before the existing A095 path.
+    if manual_fresh_selection && let Some(fresh) = fresh_auth.as_ref() {
+        let (handled, shown) = dispatch_delivery::manual_recall_delivery::publish_fresh_trip(
+            writer, session, services, state, fresh, id, &initial,
+        )?;
+        if handled {
+            state.active_selection = Some(identity);
+            state.manual_fresh = shown;
+            return Ok(());
+        }
+    }
     // Active trip archive can only create next-entry proof from a genuine
     // fresh auth/first C4 read publication. Same-connection reselect never
     // mints this cutoff or new write authority.
@@ -614,6 +924,22 @@ pub(super) fn publish_selection(
         state.active_selection = Some(identity);
         state.fresh_shown = Some(shown);
         return Ok(());
+    }
+    if let Some(auth) = decoration_fresh {
+        let mut decoration = std::mem::take(&mut state.decoration);
+        let result = decoration_delivery::publish_fresh(
+            writer,
+            session,
+            services,
+            state,
+            &mut decoration,
+            auth,
+            (id, &initial),
+        );
+        state.decoration = decoration;
+        if result? {
+            return Ok(());
+        }
     }
     let shared = services
         .auction
@@ -666,6 +992,23 @@ pub(super) fn publish_selection(
         return Ok(());
     }
     panel(writer, &body)?;
+    // Actual canonical owned N1940 only; optional refusal observation
+    // never changes ordinary C4 success or existing Pixel authority.
+    if let Some(fresh) = default_refusal_fresh {
+        let _ = default_refusal_delivery::remember_fresh_default_view(
+            &mut state.default_refusal,
+            fresh,
+            session,
+            services,
+            default_refusal_delivery::PublishedDefaultView {
+                profile: &initial,
+                identity: &identity,
+                snapshot: &snapshot,
+                document: &saved,
+                body: &body,
+            },
+        );
+    }
     state.active_selection = Some(identity);
     Ok(())
 }
@@ -677,6 +1020,7 @@ pub(super) fn publish_ready(
     session: &mut Session,
     services: &Services,
     state: &mut State,
+    manual_exact_ready: bool,
 ) -> io::Result<bool> {
     let Some(initial) = profile(services)? else {
         state.observe(None);
@@ -759,6 +1103,10 @@ pub(super) fn publish_ready(
         state.visitor_due_unverified = true;
     }
     if state.active_seen {
+        let mut decoration = std::mem::take(&mut state.decoration);
+        let result = decoration_delivery::mark_ready(session, services, state, &mut decoration);
+        state.decoration = decoration;
+        result?;
         // Actual C1715 has now completed real ready. A source fresh C4
         // projection alone never permits next ordinary entry.
         if let Some(shown) = state.fresh_shown.as_mut()
@@ -766,6 +1114,21 @@ pub(super) fn publish_ready(
         {
             state.fresh_shown = None;
         }
+        // Only actual existing C1715-ready can confirm the separate A096
+        // fresh V3 read-only projection. Returned4 never becomes ready.
+        if let Some(mut shown) = state.manual_fresh.take() {
+            if manual_exact_ready && shown.observe_actual_ready(session, services, state) {
+                state.manual_fresh = Some(shown);
+            }
+        }
+        // This existing actual C1715 ready path alone may confirm the
+        // source-verified fresh read-only default refusal observation.
+        let _ = default_refusal_delivery::observe_actual_ready(
+            &mut state.default_refusal,
+            session,
+            services,
+            manual_exact_ready,
+        );
         if state.visitor_due_unverified {
             let mut market = std::mem::take(&mut state.first_market);
             let result = market.tick_first_actual_ready(writer, session, services, state);
@@ -776,6 +1139,14 @@ pub(super) fn publish_ready(
     }
     state.active_seen = true;
     if state.visitor_due_unverified {
+        return Ok(true);
+    }
+    // A144 exact same-day claimed archive only on actual closed-ready reopen.
+    if closed
+        && daily_claim::publish_claimed_reopen(
+            writer, session, services, state, &initial, &identity,
+        )?
+    {
         return Ok(true);
     }
     let shared = services
@@ -992,10 +1363,15 @@ pub(super) fn apply_entry(
     services: &Services,
     state: &mut State,
     body: &[u8],
+    manual_exact_entry: bool,
 ) -> io::Result<()> {
     if dispatch_delivery::apply_projected_entry(writer, session, services, state, body)? {
         return Ok(());
     }
+    let entry_tick = manual_exact_entry
+        .then(|| services.clock.monotonic_millis().ok())
+        .flatten()
+        .filter(|tick| *tick >= 0);
     let outcome = commit_current_entry(session, services, state, body)?;
     let packets = match outcome {
         EntryOutcome::Silent => return Ok(()),
@@ -1058,6 +1434,18 @@ pub(super) fn apply_entry(
                 )?;
             }
             state.first_dispatch = dispatch_delivery::remember_published_first_entry(&committed);
+            state.manual_entry_tick = state.first_dispatch.as_ref().and(entry_tick);
+            let mut decoration = std::mem::take(&mut state.decoration);
+            let result =
+                decoration_delivery::remember_published_first(&mut decoration, state, &committed);
+            state.decoration = decoration;
+            result?;
+            // Optional observation cannot change the already completed A091 reply.
+            state.daily_claim = daily_claim::remember_after_published_first_entry(
+                &committed, session, services, state,
+            )
+            .ok()
+            .flatten();
             return Ok(());
         }
     };

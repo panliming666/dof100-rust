@@ -1,0 +1,218 @@
+name: Native natural 3147 ordinary first visit
+
+on:
+  push:
+    branches: ['hold/prd-natural-3147-first-visit']
+    paths:
+      - 'tools/csharp-natural-3145-preflight/Program.cs'
+      - 'tools/csharp-natural-3145-preflight/Natural3147FirstVisit.cs'
+      - 'apps/native-host/tests/natural_3147_first_visit.rs'
+      - '.github/workflows/rust-native-natural-3147-first-visit.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: natural-3147-first-visit-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  source-native-normal-first-visit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Exact source and native focused build
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          fail() { printf '%s\n' "NATURAL_3147_FIRST_PREFLIGHT_FAIL stage=$1"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT" || fail rust-head
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT" || fail source-head
+          readonly src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          check_blob() { test "$(git hash-object -- "$2")" = "$1" || fail "$3"; }
+          check_blob de4cea8fa043b27da61222537c6a95024a78d05a "$src/GameServer.cs" source-combat
+          check_blob 1d730f8bf5ca2879e2069c15e69ad8b34e86fbfe "$src/EpicQuests.cs" source-objectives
+          check_blob 82cf776e6c3d38c541da93a1646d755bd481e50b "$src/StoryFullClear.cs" source-full-clear
+          check_blob 93698f8a48c97dc82c6f6252b29f4448b17e4b25 "$src/GameServer.QuestObjects.cs" source-object
+          check_blob 230ff5aa0f08c1a4ad69becf8e06b5045ea22034 "$src/QuestObjects.Pvf.cs" source-object-catalog
+          check_blob d9817701d5641789828b9bd7653712318070288c "$src/CharStore.QuestCompletion.cs" source-quest
+          check_blob f6f25f6d8531043d5238991c0c240b94e4ba2476 "$src/GameServer.StoryCards.cs" source-card
+          check_blob e6d43ae1b26e020cb5b0e312c74bdda2bc0ca4b4 "$src/GameServer.StorySettlement.cs" source-settlement
+          check_blob e184ba1d6ecb331aea3b97c583264d05bb008d99 "$src/QuestRewards.cs" source-reward
+          check_blob 4dedd8123891b01720a86eb464bfce81cffe6690 "$src/quest-rewards.json.gz" source-reward-catalog
+          check_blob e01c7165f7f24d1c8dfa713afa3998e18251dc4c "$src/GameServer.SirocoQuestChain.cs" source-story
+          check_blob dc9d839474025f6e1ba04986c0215c1ce7ea3185 "$src/Packets.cs" source-packets
+          check_blob 6e610a271266187d03a488b20fa6a59389164621 "$src/Wire.cs" source-wire
+          check_blob cbdf11a915b911fea922af7688554620ee3f4e8f "$src/FreshRoot.csproj" source-project
+          check_blob b10023d6d422fc48194af61235ebedf6c684d844 tools/csharp-natural-3145-preflight/Program.cs program
+          check_blob 1253a4b841f1af754c1c2f0e7de9a993b4c9ca8a tools/csharp-natural-3145-preflight/NaturalTobyAfterPending.cs source-toby
+          check_blob 0b6a3998752ee86ef126423a27a389449325741e tools/csharp-natural-3145-preflight/Natural3146MapStep.cs source-map-step
+          check_blob 7c675df6e42d2e7e5d6ce7e83d29245294cb4bad tools/csharp-natural-3145-preflight/Natural3146ParentHandIn.cs source-parent
+          check_blob d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0 tools/csharp-natural-3145-preflight/Oracle.csproj oracle
+          check_blob e413a02157f95e2bda8a0781189508a345b9ce90 tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs source-scene-prior
+          check_blob c474894ae9651cc4fd92d4c9174712062146930e tools/csharp-natural-3145-preflight/Natural4873HandIn.cs source-meeting-prior
+          check_blob 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9 tools/csharp-natural-3145-preflight/Natural3145HandIn.cs source-story-prior
+          check_blob c74e22448f73654fd25f9c947aaee113d3ed9cad apps/native-host/tests/natural_3145_precondition.rs native-prior
+          check_blob 623bb78f9555d7a167ff03e468d0673bbe334544 apps/native-host/tests/natural_3145_story.rs native-story
+          check_blob 8fdb465b679fbcd7bd7540382fbca343f2f5607f apps/native-host/tests/natural_3145_hand_in.rs native-handin
+          check_blob ea24c521afc9eb6c26e53c8caf8e0e959819a662 apps/native-host/tests/natural_3146_entry.rs native-scene
+          check_blob 143c5999709d6bf2944e041e1a973a50e8b75dcd apps/native-host/tests/support/story3145_ground.rs native-ground
+          check_blob fbb3d5b979b95df1ad2a3aa20ffeb4a78d7d59c2 apps/native-host/tests/support/private_quest_isolation.rs native-private-prior
+          check_blob ea63af268723f16139827a74ec431d7b575802f6 apps/native-host/src/ordinary3_object.rs native-existing-object
+          check_blob 1a76ab6702d84db2a418a838a38ac21a1b74c046 apps/native-host/src/store/session.rs native-existing-store
+          check_blob f7ca36fef32ac9e12fcf34f57fb67c0c0e57deab apps/native-host/tests/natural_3146_toby.rs native-toby
+          check_blob ab7521036425c70f3c27533695bf134bfd66ef22 apps/native-host/src/story3146_combat.rs native-combat
+          check_blob 304828cf17119bcc124f2e0144ae67c00e2c961b apps/native-host/src/ordinary3_combat.rs native-existing-replay
+          check_blob ba44f342f6c03539e0f67a6e9efd1241964bc40a apps/native-host/src/story3146_map_step.rs native-map-completion
+          check_blob 82252d3e9a9856545e44053bafdf87590ad30eae apps/native-host/src/ordinary3_session.rs native-session
+          check_blob 1abc6e3f11278821818352d8ee54e0a74a3b8f3f apps/native-host/tests/natural_3146_map_step.rs native-map-step
+          check_blob c40ea9d86c16bdf3f3f1753f16dcce0359c4178a apps/native-host/src/story3146_archive.rs native-archive
+          check_blob 4bc86cb76d1fee871283a86b8813de063137f2be apps/native-host/src/story3145_settlement.rs native-settlement
+          check_blob 447a08335fbb41e408d673f818b4843fe51cf6d0 apps/native-host/src/story3145_exit.rs native-story-exit
+          check_blob 85f599c0017bd2ee66e136c63f9065c7a2a42fb6 apps/native-host/src/quest_complete.rs native-parent-handin
+          check_blob 33e3ba951629ffe59762ad8d8985d4d48d5ac009 apps/native-host/src/quest_accept.rs native-next-accept
+          check_blob 7959514e5bebb4a9b623a96a1a0b48f3220a64e6 apps/native-host/tests/natural_3146_parent_hand_in.rs native-parent
+          check_blob 299ef540892d72c83465b1edd55a06790d9828e8 tools/csharp-natural-3145-preflight/Natural3147FirstVisit.cs source-first-visit
+          check_blob 00efbdf71768a14526e9e289cd8d60c9827906f3 apps/native-host/src/story3147_entry.rs native-existing-first-entry
+          check_blob e50c00552f5906fc3ce6a7ed318f5f04ca757bb1 apps/native-host/src/story3147_room.rs native-existing-first-room
+          check_blob d25a90c7ebe02e310816e662a67d8474a3d04a57 apps/native-host/tests/natural_3147_first_visit.rs native-first-visit
+          temp_root="$(realpath -e -- "$RUNNER_TEMP")" || fail temp-root
+          private="$(mktemp -d -- "$temp_root/natural-first-build.XXXXXXXX")" || fail temp-create
+          readonly private
+          readonly log="$private/build.log"
+          cleanup() { rm -f -- "$log" "$private/global.json"; rmdir -- "$private"; }
+          trap cleanup EXIT
+          printf '%s\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' >"$private/global.json"
+          test "$(cd -- "$private" && dotnet --version)" = 10.0.405 || fail dotnet-sdk
+          failed() {
+            printf '%s\n' "NATURAL_3147_FIRST_PREFLIGHT_FAIL stage=$1"
+            grep -oE 'error\[E[0-9]+\]|error [A-Z]+[0-9]+|test result: FAILED' "$log" | sort -u | head -20 || true
+            exit 1
+          }
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy >"$log" 2>&1; then failed rust-toolchain; fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/natural_3147_first_visit.rs >"$log" 2>&1; then failed rust-format; fi
+          if ! cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml >"$log" 2>&1; then failed rust-fetch; fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3147_first_visit -- -D warnings >"$log" 2>&1; then failed rust-clippy; fi
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3147_first_visit -- --list >"$log" 2>&1; then failed rust-list; fi
+          test "$(grep -Fxc 'actual_source_natural_3147_first_visit: test' "$log")" = 1 || failed rust-name
+          if ! (cd -- "$private" && dotnet build "$GITHUB_WORKSPACE/tools/csharp-natural-3145-preflight/Oracle.csproj" -c Release "-p:CSharpSourceRoot=$src") >"$log" 2>&1; then failed source-build; fi
+          printf '%s\n' 'NATURAL_3147_FIRST_PREFLIGHT_PASS'
+
+      - name: Actual isolated fixed original and native normal scene
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          temp_root="$(realpath -e -- "$RUNNER_TEMP")"
+          evidence="$(mktemp -d -- "$temp_root/natural-first.XXXXXXXX")"
+          readonly evidence
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-first-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          db_password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          owner="natural_$(openssl rand -hex 4)"
+          login_secret="$(openssl rand -hex 24)"
+          mac="$(openssl rand -hex 6)"
+          for value in "$root_password" "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            if [[ -n "$cid" ]]; then
+              if [[ "$(docker inspect --format '{{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$label" ]]; then
+                docker rm -f "$cid" >/dev/null 2>&1 || status=1
+              else
+                status=1
+              fi
+            fi
+            rm -rf -- "$evidence" || status=1
+            unset MYSQL_ROOT_PASSWORD CN100_MYSQL_CONNECTION NATURAL_PREFLIGHT_SQL_USER NATURAL_PREFLIGHT_SQL_PASSWORD NATURAL_PREFLIGHT_OWNER NATURAL_PREFLIGHT_LOGIN_SECRET NATURAL_PREFLIGHT_MAC NATURAL_PREFLIGHT_RUST_DATABASE NATURAL_PREFLIGHT_SOURCE_JSON
+            printf 'NATURAL_3147_FIRST_RUN phase=%s exit=%d\n' "$phase" "$status"
+            exit "$status"
+          }
+          trap cleanup EXIT
+          [[ "$db_user" =~ ^cn100_audit_[0-9a-f]{12}$ && "$owner" =~ ^natural_[0-9a-f]{8}$ && "$db_password" =~ ^[0-9a-f]{48}$ ]]
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          suffix="$GITHUB_RUN_ID$GITHUB_RUN_ATTEMPT"
+          [[ "$suffix" =~ ^[0-9]+$ ]]
+          source_db="dnf100_natural_source_$suffix"
+          rust_db="dnf100_natural_rust_$suffix"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >"$evidence/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+          export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
+          unset MYSQL_ROOT_PASSWORD root_password
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          phase=source-normal-first-visit
+          source_status=0
+          dotnet "$GITHUB_WORKSPACE/tools/csharp-natural-3145-preflight/bin/Release/net10.0/CN100.FullFeatureRegression.dll" "$NATURAL_PREFLIGHT_SOURCE_JSON" --story-toby-natural3147-first-compare >"$evidence/source.log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_NATURAL_3147_FIRST_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true|CSHARP_NATURAL_3147_FIRST_OBSERVED reason=(parent-threshold|ordinary-prereq) no_entry=true' "$evidence/source.log" || true
+          test "$source_status" = 0
+          ! grep -q '^CSHARP_NATURAL_3147_FIRST_FAIL ' "$evidence/source.log"
+          test "$(grep -Ec '^CSHARP_NATURAL_3147_FIRST_(PASS|OBSERVED) ' "$evidence/source.log")" = 1
+          if grep -qxE 'CSHARP_NATURAL_3147_FIRST_OBSERVED reason=(parent-threshold|ordinary-prereq) no_entry=true' "$evidence/source.log"; then
+            ! grep -qxF 'CSHARP_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true' "$evidence/source.log"
+            test -s "$NATURAL_PREFLIGHT_SOURCE_JSON" && test ! -L "$NATURAL_PREFLIGHT_SOURCE_JSON"
+            phase=complete-observed-no-native
+            exit 0
+          fi
+          grep -qxF 'CSHARP_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true' "$evidence/source.log"
+          test -s "$NATURAL_PREFLIGHT_SOURCE_JSON" && test ! -L "$NATURAL_PREFLIGHT_SOURCE_JSON"
+          unset CN100_MYSQL_CONNECTION
+          phase=native-normal-first-visit
+          rust_status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3147_first_visit actual_source_natural_3147_first_visit -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
+          grep -Ex 'NATURAL_3146_MAP_DIAG stage=(prefix-begin|prefix-pass|summary-pass|source-cases|terminal-counts)( expected-count=-?[0-9]{1,8} actual-count=-?[0-9]{1,8})?|NATURAL_3146_MAP_DIAG case=[0-9]{1,2}( kind=(kill|repeat|door|load))? stage=(begin|before-projection|signals|map-view|after-projection|archive-assets|wear-view|commit-delta|global-change|terminal-order|zero-write|case-pass)( expected-count=-?[0-9]{1,8} actual-count=-?[0-9]{1,8})?|NATURAL_3146_MAP_DIAG_PANIC file=(map-step|toby|entry|hand-in|story|precondition|ground-helper|isolation-helper|other|unknown) line=[0-9]{1,6}|NATURAL_3145_PREFLIGHT_PHASE [a-z0-9-]{1,80}|NATURAL_3145_(PREFLIGHT|STORY|HAND_IN)_CASE [a-z0-9-]{1,80}|NATURAL_3146_ENTRY_CASE [a-z0-9-]{1,80}|NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1|NATIVE_NATURAL_3146_MAP_STEP_PASS rooms=5 enemies=34 map_step=1 clear=1 duplicates_zero=2 no_parent_complete=true no_settlement_publish=true|NATIVE_NATURAL_3146_PARENT_PASS settled=1 card=1 handin=1 duplicates_zero=3 reselect=1 next_accepted=1 no_next_entry=true|NATIVE_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 16 || true
+          test "$rust_status" = 0
+          grep -qxF 'NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1' "$evidence/native.log"
+          grep -qxF 'NATIVE_NATURAL_3146_MAP_STEP_PASS rooms=5 enemies=34 map_step=1 clear=1 duplicates_zero=2 no_parent_complete=true no_settlement_publish=true' "$evidence/native.log"
+          grep -qxF 'NATIVE_NATURAL_3146_PARENT_PASS settled=1 card=1 handin=1 duplicates_zero=3 reselect=1 next_accepted=1 no_next_entry=true' "$evidence/native.log"
+          grep -qxF 'NATIVE_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true' "$evidence/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
+          phase=complete

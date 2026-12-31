@@ -73,9 +73,107 @@ struct BaseCatalog {
     ordinary: Vec<Ordinary3Cell>,
     maps: Vec<Map>,
 }
+// Separate content registration for the dedicated ordinary Sky Castle route.
+// This is the actual shared room-body loader, not a native_ordinary admission
+// registration. The existing C45 selected/current-owner/game route checks
+// remain unchanged until the original dedicated source gate is implemented.
+fn base10_catalog() -> Result<&'static BaseCatalog, StoreError> {
+    static DATA: OnceLock<Result<BaseCatalog, StoreError>> = OnceLock::new();
+    const CONTENT: &[u8] =
+        include_bytes!("../resources/native-entry/sky-castle-base10-content.json");
+    const EXISTING: &[u8] =
+        include_bytes!("../resources/native-entry/sky-castle-base10-resource.json");
+    const PIN: &str = "fd72e69992bcdf9cf46257469944832420df8a28";
+    const HASH: &str = "866cf20a4ecea11d5def974febcecffcbdfa3849fcf16933580ebfda5a267442";
+    DATA.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        if CONTENT.len() != 10023 || format!("{:x}", Sha256::digest(CONTENT)) != HASH {
+            return Err(invalid());
+        }
+        crate::sky_castle_base_resource::validate_sky_castle_base_source()?;
+        let original: Value = serde_json::from_slice(EXISTING).map_err(|_| invalid())?;
+        let content: Value = serde_json::from_slice(CONTENT).map_err(|_| invalid())?;
+        let field_count = content.as_object().map(|v| v.len());
+        if field_count != Some(9)
+            || content["Schema"] != 1
+            || content["SourceCommit"] != PIN
+            || content["Dungeon"] != 10
+            || content["Level"] != 20
+            || content["FirstMap"] != original["FirstMap"]
+            || content["ClearExperience"] != original["ClearExperience"]
+        {
+            return Err(invalid());
+        }
+        let info = STANDARD
+            .decode(content["Body28"].as_str().ok_or_else(invalid)?)
+            .map_err(|_| invalid())?;
+        if info.len() < 10
+            || info[..4] != 10u32.to_le_bytes()
+            || info[4] != 0
+            || info[7..10] != [1, 2, 0]
+        {
+            return Err(invalid());
+        }
+        let frozen = original["Rooms"].as_array().ok_or_else(invalid)?;
+        let maps = content["Maps"].as_array().ok_or_else(invalid)?;
+        let cells = content["Ordinary"].as_array().ok_or_else(invalid)?;
+        if frozen.len() != 8 || maps.len() != 8 || cells.len() != 8 {
+            return Err(invalid());
+        }
+        for ((raw, cell), room) in maps.iter().zip(cells).zip(frozen) {
+            let known = &room["Cell"];
+            if raw["Map"] != known["Map"]
+                || raw["Actors"] != known["Actors"]
+                || raw["RoomMonsterCount"] != known["EnemyCount"]
+                || raw["BossRoom"] != known["BossRoom"]
+                || cell["Id"] != known["Map"]
+                || cell["X"] != known["X"]
+                || cell["Y"] != known["Y"]
+                || cell["Layer"] != false
+            {
+                return Err(invalid());
+            }
+            let bytes = STANDARD
+                .decode(raw["Body29"].as_str().ok_or_else(invalid)?)
+                .map_err(|_| invalid())?;
+            let actors = raw["Actors"].as_array().ok_or_else(invalid)?;
+            if bytes.len() != 23 + 22 * actors.len()
+                || bytes[13] != 1
+                || cell["X"] != bytes[0]
+                || cell["Y"] != bytes[1]
+                || usize::from(bytes[18]) != actors.len()
+                || raw["Map"]
+                    != u32::from_le_bytes(bytes[14..18].try_into().map_err(|_| invalid())?)
+                || bytes[3..7] != 523124044u32.to_le_bytes()
+            {
+                return Err(invalid());
+            }
+            for (actor, row) in actors
+                .iter()
+                .zip(bytes[19..bytes.len() - 4].chunks_exact(22))
+            {
+                if actor["Id"] != u16::from_le_bytes([row[6], row[7]])
+                    || actor["Code"]
+                        != u32::from_le_bytes(row[8..12].try_into().map_err(|_| invalid())?)
+                    || actor["Level"] != row[12]
+                    || actor["Kind"] != row[13]
+                {
+                    return Err(invalid());
+                }
+            }
+        }
+        serde_json::from_value(content).map_err(|_| invalid())
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 fn base_catalog(dungeon: u32) -> Result<(&'static [Ordinary3Cell], &'static [Map]), StoreError> {
     if dungeon == 3 {
         let data = catalog()?;
+        return Ok((&data.ordinary, &data.maps));
+    }
+    if dungeon == 10 {
+        let data = base10_catalog()?;
         return Ok((&data.ordinary, &data.maps));
     }
     let (index, route) = crate::ordinary_catalog::additional(dungeon).ok_or_else(invalid)?;
@@ -677,5 +775,55 @@ mod pure_visit_preflight {
             CASES.len(),
             COUNTS.len()
         );
+    }
+}
+
+#[cfg(test)]
+mod sky_castle_base_content_tests {
+    use super::*;
+
+    #[test]
+    fn current_source_map10_shared_room_filter_preserves_original_rows() {
+        let (cells, maps) = base_catalog(10).unwrap();
+        assert_eq!(cells.len(), 8);
+        assert_eq!(maps.len(), 8);
+        let expected = [4, 7, 11, 8, 6, 12, 20, 10];
+        let mut total = 0usize;
+        for ((cell, map), count) in cells.iter().zip(maps).zip(expected) {
+            assert_eq!(cell.id, map.map);
+            assert_eq!(map.actors.len(), count);
+            let full = STANDARD.decode(&map.body29).unwrap();
+            assert_eq!(filtered(10, map.map, None).unwrap(), full);
+            let ids: Vec<_> = map.actors.iter().map(|actor| actor.id).collect();
+            for killed in [
+                BTreeSet::from([ids[0]]),
+                BTreeSet::from([*ids.last().unwrap()]),
+                ids.iter().copied().collect(),
+            ] {
+                let filtered = filtered(10, map.map, Some(&killed)).unwrap();
+                assert_eq!(usize::from(filtered[18]), count - killed.len());
+                let remaining: Vec<_> = ids
+                    .iter()
+                    .copied()
+                    .filter(|id| !killed.contains(id))
+                    .collect();
+                assert_eq!(filtered.len(), 23 + 22 * remaining.len());
+                assert_eq!(filtered[..18], full[..18]);
+                assert_eq!(filtered[filtered.len() - 4..], full[full.len() - 4..]);
+                for (id, actual) in remaining
+                    .iter()
+                    .zip(filtered[19..filtered.len() - 4].chunks_exact(22))
+                {
+                    let index = ids.iter().position(|known| known == id).unwrap();
+                    assert_eq!(actual, &full[19 + 22 * index..19 + 22 * (index + 1)]);
+                }
+            }
+            total += count;
+        }
+        assert_eq!(total, 78);
+        assert!(filtered(10, 58600, None).is_err());
+        assert!(filtered(10, 57879, None).is_err());
+        // Content lookup is not a registration in the existing live gate.
+        assert!(!crate::ordinary_catalog::native_ordinary(10));
     }
 }

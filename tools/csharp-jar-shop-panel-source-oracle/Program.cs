@@ -2,6 +2,7 @@ using FreshRoot;
 using MySqlConnector;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -19,7 +20,8 @@ const string Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 void Need(bool ok,string stage){if(!ok)throw new InvalidOperationException("Original Danjin jar shop display invariant: "+stage);}
 bool revisionOnly=args.Length==2&&args[1]=="--revision-only";
 bool quoteOnly=args.Length==2&&args[1]=="--stale-paid-quote";
-Need((args.Length==1||revisionOnly||quoteOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
+bool epicChoiceOnly=args.Length==2&&args[1]=="--epic-choice-refusal";
+Need((args.Length==1||revisionOnly||quoteOnly||epicChoiceOnly)&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==Pin,"exact source/private directory");
 Need(Regex.IsMatch(Environment.GetEnvironmentVariable("RUST_COMMIT")??"","^[0-9a-f]{40}$"),"exact native reference");
 string Env(string key)=>Environment.GetEnvironmentVariable(key)??throw new InvalidOperationException("Generated fixture required");
 string connection=Env("CN100_MYSQL_CONNECTION"),dbUser=Env("RUST_AUTH_TEST_USER");
@@ -29,7 +31,7 @@ var owner=Env("CN100_TEST_GAME_OWNER");var password=Env("CN100_TEST_GAME_PASSWOR
 Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-9a-f]{48}$")&&Regex.IsMatch(mac,"^[0-9a-f]{12}$"),"generated original owner");
 var dir=Path.GetFullPath(args[0]);
 Need(Directory.Exists(dir)&&Path.GetFileName(dir).StartsWith("jar-shop-panel-")&&!Directory.Exists(Path.Combine(dir,"world")),"private new fixture directory");
-if(quoteOnly){
+if(quoteOnly||epicChoiceOnly){
     if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
     string runner=Env("RUNNER_TEMP");
     Need(Path.IsPathFullyQualified(runner)&&Directory.Exists(runner),"actual absolute private runner root");
@@ -57,9 +59,9 @@ var pending=new AuthPending();var authHost=new AuthHttpHost(store,log,pending);u
 var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
 var game=new GameServer(config,store,log,pending);
 var initial=game.Activities.Read();
-const ushort Event=615;
+ushort Event=epicChoiceOnly?(ushort)2636:(ushort)615;
 Need(!initial.MasterEnabled&&!initial.Events.Single(e=>e.Id==Event).Enabled&&!game.Activities.VisibleEventIds().Contains(Event),"original factory activity closed");
-Need(FestivalRules.Jars.Select(j=>j.Id).SequenceEqual(new[]{1,2,3,4})&&FestivalRules.Jars.Select(j=>j.Coins).SequenceEqual(new[]{5,2,3,4})&&FestivalRules.FreeWood==1,"fixed original four source pools and prices");
+if(!epicChoiceOnly)Need(FestivalRules.Jars.Select(j=>j.Id).SequenceEqual(new[]{1,2,3,4})&&FestivalRules.Jars.Select(j=>j.Coins).SequenceEqual(new[]{5,2,3,4})&&FestivalRules.FreeWood==1,"fixed original four source pools and prices");
 var gameLoop=game.RunAsync(listener,stop.Token);
 var online=(ConcurrentDictionary<int,GameSession>)typeof(GameServer).GetField("_online",Private)!.GetValue(game)!;
 static ushort Op(byte[] f)=>BinaryPrimitives.ReadUInt16LittleEndian(f.AsSpan(1));
@@ -105,12 +107,12 @@ ActivityControl.Snapshot Configure(bool open){
     // preserved. Historical modes restore initial settings on close.
     // A074 keeps every other raw flag explicitly off even when master is closed,
     // exactly matching the independently isolated native test profile.
-    var changes=open||quoteOnly?prior.Events.Select(e=>e with{Enabled=open&&e.Id==Event}).ToArray():initial.Events;
+    var changes=open||quoteOnly||epicChoiceOnly?prior.Events.Select(e=>e with{Enabled=open&&e.Id==Event}).ToArray():initial.Events;
     var next=game.Activities.Update(prior.Revision,open,changes);
     var now=next.Events.Single(e=>e.Id==Event);
     Need(next.Revision==prior.Revision+1&&next.MasterEnabled==open&&now.Enabled==open&&now.StartUtc==jar.StartUtc&&now.EndUtc==jar.EndUtc,"actual original operator settings");
-    if(open)Need(next.Events.Where(e=>e.Enabled).All(e=>e.Id==Event),"only original 615 enabled");
-    if(quoteOnly)Need(next.Events.Any(e=>e.Id==2403&&!e.Enabled)&&next.Events.All(e=>e.Enabled==(open&&e.Id==Event)),"exact isolated source paid-quote raw flags");
+    if(open)Need(next.Events.Where(e=>e.Enabled).All(e=>e.Id==Event),"only original selected activity enabled");
+    if(quoteOnly||epicChoiceOnly)Need(next.Events.Any(e=>e.Id==2403&&!e.Enabled)&&next.Events.All(e=>e.Enabled==(open&&e.Id==Event)),"exact isolated source paid-quote raw flags");
     Need(game.Activities.VisibleEventIds().Contains(Event)==open,"actual source visibility");
     Same(before,Capture());return next;
 }
@@ -182,7 +184,90 @@ void WriteQuoteReceipt(int day){
     using var f=new FileStream(Path.Combine(dir,"stale-paid-quote.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
     f.Write(body);
 }
+
+// A078 source-only C1937 refusal. The fixed output is a genuine original
+// catalogue entry; no corresponding equipment or transformer is created.
+// Both requested positions are observed empty in the actual selected bag.
+const uint EpicOutput=100100843;
+var epicObservations=new List<object>();
+(ushort Target,ushort Payment) EmptyEpicPositions()
+{
+    var actor=Current();
+    var row=actor.Selected!;
+    Need(row.Level==1&&row.Job==2&&row.Slot==0&&CharStore.GetGrowType(row)==1&&
+        actor.Town==38&&actor.Area==1&&actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&
+        actor.SpecialRunKind==0&&actor.SpecialRunPartyId==0,"actual ordinary current ready owner");
+    var actualBag=CharStore.GetInventory(row);
+    Need(!actualBag.Any(i=>i.ItemId is EpicChoiceCN.Siroco or EpicChoiceCN.Ozma),
+        "actual generated owner holds no transformation ticket");
+    var slots=Enumerable.Range(1,128).Where(slot=>!actualBag.Any(i=>i.Slot==slot)).Take(2).ToArray();
+    Need(slots.Length==2&&slots[0]!=slots[1],"actual distinct empty bag slots");
+    // Metadata-only catalogue assertion. The static material ID is not
+    // owned, equipped, inserted, submitted or treated as current material.
+    Need(EpicChoiceCN.Resolve(EpicChoiceCN.Siroco,100322826,EpicOutput)!=null,
+        "fixed source Siroco catalogue output exists");
+    return ((ushort)slots[0],(ushort)slots[1]);
+}
+async Task RefuseEpicChoice(Peer peer,string stage,bool visible,int day)
+{
+    Console.WriteLine("CSHARP_A078_EPIC_CHOICE_STAGE:"+stage);
+    var actor=Current();
+    var slots=EmptyEpicPositions();
+    Need(game.Activities.VisibleEventIds().Contains(Event)==visible&&DayNow()==day,"actual source visibility and same day");
+    byte[] body=new byte[9];
+    BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(1),slots.Target);
+    BinaryPrimitives.WriteUInt16LittleEndian(body.AsSpan(3),slots.Payment);
+    BinaryPrimitives.WriteUInt32LittleEndian(body.AsSpan(5),EpicOutput);
+    var before=Capture();
+    var frames=await peer.Exchange(1937,body);
+    var selected=frames.Where(f=>Key(f,1,1937)||Key(f,0,488)).ToArray();
+    byte[] ack=new byte[12];ack[0]=1;BinaryPrimitives.WriteInt32LittleEndian(ack.AsSpan(1),19);
+    const string reason="请在土罐商店开放时回到普通城镇，选择背包中的装备和变换器。 原装备和变换器已保留。";
+    Need(selected.Length==3&&Key(selected[0],1,1937)&&Key(selected[1],0,488)&&Key(selected[2],0,488)&&
+        selected.All(f=>f[15]==0)&&selected[0].AsSpan(16).SequenceEqual(ack)&&
+        selected[1].AsSpan(16).SequenceEqual(Feedback(reason,2))&&selected[2].AsSpan(16).SequenceEqual(Feedback(reason,3)),
+        "exact source missing transformer rejection and private feedback");
+    Need(!frames.Any(f=>Key(f,0,13)||Key(f,0,14)||Key(f,0,53)||Key(f,0,99)),"no source bag/currency/mail output");
+    Need(ReferenceEquals(Current(),actor)&&DayNow()==day&&EmptyEpicPositions()==slots,
+        "actual same current owner and still empty source positions");
+    Same(before,Capture());
+    epicObservations.Add(new{Stage=stage,Visible=visible,Frames=selected.Select(f=>new{Kind=f[0],Op=Op(f),Length=f.Length-16,Sha256=Convert.ToHexString(SHA256.HashData(f.AsSpan(16))).ToLowerInvariant()}).ToArray()});
+}
+void WriteEpicChoiceReceipt(int day)
+{
+    if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Private source receipt requires Linux");
+    Need(epicObservations.Count==4&&DayNow()==day,"four actual source refusals same real day");
+    byte[] data=JsonSerializer.SerializeToUtf8Bytes(new{Source=Pin,Native=Env("RUST_COMMIT"),Day=day,Opcode=1937,Output=EpicOutput,Cases=epicObservations});
+    Need(data.Length<=8192,"bounded source digest receipt only");
+    using var f=new FileStream(Path.Combine(dir,"epic-choice-refusal.json"),new FileStreamOptions{Mode=FileMode.CreateNew,Access=FileAccess.Write,Share=FileShare.None,UnixCreateMode=UnixFileMode.UserRead|UnixFileMode.UserWrite});
+    f.Write(data);
+}
 try{
+    if(epicChoiceOnly){
+        Configure(false);
+        int realDay=DayNow();
+        using(var first=await Authenticate("epic-closed-auth")){
+            await SelectClosed(first);
+            var baseline=Capture();
+            await RefuseEpicChoice(first,"closed",false,realDay);
+            Configure(true);
+            await RefuseEpicChoice(first,"enabled-no-ticket",true,realDay);
+            await RefuseEpicChoice(first,"enabled-repeat",true,realDay);
+            Configure(false);
+            Same(baseline,Capture());
+            await Exit(first);
+        }
+        using(var fresh=await Authenticate("epic-fresh-auth")){
+            await SelectClosed(fresh);
+            var baseline=Capture();
+            await RefuseEpicChoice(fresh,"fresh-closed",false,realDay);
+            Same(baseline,Capture());
+            await Exit(fresh);
+        }
+        WriteEpicChoiceReceipt(realDay);
+        Console.WriteLine("CSHARP_A078_EPIC_CHOICE_REFUSAL_PASS real_auth=2 source_C1937=4 closed=2 enabled=2 no_transformer=true no_player_write=true no_transform_random_reward=true");
+        return;
+    }
     if(quoteOnly)Configure(false);
     using var peer=await Authenticate("closed-auth");
     await SelectClosed(peer);

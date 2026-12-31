@@ -1,0 +1,37 @@
+name: Pure free-duel waiting-lobby checks
+
+on:
+  push:
+    branches:
+      - 'hold/prd-f104-f108-free-duel-lobby-domain'
+    paths:
+      - '.github/workflows/rust-free-duel-lobby-domain.yml'
+      - 'crates/domain/src/lib.rs'
+      - 'crates/domain/src/native_free_duel_lobby.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  domain:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+      - name: Check exact domain files
+        run: |
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true crates/domain/src/lib.rs crates/domain/src/native_free_duel_lobby.rs
+          cargo +1.88.0 clippy -p dof100-domain --lib --locked -- -D warnings
+      - name: Run only five waiting-lobby model tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo +1.88.0 test -p dof100-domain --lib --locked native_free_duel_lobby::tests -- --test-threads=1 >"$log" 2>&1 || { echo 'Focused pure domain tests failed'; exit 1; }
+          test "$(grep -Ec '^test result: ok\. 5 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in ' "$log")" -eq 1
+          echo 'FREE_DUEL_WAITING_LOBBY_DOMAIN_PASS pure_tests=5 runtime=false'

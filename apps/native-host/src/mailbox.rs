@@ -309,6 +309,42 @@ fn prepare_mail_inner(
         // Only the support-check view is adjusted: the actual festival and
         // its original Journey field remain untouched for any Grave save.
         let mut support = festival.clone();
+        let cross_first_fleet = saved_festival.is_some_and(|raw_owner| {
+            document.is_some_and(|whole| {
+                crate::airship_first_fleet::exact_cross_first_fleet_archive(
+                    row, raw_owner, &festival, now, whole,
+                )
+            })
+        });
+        // Exact source first own Fleet and Ship login are normal selection
+        // archives. Validate the complete raw current owner before any
+        // other support adjustment. No day rollover, eligibility or save.
+        if let Some(raw_owner) = saved_festival {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_owner
+                .get("Air2557")
+                .is_some_and(|v| v != &defaults["Air2557"])
+                || raw_owner
+                    .get("Ship")
+                    .is_some_and(|v| v != &defaults["Ship"])
+            {
+                if !cross_first_fleet && !crate::airship_first_fleet::exact_first_fleet_archive(
+                    row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::formation::exact_formed_archive(
+                    row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::navigation::exact_docked_archive(
+                    row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::trade::exact_trade_archive(
+                    row, raw_owner, &festival, now,
+                ) && !crate::airship_first_fleet::navigation::manual_transit::exact_manual_transit_archive(
+                    row, raw_owner, &festival, now,
+                ) && !document.is_some_and(|whole|crate::airship_first_fleet::navigation::exact_returned_archive(row,raw_owner,&festival,now,whole)) && !document.is_some_and(|whole|crate::airship_first_fleet::rumor::exact_paid_archive(row,raw_owner,&festival,now,whole)) && !document.is_some_and(|whole|crate::airship_first_fleet::battle::exact_won_archive(row,raw_owner,&festival,now,whole)) && !document.is_some_and(|whole|crate::airship_first_fleet::battle::ship_build::exact_ship_build_archive(row,raw_owner,&festival,now,whole)) {
+                    return Err(invalid());
+                }
+                support["Air2557"] = defaults["Air2557"].clone();
+                support["Ship"] = defaults["Ship"].clone();
+            }
+        }
         // Exact source first own Tree fact is a normal selection archive.
         // Compare raw whole owner state before any other support adjustment,
         // retaining its actual durable value and all unrelated gates.
@@ -325,6 +361,22 @@ fn prepare_mail_inner(
                 support["Tree"] = defaults["Tree"].clone();
             }
         }
+        // Exact first Forest same-day own archive is a source ordinary
+        // selection read. Adjust only the support clone, not durable state
+        // or a generic Forest entry/chance/claim gate.
+        if let Some(raw_owner) = saved_festival
+            && let Some(raw_forest) = raw_owner.get("Forest")
+        {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_forest != &defaults["Forest"] {
+                if !crate::forest_first_display::exact_reselect_archive(
+                    row, raw_owner, &festival, now,
+                ) {
+                    return Err(invalid());
+                }
+                support["Forest"] = defaults["Forest"].clone();
+            }
+        }
         // Exact source current same-day own Pixel book only. Check the full
         // raw normalized image before any other support clone adjustments.
         if let Some(raw_owner) = saved_festival {
@@ -336,9 +388,17 @@ fn prepare_mail_inner(
                     .get("Pixel")
                     .is_some_and(|v| v != &defaults["Pixel"])
             {
-                if !crate::game::pixel_entry_delivery::exact_current_archive(
-                    row, raw_owner, &festival, now,
-                ) {
+                // A144 only the exact whole raw same-day unclaimed daily archive.
+                // This affects the selection support clone, never C95 or durable state.
+                let supported = cross_first_fleet
+                    || crate::game::pixel_entry_delivery::exact_current_archive(
+                        row, raw_owner, &festival, now,
+                    )
+                    || (raw_owner == &festival
+                        && document.is_some_and(|raw| {
+                            crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
+                        }));
+                if !supported {
                     return Err(invalid());
                 }
                 support["Town601"] = defaults["Town601"].clone();
@@ -381,6 +441,50 @@ fn prepare_mail_inner(
                     return Err(invalid());
                 }
                 support["Panda03"] = defaults["Panda03"].clone();
+            }
+        }
+        // A072 exact existing same-day current own first free wood archive.
+        // Validate the original whole document, not a merged/normalized
+        // substitute. Only temporary support projection changes; the stored
+        // Jars and unclaimed one source mail remain untouched.
+        if let Some(raw) = saved_festival.and_then(|saved| saved.get("Jars")) {
+            let defaults = catalog.normalize_account(None)?;
+            if raw != &defaults["Jars"] {
+                if festival.get("Jars") != Some(raw)
+                    || !document.is_some_and(|original| {
+                        original == &doc
+                            && crate::jar_free_wood::readable_archive(row, original, now)
+                    })
+                {
+                    return Err(invalid());
+                }
+                support["Jars"] = defaults["Jars"].clone();
+            }
+        }
+        // A046 exact whole current own naturally earned first unclaimed fruit archive.
+        // Only the temporary support clone changes; no C95 or durable mutation.
+        if let Some(raw_owner) = saved_festival {
+            let defaults = catalog.normalize_account(None)?;
+            if raw_owner
+                .get("WelfareTime")
+                .is_some_and(|v| v != &defaults["WelfareTime"])
+                || raw_owner
+                    .get("FruitTime03")
+                    .is_some_and(|v| v != &defaults["FruitTime03"])
+            {
+                let day = crate::journey::service_day(now)?;
+                if raw_owner != &festival
+                    || !document.is_some_and(|original| {
+                        original == &doc
+                            && crate::fruit_welfare_first::exact_first_archive(
+                                row, original, day, now,
+                            )
+                    })
+                {
+                    return Err(invalid());
+                }
+                support["WelfareTime"] = defaults["WelfareTime"].clone();
+                support["FruitTime03"] = defaults["FruitTime03"].clone();
             }
         }
         // Retain the prior unsupported-activity gate for every other field.
