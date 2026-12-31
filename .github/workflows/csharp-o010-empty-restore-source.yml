@@ -1,7 +1,7 @@
 name: Original O010 isolated empty MySQL restore source evidence
 on:
   push:
-    branches: ['draft/prd-o010-empty-restore-source-20261230']
+    branches: ['hold/prd-o010-empty-restore-source-20261230']
     paths:
       - 'tools/csharp-o010-empty-restore-oracle/Program.cs'
       - 'tools/csharp-o010-empty-restore-oracle/Oracle.csproj'
