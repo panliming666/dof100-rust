@@ -807,3 +807,7 @@ impl KnownNaturalLv2Confirmation {
             && fresh.pending_roster_read.is_none()
     }
 }
+
+#[path = "acceleration9501_paid.rs"]
+mod acceleration9501_paid;
+pub(crate) use acceleration9501_paid::VerifiedAcceleration9501Entry;

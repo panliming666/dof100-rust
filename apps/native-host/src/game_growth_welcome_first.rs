@@ -214,6 +214,17 @@ pub(super) fn publish_actual(
             && current_owner(s, v, &admission).as_ref() == Some(&owner)
         {
             packets(writer, &growth_welcome_first::info_packets(false))?;
+            if admission.natural_lv2_confirmed_projection() {
+                // Real current retained C4 and its exact own publication
+                // only. No new command, role selection, or route permission.
+                s.growth_lv2_confirmation = Some(ConfirmationOrigin {
+                    witness: ConfirmationWitness::ConfirmedSelection(ConfirmedSelectionOrigin {
+                        admission,
+                        owner,
+                        ready: false,
+                    }),
+                });
+            }
         }
         return Ok(());
     }
@@ -303,11 +314,13 @@ pub(super) fn publish_actual(
         && current_owner(s, v, &admission).as_ref() == Some(&owner)
     {
         s.growth_lv2_confirmation = Some(ConfirmationOrigin {
-            admission,
-            owner,
-            revision: info.revision(),
-            registration: info.registration().clone(),
-            ready: false,
+            witness: ConfirmationWitness::Pending(PendingConfirmationOrigin {
+                admission,
+                owner,
+                revision: info.revision(),
+                registration: info.registration().clone(),
+                ready: false,
+            }),
         });
     }
     drop(pending);
@@ -315,16 +328,23 @@ pub(super) fn publish_actual(
     Ok(())
 }
 
-/** Actual first welcome publication and committed info only; private session
- * marker, never reconstructed from a persisted row or another peer. */
+/// Private selected-activity observation, never created from client fields
+/// or a raw persisted row. The existing C1-C7 lifecycle retires it.
 pub(crate) struct ConfirmationOrigin {
+    witness: ConfirmationWitness,
+}
+enum ConfirmationWitness {
+    Pending(PendingConfirmationOrigin),
+    ConfirmedSelection(ConfirmedSelectionOrigin),
+}
+struct PendingConfirmationOrigin {
     admission: Admission,
     owner: OwnerBinding,
     revision: i64,
     registration: Value,
     ready: bool,
 }
-impl ConfirmationOrigin {
+impl PendingConfirmationOrigin {
     fn current(&self, s: &Session, v: &Services) -> bool {
         current_owner(s, v, &self.admission).as_ref() == Some(&self.owner)
             && !self.admission.profile().is_closed()
@@ -341,18 +361,141 @@ impl ConfirmationOrigin {
             })
     }
 }
+struct ConfirmedSelectionOrigin {
+    admission: Admission,
+    owner: OwnerBinding,
+    ready: bool,
+}
+impl ConfirmedSelectionOrigin {
+    fn current(&self, s: &Session, v: &Services) -> bool {
+        self.admission.kind() == ArchiveKind::Retained
+            && self.admission.natural_lv2_confirmed_projection()
+            && !s.entry_quest_pending
+            && current_owner(s, v, &self.admission).as_ref() == Some(&self.owner)
+            && s.owner_snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.revision == self.admission.prior().world_revision
+                    && snapshot
+                        .globals
+                        .get("BladeSong")
+                        .and_then(|book| book.get(&self.owner.account))
+                        == Some(&self.admission.prior().own_registration)
+            })
+    }
+}
 pub(super) fn observe_confirmation_ready(s: &mut Session, v: &Services) {
-    if let Some(mut mark) = s.growth_lv2_confirmation.take()
-        && mark.current(s, v)
-    {
-        mark.ready = true;
+    let Some(mut mark) = s.growth_lv2_confirmation.take() else {
+        return;
+    };
+    let valid = match &mut mark.witness {
+        ConfirmationWitness::Pending(origin) => {
+            let valid = origin.current(s, v);
+            origin.ready = valid;
+            valid
+        }
+        ConfirmationWitness::ConfirmedSelection(origin) => {
+            let valid = origin.current(s, v);
+            origin.ready = valid;
+            valid
+        }
+    };
+    if valid {
         s.growth_lv2_confirmation = Some(mark);
     }
+}
+
+/// Read-only provenance from the existing, actual selected/ready owner. This
+/// is not an entry token, authorization, transaction or caller-supplied data.
+pub(crate) struct NaturalLv2ConfirmedCurrent<'a> {
+    session: &'a Session,
+    services: &'a Services,
+    origin: &'a ConfirmedSelectionOrigin,
+    prior: OwnRead,
+    snapshot: &'a NativeAccountSnapshot,
+    seconds: i64,
+}
+impl NaturalLv2ConfirmedCurrent<'_> {
+    pub(crate) fn prior(&self) -> &OwnRead {
+        &self.prior
+    }
+    /// Borrow the existing bound snapshot; no additional account transport.
+    pub(crate) fn snapshot(&self) -> &NativeAccountSnapshot {
+        self.snapshot
+    }
+    pub(crate) fn seconds(&self) -> i64 {
+        self.seconds
+    }
+    /// In-memory current check only; the separate bounded business store
+    /// caller must independently verify the indexed physical prior under locks.
+    pub(crate) fn still_current(&self) -> bool {
+        self.origin.ready
+            && self.origin.current(self.session, self.services)
+            && self
+                .session
+                .owner_snapshot
+                .as_ref()
+                .is_some_and(|snapshot| std::ptr::eq(snapshot, self.snapshot))
+            && self.origin.admission.prior() == &self.prior
+    }
+}
+/// Must be obtained before taking the business locks, with the existing
+/// current selected owner. Independently read the whole indexed archive twice.
+pub(in crate::game) fn current_natural_lv2_confirmed_scope<'a>(
+    s: &'a Session,
+    v: &'a Services,
+) -> Option<NaturalLv2ConfirmedCurrent<'a>> {
+    let mark = s.growth_lv2_confirmation.as_ref()?;
+    let ConfirmationWitness::ConfirmedSelection(origin) = &mark.witness else {
+        return None;
+    };
+    if !origin.ready || !origin.current(s, v) {
+        return None;
+    }
+    let at = now(v).ok()?;
+    let prior = v
+        .store
+        .growth_welcome_current_read(&origin.owner.account, origin.owner.character, at)
+        .ok()?;
+    if &prior != origin.admission.prior()
+        || v.store
+            .growth_welcome_current_read(&origin.owner.account, origin.owner.character, at)
+            .ok()
+            .as_ref()
+            != Some(&prior)
+    {
+        return None;
+    }
+    let snapshot = s.owner_snapshot.as_ref()?;
+    origin
+        .admission
+        .validate_snapshot(snapshot, &prior.row, at)
+        .ok()?;
+    let normalized = crate::journey::NativeJourneyCatalog::pinned()
+        .ok()?
+        .document(prior.document.document.as_ref())
+        .ok()?;
+    let shared = v.auction.lock().ok()?;
+    let pending = v.pending_mail_headers.lock().ok()?;
+    if !pending.is_empty()
+        || !shared.as_ref().is_some_and(|doc| {
+            doc.revision == prior.document.revision && doc.document.as_ref() == Some(&normalized)
+        })
+    {
+        return None;
+    }
+    let scope = NaturalLv2ConfirmedCurrent {
+        session: s,
+        services: v,
+        origin,
+        prior,
+        snapshot,
+        seconds: at,
+    };
+    scope.still_current().then_some(scope)
 }
 pub(crate) struct ConfirmationCurrent<'a> {
     session: &'a Session,
     services: &'a Services,
-    origin: &'a ConfirmationOrigin,
+    origin: &'a PendingConfirmationOrigin,
     prior: &'a OwnRead,
 }
 impl ConfirmationCurrent<'_> {
@@ -377,8 +520,15 @@ pub(super) fn try_confirm_natural_lv2(
     if body != [1] {
         return Ok(false);
     }
-    let Some(origin) = s.growth_lv2_confirmation.take() else {
+    let Some(mark) = s.growth_lv2_confirmation.take() else {
         return Ok(false);
+    };
+    let origin = match mark.witness {
+        ConfirmationWitness::Pending(origin) => origin,
+        witness @ ConfirmationWitness::ConfirmedSelection(_) => {
+            s.growth_lv2_confirmation = Some(ConfirmationOrigin { witness });
+            return Ok(false);
+        }
     };
     if !origin.ready || !origin.current(s, v) {
         return Ok(false);

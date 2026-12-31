@@ -37,6 +37,8 @@ mod airship_first_fleet_delivery;
 pub(crate) use airship_first_fleet_delivery::{
     FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
 };
+#[path = "game_acceleration9501.rs"]
+mod acceleration9501_delivery;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -640,6 +642,7 @@ struct Session {
     growth_roster_designation: growth_roster_designation_delivery::State,
     growth_welcome_pending: Option<crate::growth_welcome_first::admission::Admission>,
     growth_lv2_confirmation: Option<growth_welcome_delivery::ConfirmationOrigin>,
+    acceleration9501: Option<acceleration9501_delivery::Run9501>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
@@ -5827,6 +5830,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         growth_roster_designation: Default::default(),
         growth_welcome_pending: None,
         growth_lv2_confirmation: None,
+        acceleration9501: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
@@ -6147,6 +6151,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             if matches!(packet.key.opcode, 1..=7) {
                 session.growth_welcome_pending = None;
                 session.growth_lv2_confirmation = None;
+                session.acceleration9501 = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
@@ -10005,6 +10010,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )? {
                         continue;
                     }
+                    if dungeon == 9501
+                        && acceleration9501_delivery::enter(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
                     if !crate::ordinary_catalog::native_ordinary(dungeon) {
                         // Exact source owner refusal only; no special admission.
                         if growth_gate_denial_delivery::try_denial(
@@ -10272,6 +10288,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 35 | 36 | 623 | 15 => {
+                    if packet.key.opcode == 15
+                        && acceleration9501_delivery::selector(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
                     if !guild_hall_delivery::movement(
                         &mut writer,
                         &mut session,
@@ -10829,6 +10855,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    // First-entry A020 scope does not establish combat qualification.
+                    if session.acceleration9501.is_some() {
+                        continue;
+                    }
                     if packet.key.opcode == 43
                         && wisdom_delivery::pickup(
                             &mut writer,
@@ -11120,6 +11150,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if session.acceleration9501.is_some() {
+                        continue;
+                    }
                     if packet.key.opcode == 46
                         && wisdom_delivery::settle(
                             &mut writer,
@@ -11168,6 +11201,29 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if session.acceleration9501.is_some() {
+                        match packet.key.opcode {
+                            37 => {
+                                let _ = acceleration9501_delivery::first_load(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            42 => {
+                                let _ = acceleration9501_delivery::return_first(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                    (now / 1000) as i64,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     let story3150 =
                         crate::story3150_entry::first_slice_active(&session.room_runtime);
                     let story3151 =
