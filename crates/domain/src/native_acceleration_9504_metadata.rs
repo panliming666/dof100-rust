@@ -196,3 +196,39 @@ mod tests {
         assert!(OriginalLevelXp::restore(24, 1219958).is_err());
     }
 }
+
+// Source CharStore.LevelAcceleration.cs computes route.ClearExp directly,
+// without the ordinary result multiplier or ordinary premium/Adventure
+// modifiers. This is a pre-cap numeric observation, not a settlement.
+pub fn source_9504_clear_amount_before_cap(observed_assault: bool) -> u64 {
+    let amount = SOURCE_9504_ROUTE.clear_exp;
+    if observed_assault {
+        amount * 3 / 2
+    } else {
+        amount
+    }
+}
+
+#[cfg(test)]
+mod fixed_clear_amount_tests {
+    use super::*;
+    use crate::native_joann_potion_range_metadata::{
+        SourceRangePosition, source_joann_potion_range,
+    };
+
+    #[test]
+    fn source_9504_fixed_amount_does_not_use_ordinary_clear_multiplier_or_joann_basis() {
+        // Source route basis is 20, below every original Joann potion
+        // display range. This checks static range metadata only, not an
+        // actual potion, count, active effect or source qualification.
+        for id in 10092885..=10092896 {
+            let metadata = source_joann_potion_range(id).unwrap();
+            assert_eq!(
+                metadata.compare_observed_basis(i32::from(SOURCE_9504_ROUTE.basis)),
+                SourceRangePosition::Below
+            );
+        }
+        assert_eq!(source_9504_clear_amount_before_cap(false), 1_501_184);
+        assert_eq!(source_9504_clear_amount_before_cap(true), 2_251_776);
+    }
+}
