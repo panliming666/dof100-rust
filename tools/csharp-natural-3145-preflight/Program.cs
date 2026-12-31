@@ -12,7 +12,8 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
-bool ordinaryTutorial=args.Length==2&&args[1]=="--ordinary-job2-tutorial-source";
+bool journeyGold=args.Length==2&&args[1]=="--a008-natural-journey-gold-source";
+bool ordinaryTutorial=journeyGold||args.Length==2&&args[1]=="--ordinary-job2-tutorial-source";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
@@ -478,6 +479,133 @@ try
             var rejected=await Step("tutorial-restart-reject",120,[]);
             Need(!Reply(rejected,16)&&Current(Capture())?.Phase=="Town"&&CharStore.GetExp(Role(Capture())!)==expected);
             Need(CharStore.GetAcceptedQuests(Role(Capture())!).Count==0&&CharStore.GetCompletedQuests(Role(Capture())!).Count==0);
+            if(journeyGold){
+                // A008 independent continuation from this actual ordinary tutorial,
+                // with no quest acceptance, artificial actor, gold or drop.
+                phase="a008-actual-activity";
+                int day=DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+                long beginTick=Environment.TickCount64;
+                var beforeSwitch=Capture();var setting=game.Activities.Read();
+                var active=game.Activities.Update(setting.Revision,true,setting.Events.Select(e=>e with{Enabled=e.Id==389}).ToArray());
+                Need(active.Revision==setting.Revision+1&&active.MasterEnabled&&active.Events.Where(e=>e.Enabled).Select(e=>e.Id).SequenceEqual(new ushort[]{389})&&game.Activities.VisibleEventIds().SequenceEqual(new ushort[]{312,389,414,462,482,2449}));
+                Need(JsonSerializer.Serialize(beforeSwitch)==JsonSerializer.Serialize(Capture()));
+                var heartbeat=await client.Exchange(1715,new byte[16]);
+                Need(Reply(heartbeat,1715)&&Has(heartbeat,1292)&&Has(heartbeat,1785));
+                var own=Current(Capture())!;Need(own==ordinaryHome&&own.Phase=="Town"&&own.Town==38&&own.Area==0&&own.Selected?.Id==actual.Id&&own.Selected.AccountId==account);
+                Need(own.JourneyShown is { } shown&&shown.Character==actual.Id&&shown.Day==day&&shown.Version>0);
+                PhysicalDocument JourneyDoc(Physical p)=>p.Documents.Single(a008X=>a008X.Key=="auction-mailbox");
+                var earned=JsonNode.Parse(JourneyDoc(Capture()).Raw)!["Festivals"]![account]!["Journey"]!;
+                Need(earned["Day"]!.GetValue<int>()==day&&earned["LoginDay"]!.GetValue<int>()==day&&earned["Progress"]![0]!.GetValue<long>()==1&&earned["Progress"]![7]!.GetValue<long>()==0);
+                phase="a008-actual-ordinary-gate";
+                await client.Exchange(36,[38,0,0,0,1,194,1,234,0,5]);
+                await client.Exchange(35,[194,1,74,1,2,0,0]);
+                await client.Exchange(36,[38,0,0,0,2,44,1,250,0,5]);
+                Need(own.Phase=="Town"&&own.Town==38&&own.Area==2&&own.SpecialRunKind==0&&own.PartyId==0);
+                var a008Selector=await client.Exchange(15,[]);Need(Reply(a008Selector,15)&&Has(a008Selector,27));
+                int fatigue=CharStore.GetFatigue(Role(Capture())!);
+                byte[] a008Selection=[3,0,0,0,0];
+                var a008Entered=await client.Exchange(16,a008Selection);
+                Need(Reply(a008Entered,16)&&Has(a008Entered,29)&&own.Phase=="DungeonSelect"&&own.DungeonId==3&&own.ActiveDungeonRoute==null&&own.SirocoChainQuest==0&&CharStore.GetFatigue(Role(Capture())!)==fatigue-1);
+                var a008Loaded=await client.Exchange(37,[]);Need(Reply(a008Loaded,37)&&own.Phase=="Dungeon");
+                phase="a008-real-source-rng";
+                DungeonGroundDrop? sample=null;int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){
+                    if(sample!=null||killed>=32||own.SettlementStarted)break;
+                    uint map=Packets.DungeonRooms(3)[index];
+                    if(own.MapId!=map){
+                        Need(Packets.TryOrdinaryRoomCoordinates(3,index,map,out var a008X,out var a008Y));
+                        var a008Moved=await client.Exchange(45,[a008X,a008Y]);Need(Reply(a008Moved,45)&&Has(a008Moved,29)&&own.MapId==map);
+                        var a008Ready=await client.Exchange(37,[]);Need(Reply(a008Ready,37)&&own.Phase=="Dungeon");
+                    }
+                    foreach(var actor in Packets.BaseRoomMonsters(map)){
+                        if(sample!=null||killed>=32||own.SettlementStarted)break;
+                        if(own.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;
+                        var existing=own.GroundDrops.Keys.ToHashSet();
+                        var a008Death=await client.Exchange(39,BitConverter.GetBytes((uint)actor.Item1));killed++;
+                        Need(own.Phase=="Dungeon"&&own.MapId==map&&own.KilledByMap.TryGetValue(map,out var killedHere)&&killedHere.Contains(actor.Item1));
+                        var first=own.GroundDrops.Values.Where(a008X=>!existing.Contains(a008X.Key)&&a008X.Map==map&&a008X.Item==0&&a008X.Count>0&&!a008X.Picked).OrderBy(a008X=>a008X.Key).FirstOrDefault();
+                        if(first==null)continue;
+                        bool announced=a008Death.Where(f=>f[0]==0&&Opcode(f)==38&&f[15]==0).Any(f=>{
+                            var a008Body=f.AsSpan(16);if(a008Body.Length<9||BinaryPrimitives.ReadUInt16LittleEndian(a008Body)!=(ushort)actor.Item1)return false;
+                            int a008Count=BinaryPrimitives.ReadUInt16LittleEndian(a008Body.Slice(2));if(a008Body.Length!=9+a008Count*161)return false;
+                            for(int a008N=0;a008N<a008Count;a008N++){var a008Row=a008Body.Slice(4+a008N*161,161);
+                                if(BinaryPrimitives.ReadUInt32LittleEndian(a008Row)==first.Key&&BinaryPrimitives.ReadUInt16LittleEndian(a008Row.Slice(4))==first.Scene&&BinaryPrimitives.ReadUInt32LittleEndian(a008Row.Slice(6))==0&&BinaryPrimitives.ReadUInt32LittleEndian(a008Row.Slice(10))==first.Count)return true;}
+                            return false;
+                        });
+                        Need(announced);sample=first;
+                    }
+                }
+                if(sample==null){phase="a008-no-natural-gold-sample";throw new InvalidOperationException();}
+                var drop=sample;
+                // A special seven-symbol gold title or terminal room belongs
+                // to a separate verified boundary; never reroll or pick another.
+                phase="a008-first-gold-scope";
+                Need(!own.SettlementStarted&&!own.SettlementPublished&&drop.Count is >0 and <1000000&&drop.Count is not (7 or 77 or 777 or 1777)&&Environment.TickCount64-beginTick<45000);
+                var a008Before=Capture();var a008Old=Role(a008Before)!;
+                int amount=checked((int)drop.Count),gold=checked(CharStore.GetGold(a008Old)+amount);
+                string receipt=$"pickup:{own.DungeonEnteredAt.UtcTicks}:{drop.Key}";
+                var expectedState=JsonNode.Parse(a008Old.StateJson)!.AsObject();
+                var receipts=expectedState["dungeon_reward_receipts"]?.DeepClone() as JsonObject??new JsonObject();
+                Need(!receipts.ContainsKey(receipt));receipts[receipt]=true;expectedState["dungeon_reward_receipts"]=receipts;expectedState["gold"]=gold;
+                var expectedWorld=JsonNode.Parse(a008Before.Globals)!;
+                var adv=expectedWorld["AdventureAccounts"]![account]!;
+                var ledger=ChallengeLedger.Read(adv["ChallengeState"]?.GetValue<string>());
+                var completedChallenges=ledger.Finished.ToDictionary(a008X=>a008X.Key,a008X=>a008X.Value);
+                foreach(var rule in ChallengeCatalog.Rules.Where(a008X=>a008X.Kind=="gain gold"))ledger.Add(rule,amount);
+                Need(ledger.Finished.OrderBy(a008X=>a008X.Key).SequenceEqual(completedChallenges.OrderBy(a008X=>a008X.Key)));
+                if(ledger.Dirty)adv["ChallengeState"]=JsonSerializer.Serialize(ledger);
+                var expectedDoc=JsonNode.Parse(JourneyDoc(a008Before).Raw)!;
+                var j=expectedDoc["Festivals"]![account]!["Journey"]!.AsObject();
+                Need(j["Day"]!.GetValue<int>()==day&&j["LoginDay"]!.GetValue<int>()==day&&j["Progress"]![7]!.GetValue<long>()==0);
+                j["Progress"]![7]=1;j["Version"]=checked(j["Version"]!.GetValue<long>()+1);
+                phase="a008-actual-pickup";
+                var pickup=await client.Exchange(43,BitConverter.GetBytes(drop.Key));
+                var a008After=Capture();var credited=Role(a008After)!;
+                Need(CharStore.GetGold(credited)==gold&&own.GroundDrops[drop.Key].Picked&&own.GroundDrops[drop.Key].Count==amount);
+                Need(JsonNode.DeepEquals(JsonNode.Parse(credited.StateJson),expectedState));
+                var oldPhysical=JsonNode.Parse(a008Before.Characters.Single())!;
+                oldPhysical["StateJson"]=credited.StateJson;
+                Need(a008Before.Accounts.SequenceEqual(a008After.Accounts)&&a008After.Characters.Length==1&&JsonNode.DeepEquals(oldPhysical,JsonNode.Parse(a008After.Characters.Single())));
+                Need(a008After.Revision==a008Before.Revision+1&&JsonNode.DeepEquals(expectedWorld,JsonNode.Parse(a008After.Globals)));
+                Need(JourneyDoc(a008After).Revision==JourneyDoc(a008Before).Revision+1&&JsonNode.DeepEquals(expectedDoc,JsonNode.Parse(JourneyDoc(a008After).Raw))&&a008Before.Documents.Where(a008X=>a008X.Key!="auction-mailbox").SequenceEqual(a008After.Documents.Where(a008X=>a008X.Key!="auction-mailbox")));
+                void PickupFrames(byte[][] frames){
+                    var a008Ack=frames.Where(f=>f[0]==1&&Opcode(f)==43).ToArray();
+                    var point=frames.Where(f=>f[0]==0&&Opcode(f)==39).ToArray();
+                    var wallet=frames.Where(f=>f[0]==0&&Opcode(f)==14).ToArray();
+                    Need(a008Ack.Length==1&&a008Ack[0][15]==0&&a008Ack[0].AsSpan(16).SequenceEqual(new byte[]{1})&&point.Length==1&&point[0][15]==0&&wallet.Length==1&&wallet[0][15]==0);
+                    Need(point[0].AsSpan(16).SequenceEqual(Packets.PickupGoldResult39(drop.Key,(ushort)actual.Id,(uint)amount))&&wallet[0].AsSpan(16).SequenceEqual(Packets.GoldWallet14((uint)gold)));
+                }
+                PickupFrames(pickup);
+                phase="a008-repeat";
+                var repeat=await client.Exchange(43,BitConverter.GetBytes(drop.Key));PickupFrames(repeat);
+                Need(JsonSerializer.Serialize(a008After)==JsonSerializer.Serialize(Capture())&&Environment.TickCount64-beginTick<45000);
+                // Close the isolated activity a008Before normal incomplete return;
+                // no settlement or reward request is sent.
+                var enabled=game.Activities.Read();game.Activities.Update(enabled.Revision,false,enabled.Events.Select(e=>e with{Enabled=false}).ToArray());
+                phase="a008-normal-return";
+                var a008Back=await client.Exchange(42,[]);
+                Need(Reply(a008Back,42)&&own.Phase=="Town"&&!Has(a008Back,34)&&!Has(a008Back,35)&&CharStore.GetGold(Role(Capture())!)==gold&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                phase="a008-normal-exit";
+                using(var a008Token=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
+                    await client.Send(3,[0],a008Token.Token);
+                    var a008Ack=await client.Read(a008Token.Token);Need(a008Ack[0]==1&&Opcode(a008Ack)==3&&a008Ack.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0}));
+                    Need(await client.Client.GetStream().ReadAsync(new byte[1],a008Token.Token)==0);
+                }
+                for(int a008Wait=0;a008Wait<100&&Current(Capture())!=null;a008Wait++)await Task.Delay(20);
+                Need(Current(Capture())==null&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                using(var a008Fresh=new NativeClient()){
+                    phase="a008-a008Fresh-auth";await ConnectNormal(a008Fresh);Need(Reply(await a008Fresh.Exchange(4,[0,0]),4)&&Reply(await a008Fresh.Exchange(1715,new byte[16]),1715));
+                    Need(Current(Capture()) is {Phase:"Town"} a008Retained&&a008Retained.Selected?.Id==actual.Id&&CharStore.GetGold(Role(Capture())!)==gold&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                    using var a008Token=new CancellationTokenSource(TimeSpan.FromSeconds(20));await a008Fresh.Send(3,[0],a008Token.Token);
+                    var a008Ack=await a008Fresh.Read(a008Token.Token);Need(a008Ack[0]==1&&Opcode(a008Ack)==3&&a008Ack.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0}));
+                    Need(await a008Fresh.Client.GetStream().ReadAsync(new byte[1],a008Token.Token)==0);
+                }
+                for(int a008Wait=0;a008Wait<100&&Current(Capture())!=null;a008Wait++)await Task.Delay(20);
+                Need(Current(Capture())==null&&DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber==day&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Level=2,ActualNaturalGold=true,OneJourneyPickup=true,RepeatZero=true,FreshRetained=true}));
+                Console.WriteLine("CSHARP_A008_NATURAL_JOURNEY_GOLD_PASS actual_auth=2 natural_lv2=1 actual_ordinary_entry=1 actual_rng_gold=1 one_source_pickup_fact=1 repeat_zero=1 fresh_retained=1 no_seed_or_claim=true");
+                return;
+            }
             // Aggregate only; do not export raw account/role/sampled state.
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Rooms=4,Kills=kills,ClearNotices=notices,TerminalExp=terminalExp,Level=actual.Level,FinalExperience=expected,NormalReturn=true,Complete=true}));
             Console.WriteLine("CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_PASS actual_rooms=4 actual_kills=7 level=2 normal_return=1 no_later_story=true");
@@ -834,7 +962,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
