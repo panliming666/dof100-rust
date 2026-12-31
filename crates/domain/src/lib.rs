@@ -626,3 +626,6 @@ pub mod native_remodel_craft_fame_display;
 pub mod native_light_craft_fame_display;
 pub mod native_secondary_weapon_fame_display;
 pub mod native_joann_potion_range_metadata;
+
+pub mod native_modeled_worn_equipment_subtotal;
+pub mod native_blade_song_level_reward_observation;

@@ -242,6 +242,66 @@ mod quest_floor_tests {
     }
 
     #[test]
+    fn advancing_effective_stage_never_replays_a_discarded_quest_floor_or_award() {
+        let cap = experience_for_level(86).unwrap();
+        let initial = OriginalLevelXp::restore(85, cap - 1).unwrap();
+        let released86 = StageLaunch::Staged {
+            release_highest: Level86,
+        };
+        let earned = released86
+            .compare_verified_exp(Some(Level86), initial, 11)
+            .unwrap();
+        assert_eq!(earned.original.applied_character_exp, 1);
+        assert_eq!(earned.discarded_at_stage_cap, 10);
+        let capped = earned.original.after;
+        let floor = released86
+            .compare_verified_quest_floor(Some(Level86), capped, 96)
+            .unwrap();
+        assert_eq!(floor.original.applied_character_exp, 0);
+        assert!(floor.discarded_at_stage_cap > 0);
+        assert_eq!(floor.original.after, capped);
+
+        // Independent stage facts for pure comparison only; no actual
+        // qualification or event is generated. Neither release nor
+        // qualification changes constitute a new earned EXP/floor event.
+        for (launch, qualified) in [
+            (released86, Level90),
+            (
+                StageLaunch::Staged {
+                    release_highest: Level90,
+                },
+                Level86,
+            ),
+            (
+                StageLaunch::Staged {
+                    release_highest: Level90,
+                },
+                Level90,
+            ),
+        ] {
+            let zero = launch
+                .compare_verified_exp(Some(qualified), capped, 0)
+                .unwrap();
+            let no_floor = launch
+                .compare_verified_quest_floor(Some(qualified), capped, 0)
+                .unwrap();
+            assert_eq!(zero, no_floor);
+            assert_eq!(zero.original.after, capped);
+            assert_eq!(zero.original.applied_character_exp, 0);
+            assert_eq!(zero.discarded_at_stage_cap, 0);
+        }
+        let released90 = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        let fresh = released90
+            .compare_verified_exp(Some(Level90), capped, 1)
+            .unwrap();
+        assert_eq!(fresh.original.after.total_exp(), cap + 1);
+        assert_eq!(fresh.original.applied_character_exp, 1);
+        assert_eq!(fresh.discarded_at_stage_cap, 0);
+    }
+
+    #[test]
     fn original_floor_86_legacy_and_unknown_or_invalid_stage_inputs() {
         let cap86 = experience_for_level(86).unwrap();
         let current = OriginalLevelXp::restore(85, cap86 - 1).unwrap();
@@ -282,6 +342,83 @@ mod quest_floor_tests {
                 .original
                 .after,
             current
+        );
+    }
+}
+
+#[cfg(test)]
+mod natural_cap_point_tests {
+    use super::*;
+    use crate::native_level_progression::{NaturalPoints, natural_points_for_level};
+    use ContentStage::{Level86, Level90};
+
+    fn source_delta(from: u8, to: u8) -> NaturalPoints {
+        let before = natural_points_for_level(from).unwrap();
+        let after = natural_points_for_level(to).unwrap();
+        NaturalPoints {
+            sp: after.sp - before.sp,
+            tp: after.tp - before.tp,
+        }
+    }
+
+    #[test]
+    fn capped_ordinary_awards_only_project_natural_points_for_reached_levels() {
+        // Numeric source curves only, not a role, earned event, skill grant
+        // or actual qualification. An uncapped source award reaching96 is
+        // deliberately larger than either launch-stage cap.
+        for (stage, before_level, cap_level) in [(Level86, 84, 86), (Level90, 88, 90)] {
+            let launch = StageLaunch::Staged {
+                release_highest: stage,
+            };
+            let before_exp = experience_for_level(before_level).unwrap();
+            let initial = OriginalLevelXp::restore(before_level, before_exp).unwrap();
+            let source_amount = experience_for_level(96).unwrap() - before_exp;
+            let ordinary = initial.plan_verified_amount(source_amount);
+            assert_eq!(ordinary.after.level(), 96);
+            let filtered = launch
+                .compare_verified_exp(Some(stage), initial, source_amount)
+                .unwrap();
+            assert_eq!(filtered.original.after.level(), cap_level);
+            assert_eq!(
+                filtered.original.natural_points_increase,
+                source_delta(before_level, cap_level)
+            );
+            assert!(
+                filtered.original.natural_points_increase.sp < ordinary.natural_points_increase.sp
+            );
+            assert!(
+                filtered.original.natural_points_increase.tp < ordinary.natural_points_increase.tp
+            );
+            let capped = launch
+                .compare_verified_exp(Some(stage), filtered.original.after, source_amount)
+                .unwrap();
+            assert_eq!(
+                capped.original.natural_points_increase,
+                NaturalPoints { sp: 0, tp: 0 }
+            );
+            assert_eq!(
+                capped.original.after.natural_points(),
+                natural_points_for_level(cap_level).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn an_independent_new_level_after_stage_advance_uses_only_its_natural_point_delta() {
+        let old_exp = experience_for_level(86).unwrap();
+        let before = OriginalLevelXp::restore(86, old_exp).unwrap();
+        let new_exp = experience_for_level(87).unwrap();
+        let launch = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        let after = launch
+            .compare_verified_exp(Some(Level90), before, new_exp - old_exp)
+            .unwrap();
+        assert_eq!(after.original.after.level(), 87);
+        assert_eq!(after.original.natural_points_increase, source_delta(86, 87));
+        assert_eq!(
+            after.original.after.natural_points(),
+            natural_points_for_level(87).unwrap()
         );
     }
 }
