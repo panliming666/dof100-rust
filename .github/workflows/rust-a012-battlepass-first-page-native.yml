@@ -1,7 +1,7 @@
 name: Native isolated A012 first owned BattlePass page prefix
 on:
   push:
-    branches: ['hold/prd-a012-battlepass-first-page-native-20261231']
+    branches: ['draft/prd-a012-battlepass-first-page-native']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/store.rs'
