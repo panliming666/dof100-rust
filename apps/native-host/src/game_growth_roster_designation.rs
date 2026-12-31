@@ -221,11 +221,21 @@ pub(super) fn capture_retained_return(
         .store
         .growth_welcome_current_read(&binding.account, binding.character, now)
         .ok()?;
-    if read
+    // growth_welcome_current_read independently proved the whole own archive.
+    // Keep ordinary retained Rev3 and the exact natural Lv2 confirmed Rev4.
+    let revision = read
         .own_registration
         .get("Revision")
-        .and_then(Value::as_i64)
-        != Some(3)
+        .and_then(Value::as_i64);
+    let retained = revision == Some(3)
+        || (revision == Some(4)
+            && read.row.level == 2
+            && read
+                .own_registration
+                .get("AccelerationConfirmed")
+                .and_then(Value::as_bool)
+                == Some(true));
+    if !retained
         || snapshot.revision != read.world_revision
         || snapshot.characters.as_slice() != std::slice::from_ref(&read.row)
         || snapshot
