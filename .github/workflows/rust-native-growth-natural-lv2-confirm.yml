@@ -1,7 +1,7 @@
 name: Native isolated natural Lv2 own acceleration confirmation and retention
 on:
   push:
-    branches: ['hold/prd-a019-natural-lv2-confirm-native-20261231']
+    branches: ['draft/prd-a019-natural-lv2-confirm-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_roster_designation.rs'
