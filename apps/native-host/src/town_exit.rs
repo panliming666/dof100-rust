@@ -322,7 +322,7 @@ pub fn plan(
     body: &[u8],
     context: &TownExitContext<'_, '_>,
 ) -> Result<TownExitPlan, StoreError> {
-    plan_view(snapshot, row, body, context, false)
+    plan_view(snapshot, row, body, context, false, false)
 }
 /// Original GetInventory reads the supplied Selected view, even after another
 /// store operation replaced its account's current fixed-material projection.
@@ -332,14 +332,52 @@ pub fn plan_source_selected(
     body: &[u8],
     context: &TownExitContext<'_, '_>,
 ) -> Result<TownExitPlan, StoreError> {
-    plan_view(snapshot, row, body, context, true)
+    plan_view(snapshot, row, body, context, true, false)
 }
+/// Source first9501 normal incomplete return, no ordinary retreat debt or
+/// tutorial/write path. Only an actual known paid-run witness can call it.
+pub(crate) fn plan_first9501_incomplete(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+    actual: &crate::room_loading::RoomRuntime,
+    paid: &crate::store::VerifiedAcceleration9501Entry,
+) -> Result<TownExitPlan, StoreError> {
+    if !body.is_empty()
+        || !context.selected
+        || !context.current_owner
+        || actual.dungeon_id != 9501
+        || actual.dungeon_difficulty != 2
+        || actual.phase != "Dungeon"
+        || actual.map_id != 310307
+        || actual.room != 0
+        || actual.pending_room.is_some()
+        || actual.loaded_rooms.as_slice() != [[0, 0, 310307]]
+        || actual.settlement_started
+        || actual.settlement_published
+        || actual.op31_sent
+        || actual.player_dead
+        || !actual.killed_by_map.is_empty()
+        || !actual.room_kills.is_empty()
+        || !actual.ground_drops.is_empty()
+        || actual.active_dungeon_route.is_some()
+        || actual.siroco_chain_quest != 0
+        || &actual.exit_view() != context.runtime
+        || !paid.matches_current_row(snapshot, row, actual.dungeon_entered_at_ticks)
+    {
+        return Err(invalid());
+    }
+    plan_view(snapshot, row, body, context, true, true)
+}
+
 fn plan_view(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     _body: &[u8],
     context: &TownExitContext<'_, '_>,
     source_selected: bool,
+    acceleration9501_incomplete: bool,
 ) -> Result<TownExitPlan, StoreError> {
     let mut runtime = context.runtime.clone();
     let mut character = row.clone();
@@ -395,7 +433,8 @@ fn plan_view(
                 .ok_or_else(invalid)?;
             runtime.dir = 5;
         }
-    } else if runtime.dungeon_id == 0 {
+    } else if runtime.dungeon_id == 0 || (acceleration9501_incomplete && runtime.dungeon_id == 9501)
+    {
         runtime.town = runtime.pre_dungeon_town;
         runtime.area = runtime.pre_dungeon_area;
         runtime.x = runtime.pre_dungeon_x;
