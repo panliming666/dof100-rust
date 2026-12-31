@@ -1,7 +1,7 @@
 name: Native isolated natural Lv2 own first growth welcome and retention
 on:
   push:
-    branches: ['hold/prd-a030-natural-lv2-welcome-native-20261231']
+    branches: ['draft/prd-a030-natural-lv2-welcome-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_roster_designation.rs'
@@ -141,7 +141,7 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/src/town_entry.rs)" = bf7ae3e44d17a57b337d66a867358d9fc4814b59
           test "$(git rev-parse HEAD:apps/native-host/src/game_growth_roster_designation.rs)" = 3b30c0914fab0a5905b57d87b22fe939a8ac2399
           test "$(git rev-parse HEAD:apps/native-host/tests/growth_welcome_natural_lv2_tcp.rs)" = 778178f2775f8d017077ba2fe002ded08c1ddc92
-          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = f00f12c2040ec2821eb4d0ab475bf256dd23086b
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 577a98d960164b06a78c6194cbed02c79047f75a
           git diff --check
           umask 077
           [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
