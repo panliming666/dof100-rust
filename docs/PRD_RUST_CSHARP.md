@@ -5276,7 +5276,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### F-104 决斗房间列表与创建
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31，#841）**：component/static，仅独立纯模型或静态显示证据。原已观察正常等待房间创建后的默认房主、8座位（首席占用、3空位、4关闭）、Teams及原地图枚举/规范化纯模型；没有真正C50列表/创建、频道、权限或房间发布。 对应纯测试 `exact_default_and_canonical_map_choice`，固定原版规则及本地/CI定向严格和纯模型5/5通过（`runtime=false`），actual head `8718abf650e768b9e8186650fffb58b3b6a65c85` [52988395609](https://github.com/panliming666/dof100-rust/actions/runs/52988395609)/job164064517505。无原版/原生实际客户端或SQL/TCP闭环，不计实际叶。最新优先级仍P0（旧P2标签由2026-12-31优先级覆盖）。
 
 - **优先级／状态**：P2；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -5292,7 +5292,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### F-105 加入决斗房间
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31，#841）**：component/static，仅独立纯模型或静态显示证据。原已观察加入后的首个开放空位、队色平衡、重复及满座拒绝的纯数据模型；不是C51真实准入、网络端点同步、当前会话或并发抢位。 对应纯测试 `observed_join_uses_first_open_and_balanced_color`，固定原版规则及本地/CI定向严格和纯模型5/5通过（`runtime=false`），actual head `8718abf650e768b9e8186650fffb58b3b6a65c85` [52988395609](https://github.com/panliming666/dof100-rust/actions/runs/52988395609)/job164064517505。无原版/原生实际客户端或SQL/TCP闭环，不计实际叶。最新优先级仍P0（旧P2标签由2026-12-31优先级覆盖）。
 
 - **优先级／状态**：P2；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -5308,7 +5308,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### F-106 离开决斗房间
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31，#841）**：component/static，仅独立纯模型或静态显示证据。原已观察离开后的成员移除、房主转给剩余第一座及房空表示；无实际C52、广播、注销、断线或跨角色清理。 对应纯测试 `waiting_leave_transfers_owner_to_first_remaining_seat`，固定原版规则及本地/CI定向严格和纯模型5/5通过（`runtime=false`），actual head `8718abf650e768b9e8186650fffb58b3b6a65c85` [52988395609](https://github.com/panliming666/dof100-rust/actions/runs/52988395609)/job164064517505。无原版/原生实际客户端或SQL/TCP闭环，不计实际叶。最新优先级仍P0（旧P2标签由2026-12-31优先级覆盖）。
 
 - **优先级／状态**：P2；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -5324,7 +5324,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### F-107 决斗准备与开始
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31，#841）**：component/static，仅独立纯模型或静态显示证据。原已观察非房主ready状态、构成事实及队色/模式/地图变化后的ready重置纯模型；不返回或授予C53开始资格，无实际开战/网络就绪、跨房同步。 对应纯测试 `ready_facts_and_mode_or_map_reset_are_observations_only`，固定原版规则及本地/CI定向严格和纯模型5/5通过（`runtime=false`），actual head `8718abf650e768b9e8186650fffb58b3b6a65c85` [52988395609](https://github.com/panliming666/dof100-rust/actions/runs/52988395609)/job164064517505。无原版/原生实际客户端或SQL/TCP闭环，不计实际叶。最新优先级仍P0（旧P2标签由2026-12-31优先级覆盖）。
 
 - **优先级／状态**：P2；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
@@ -5340,7 +5340,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### F-108 训练模式与专属限制
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31，#841）**：component/static，仅独立纯模型或静态显示证据。仅原训练Solo与三个Challenge的独立固定展示模式/地图/人数纯静态数据，与普通等待模型分离；未实际practice创建/退出、限制、C1279静默或决斗奖励。 对应纯测试 `fixed_training_display_separate_from_ordinary_lobby`，固定原版规则及本地/CI定向严格和纯模型5/5通过（`runtime=false`），actual head `8718abf650e768b9e8186650fffb58b3b6a65c85` [52988395609](https://github.com/panliming666/dof100-rust/actions/runs/52988395609)/job164064517505。无原版/原生实际客户端或SQL/TCP闭环，不计实际叶。最新优先级仍P0（旧P2标签由2026-12-31优先级覆盖）。
 
 - **优先级／状态**：P2；未建立本条完整原生宿主交付证据；需核对现有组件、补实现或接入，再逐项验收。
 
