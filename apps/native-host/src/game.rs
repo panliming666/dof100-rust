@@ -6014,6 +6014,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .classic_clock
                     .begin_frame(packet.key.opcode, 13 + packet.body.len())?;
             }
+            session
+                .airship_first_fleet
+                .observe_trade_frame(13 + packet.body.len())?;
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
             command_guard = Some(
@@ -8192,6 +8195,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services,
                             &mut fleet,
                             &packet.body,
+                            || crate::classic_jar::transport::available(&stream),
                         );
                         session.airship_first_fleet = fleet;
                         result?
