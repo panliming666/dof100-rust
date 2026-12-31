@@ -1729,3 +1729,6 @@ mod restricted_ordinary_quest_award_tests {
         ));
     }
 }
+
+#[cfg(test)]
+mod late_mainline_static;

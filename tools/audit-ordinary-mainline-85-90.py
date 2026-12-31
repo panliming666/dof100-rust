@@ -34,7 +34,7 @@ def main():
     rw = json.loads(gzip.decompress(public_source(args.source_root, "quest-rewards.json.gz", "a8940945471ebc102c61c20d1e4796cf0fb42b6e48d04eed647ead332a011280")))
     meta = json.loads(public_source(args.source_root, "epic-quests-meta.json", "6609b5027b846acab7be7c5ef4c0a3fafc6caf0ae8f2b17c619b3f79b27d3eb8"))
     # Only reviewed loader versions whose static catalog additions are identical.
-    rust_blob(host / "src", "quest_complete.rs", ("f942fb4289f4521d388081aa865cde7f233f8c2a", "486c45271bbba55b0553ec766c244a40c5b5350f"))
+    rust_blob(host / "src", "quest_complete.rs", ("f942fb4289f4521d388081aa865cde7f233f8c2a", "486c45271bbba55b0553ec766c244a40c5b5350f", "85f599c0017bd2ee66e136c63f9065c7a2a42fb6"))
     native = {q["Id"]: q for q in json.loads(rust_blob(r, "quest-catalog.json", "6e9aa860a5f1b1e6d2b47661352d64e7ff0c829b"))["Rows"]}
     covered = set()
     for filename, pin in (

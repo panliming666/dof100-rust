@@ -493,4 +493,36 @@ mod tests {
         stale.globals["AdventureAccounts"]["fixture_owner"]["LoginDay"] = json!(first.day - 1);
         assert!(plan_login(&stale, &row, &absent(), NOW).is_err());
     }
+
+    #[test]
+    fn full_week_display_matches_existing_default_and_login_views() {
+        use crate::weekly_mission_cycle::{WeeklyBook, display_week};
+        const WEEK_START: i32 = 7003;
+        const WEEK: i32 = 1000;
+        for task8 in 0..=3 {
+            let mut book = WeeklyBook::empty(WEEK);
+            book.counts[7] = task8;
+            if task8 > 0 {
+                book.last_login = WEEK_START + task8 - 1;
+            }
+            let view = display_week(&book, WEEK_START + task8, 1).unwrap();
+            let narrow = body(task8).unwrap();
+            let read = |at: usize| i32::from_le_bytes(narrow[at..at + 4].try_into().unwrap());
+            assert_eq!(view.points, read(0));
+            for i in 0..8 {
+                assert_eq!(view.counts[i], read(13 + i * 12));
+            }
+            assert_eq!(
+                view.own_claimed,
+                std::array::from_fn(|i| narrow[4 + i] != 0)
+            );
+            assert_eq!(view.bound_roles, [None; 3]);
+            if task8 == 0 {
+                assert_eq!(
+                    narrow,
+                    crate::weekly_mission_default::default_body(None, "fixture_owner").unwrap()
+                );
+            }
+        }
+    }
 }
