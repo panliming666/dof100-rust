@@ -2150,7 +2150,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                         Need(gate.Town==40&&gate.Area==7&&gate.X==targetX&&gate.Y==targetY&&gate.Phase=="Town");
                         var select=await client.Exchange(15,[]);Need(Reply(select,15)&&Has(select,27));
                         var preEntryPhysical=Capture();var preEntry=Own(preEntryPhysical);int fatigue=CharStore.GetFatigue(preEntry);
-                        Need(preEntry.Id==initial.Id&&preEntry.Level==initial.Level&&CharStore.GetExp(preEntry)==CharStore.GetExp(initial)&&fatigue==CharStore.GetFatigue(initial)&&CharStore.GetCompletedQuests(preEntry).SequenceEqual(CharStore.GetCompletedQuests(initial))&&CharStore.GetAcceptedQuests(preEntry).Count==0&&preEntryPhysical.Documents.SequenceEqual(past.Documents));
+                        Need(preEntry.Id==initial.Id&&preEntry.Level==initial.Level&&CharStore.GetExp(preEntry)==CharStore.GetExp(initial)&&fatigue==CharStore.GetFatigue(initial)&&CharStore.GetCompletedQuests(preEntry).SequenceEqual(CharStore.GetCompletedQuests(initial))&&CharStore.GetAcceptedQuests(preEntry).Count==0&&preEntryPhysical.Documents.SequenceEqual(weeklyBaseline.Documents));
                         phase="natural18-map10-entry";
                         byte[] enter=new byte[5];BitConverter.GetBytes(10u).CopyTo(enter,0);
                         var entered=await client.Exchange(16,enter);var actor=Actor();var paid=Own(Capture());

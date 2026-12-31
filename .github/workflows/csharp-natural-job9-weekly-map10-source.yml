@@ -59,7 +59,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse HEAD:tools/csharp-natural-job9-weekly-map10-source/Program.cs)" = 821ece117f413a3e19c077d8e04c6ebdbfb271bf
+          test "$(git rev-parse HEAD:tools/csharp-natural-job9-weekly-map10-source/Program.cs)" = 451d4fe9560bd38266759fa29b7e0c384133c6d9
           test "$(git rev-parse HEAD:tools/csharp-natural-job9-weekly-map10-source/Natural18WeeklyMap10Observation.cs)" = 4091e5dc799987e7f685ffcefcb8c74fbe33d5c6
           test "$(git -C .map10-source-proof rev-parse HEAD)" = "$PRIOR_MAP10_HEAD"
           test "$PRIOR_MAP10_RUN" = 52991923169
