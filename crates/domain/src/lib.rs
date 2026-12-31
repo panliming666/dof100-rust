@@ -586,6 +586,7 @@ pub mod native_pet_sort_preview;
 pub mod native_recovery_observation;
 pub mod native_rune_reroll_observation;
 pub mod native_rune_upgrade_observation;
+pub mod native_summer_juice_recipe;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;
