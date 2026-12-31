@@ -1,7 +1,7 @@
 name: Native isolated natural Lv2 own prior-zero growth designation
 on:
   push:
-    branches: ['hold/prd-a032-natural-lv2-native-20261231']
+    branches: ['draft/prd-a032-natural-lv2-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_roster_designation.rs'
