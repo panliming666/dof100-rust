@@ -39,7 +39,7 @@ Need(Regex.IsMatch(owner,"^fixture_[0-9a-f]{12}$")&&Regex.IsMatch(password,"^[0-
 var dir=Path.GetFullPath(args[0]);
 string temporary=Env("RUNNER_TEMP");
 Need(OperatingSystem.IsLinux()&&Path.IsPathFullyQualified(temporary)&&Path.GetFullPath(temporary)==temporary&&Directory.Exists(temporary)&&(File.GetAttributes(temporary)&FileAttributes.ReparsePoint)==0&&Path.IsPathFullyQualified(args[0])&&args[0]==dir&&Path.GetDirectoryName(dir)==temporary&&Regex.IsMatch(Path.GetFileName(dir),"^o010-empty-restore-[A-Za-z0-9]{6}$")&&Directory.Exists(dir)&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0&&File.GetUnixFileMode(dir)==(UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute)&&!Directory.Exists(Path.Combine(dir,"world")),"private generated source directory");
-var config=new AppConfig();CharStore.InitializeMySql(config);
+var config=new AppConfig();Need(MySqlNativeStorage.Connection(config)==options.ConnectionString,"explicit fixed generated source config");CharStore.InitializeMySql(config);
 var log=new FileLog(Path.Combine(dir,"log"));var store=new CharStore(config,log,Path.Combine(dir,"world"));
 Need(store.Counts()==(0,0)&&store.CreateAccount(owner,password),"fresh original account");
 byte grow=CharStore.NormalizeCareer(2,1);
@@ -219,9 +219,11 @@ try{
 Console.WriteLine("CSHARP_O010_STAGE:source-backup");
 var before=Capture();
 Need(before["Accounts"]!.AsArray().Count==1&&before["Characters"]!.AsArray().Count==1&&before["Documents"]!.AsArray().Count>0,"actual source rows and document");
+Need(before["Accounts"]![0]!["Id"]!.GetValue<string>()==owner&&before["Characters"]![0]!["Id"]!.GetValue<int>()==role.Id&&before["Characters"]![0]!["Account"]!.GetValue<string>()==owner,"actual generated indexed owner and role only");
 Need(Number(Book(before),"Elapsed")>0&&Number(Book(before),"Elapsed")<HoneyTimeCN.Step,"actual unclaimed source timer");
 string backup=Path.Combine(dir,"original-generated.zip");
 Need(!File.Exists(backup)&&!Directory.Exists(backup),"fresh private backup name");
+if(!OperatingSystem.IsLinux())throw new PlatformNotSupportedException("Isolated Linux fixture required");
 MySqlNativeStorage.CreateBackup(config,backup);
 File.SetUnixFileMode(backup,UnixFileMode.UserRead|UnixFileMode.UserWrite);
 Need((File.GetAttributes(backup)&FileAttributes.ReparsePoint)==0&&File.GetUnixFileMode(backup)==(UnixFileMode.UserRead|UnixFileMode.UserWrite),"private original archive");

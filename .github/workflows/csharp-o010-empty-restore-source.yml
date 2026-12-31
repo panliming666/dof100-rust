@@ -70,7 +70,7 @@ jobs:
           test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Program.cs)" = 9084668e6adf641104d7b44d72430caccfb1aaeb
           test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
           test "$(git rev-parse HEAD:.github/workflows/csharp-honey-partial-resume-source.yml)" = 425515472632235192413a81fc3ad36f61a7fc8b
-          test "$(git rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Program.cs)" = b5bb329552c57e1c2e54398e823e72ac6876b3fc
+          test "$(git rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Program.cs)" = 50c46a98c8cd6203bfd789f0a1bb2440af807d37
           test "$(git rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
           git diff --check
       - name: Actual original backup and restore only into separate generated empty MySQL schema
