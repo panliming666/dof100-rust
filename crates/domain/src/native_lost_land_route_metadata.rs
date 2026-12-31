@@ -332,3 +332,34 @@ pub fn observed_notice_delta(
         },
     })
 }
+
+/// Already observed published Lost Land time-result display. No player,
+/// run or reward data and no authority to publish or claim anything.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedTimedLandResult {
+    pub observed_elapsed_ms: i64,
+    pub reported_elapsed_ms: u32,
+    pub member_count: u8,
+    pub member_elapsed_ms: u32,
+    pub rank_point: u8,
+    pub ordinary_reward_displayed: bool,
+}
+
+/// Compare a known published time-result against the source display math.
+/// `None` means no complete observation. `Some(false)` only describes
+/// disagreement, never a decision to settle, exit, pay or recover.
+pub fn compare_observed_timed_result(result: Option<ObservedTimedLandResult>) -> Option<bool> {
+    let result = result?;
+    if result.observed_elapsed_ms < 0 {
+        return None;
+    }
+    const DURATION: u32 = 30 * 60_000;
+    Some(
+        result.observed_elapsed_ms >= i64::from(DURATION)
+            && result.reported_elapsed_ms == DURATION
+            && result.member_count == 1
+            && result.member_elapsed_ms == DURATION
+            && result.rank_point == 0
+            && !result.ordinary_reward_displayed,
+    )
+}

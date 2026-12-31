@@ -100,3 +100,63 @@ fn observed_notice_has_no_candidate_for_unknown_or_inconsistent_history() {
     assert!(observed_notice_delta(24 * 60_000, history(12, 5)).is_none());
     assert!(observed_notice_delta(25 * 60_000, history(12, 1)).is_none());
 }
+
+#[test]
+fn published_time_result_uses_fixed_duration_not_observed_overshoot() {
+    use dof100_domain::native_lost_land_route_metadata::{
+        ObservedTimedLandResult, compare_observed_timed_result as compare,
+    };
+    let observed = ObservedTimedLandResult {
+        observed_elapsed_ms: 1_800_000,
+        reported_elapsed_ms: 1_800_000,
+        member_count: 1,
+        member_elapsed_ms: 1_800_000,
+        rank_point: 0,
+        ordinary_reward_displayed: false,
+    };
+    for elapsed in [1_800_000, 1_800_001, 1_860_000] {
+        assert_eq!(
+            compare(Some(ObservedTimedLandResult {
+                observed_elapsed_ms: elapsed,
+                ..observed
+            })),
+            Some(true)
+        );
+    }
+    for mismatch in [
+        ObservedTimedLandResult {
+            observed_elapsed_ms: 1_799_999,
+            ..observed
+        },
+        ObservedTimedLandResult {
+            reported_elapsed_ms: 1_800_001,
+            ..observed
+        },
+        ObservedTimedLandResult {
+            member_elapsed_ms: 1_800_001,
+            ..observed
+        },
+        ObservedTimedLandResult {
+            member_count: 2,
+            ..observed
+        },
+        ObservedTimedLandResult {
+            rank_point: 1,
+            ..observed
+        },
+        ObservedTimedLandResult {
+            ordinary_reward_displayed: true,
+            ..observed
+        },
+    ] {
+        assert_eq!(compare(Some(mismatch)), Some(false));
+    }
+    assert_eq!(compare(None), None);
+    assert_eq!(
+        compare(Some(ObservedTimedLandResult {
+            observed_elapsed_ms: -1,
+            ..observed
+        })),
+        None
+    );
+}
