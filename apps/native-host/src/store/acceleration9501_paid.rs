@@ -7,8 +7,13 @@ use crate::{
     store::{NativeAccountSnapshot, PreparedSessionCommand},
 };
 
+#[path = "acceleration9501_clear.rs"]
+mod clear;
+#[path = "acceleration9501_clear_role.rs"]
+mod clear_role;
 #[path = "acceleration9501_role.rs"]
 mod role;
+pub(crate) use clear::Verified9501Settled;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VerifiedAcceleration9501Entry {

@@ -38,7 +38,7 @@ pub(crate) use airship_first_fleet_delivery::{
     FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
 };
 #[path = "game_acceleration9501.rs"]
-mod acceleration9501_delivery;
+pub(crate) mod acceleration9501_delivery;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -10855,8 +10855,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
-                    // First-entry A020 scope does not establish combat qualification.
                     if session.acceleration9501.is_some() {
+                        if packet.key.opcode == 39 {
+                            let _ = acceleration9501_delivery::report_known_death(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                            )?;
+                        }
                         continue;
                     }
                     if packet.key.opcode == 43
@@ -11151,6 +11158,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 46 | 117 => {
                     if session.acceleration9501.is_some() {
+                        if packet.key.opcode == 46 {
+                            let _ = acceleration9501_delivery::settle_known_clear(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                                now,
+                            )?;
+                        }
                         continue;
                     }
                     if packet.key.opcode == 46
@@ -11212,12 +11228,28 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 )?;
                             }
                             42 => {
-                                let _ = acceleration9501_delivery::return_first(
+                                if !acceleration9501_delivery::return_known_settled(
                                     &mut writer,
                                     &mut session,
                                     services,
                                     &packet.body,
                                     (now / 1000) as i64,
+                                )? {
+                                    let _ = acceleration9501_delivery::return_first(
+                                        &mut writer,
+                                        &mut session,
+                                        services,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            45 => {
+                                let _ = acceleration9501_delivery::move_forward(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
                                 )?;
                             }
                             _ => {}

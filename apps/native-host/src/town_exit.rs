@@ -350,21 +350,55 @@ pub(crate) fn plan_first9501_incomplete(
         || actual.dungeon_id != 9501
         || actual.dungeon_difficulty != 2
         || actual.phase != "Dungeon"
-        || actual.map_id != 310307
-        || actual.room != 0
         || actual.pending_room.is_some()
-        || actual.loaded_rooms.as_slice() != [[0, 0, 310307]]
+        || !matches!((actual.room,actual.map_id), (0,310307)|(1,310308)|(2,310309))
+        || actual.loaded_rooms.as_slice() != &[[0,0,310307],[1,0,310308],[2,0,310309]][..usize::try_from(actual.room+1).map_err(|_|invalid())?]
         || actual.settlement_started
         || actual.settlement_published
         || actual.op31_sent
         || actual.player_dead
-        || !actual.killed_by_map.is_empty()
-        || !actual.room_kills.is_empty()
+        // The private run validates the exact current live killed actor ledger before
+        // calling this known paid return; no drops or settled reward exists.
         || !actual.ground_drops.is_empty()
         || actual.active_dungeon_route.is_some()
         || actual.siroco_chain_quest != 0
         || &actual.exit_view() != context.runtime
         || !paid.matches_current_row(snapshot, row, actual.dungeon_entered_at_ticks)
+    {
+        return Err(invalid());
+    }
+    plan_view(snapshot, row, body, context, true, true)
+}
+
+/// Original completed acceleration return, consumes only the same actual
+/// settled runtime evidence from the dedicated successful source transaction.
+pub(crate) fn plan_first9501_settled(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+    actual: &crate::room_loading::RoomRuntime,
+    settled: &crate::store::Verified9501Settled,
+) -> Result<TownExitPlan, StoreError> {
+    if !body.is_empty()
+        || !context.selected
+        || !context.current_owner
+        || actual.dungeon_id != 9501
+        || actual.dungeon_difficulty != 2
+        || actual.phase != "Dungeon"
+        || actual.map_id != 310309
+        || actual.room != 2
+        || actual.pending_room.is_some()
+        || actual.loaded_rooms.as_slice() != [[0, 0, 310307], [1, 0, 310308], [2, 0, 310309]]
+        || !actual.settlement_started
+        || !actual.settlement_published
+        || !actual.op31_sent
+        || actual.player_dead
+        || !actual.ground_drops.is_empty()
+        || actual.active_dungeon_route.is_some()
+        || actual.siroco_chain_quest != 0
+        || &actual.exit_view() != context.runtime
+        || !settled.matches_current_row(snapshot, row, actual.dungeon_entered_at_ticks)
     {
         return Err(invalid());
     }
