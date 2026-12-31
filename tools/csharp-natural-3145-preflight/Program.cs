@@ -13,7 +13,8 @@ const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
 bool journeyGold=args.Length==2&&args[1]=="--a008-natural-journey-gold-source";
-bool accelerationNext=args.Length==2&&args[1]=="--ordinary-job2-acceleration-next-clear-source";
+bool accelerationLevelReward=args.Length==2&&args[1]=="--ordinary-job2-acceleration-first-level-reward-source";
+bool accelerationNext=accelerationLevelReward||args.Length==2&&args[1]=="--ordinary-job2-acceleration-next-clear-source";
 bool accelerationClear=accelerationNext||args.Length==2&&args[1]=="--ordinary-job2-acceleration-clear-source";
 bool accelerationEntry=accelerationClear||args.Length==2&&args[1]=="--ordinary-job2-acceleration-entry-source";
 bool accelerationConfirm=accelerationEntry||args.Length==2&&args[1]=="--ordinary-job2-acceleration-confirm-source";
@@ -774,6 +775,100 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
     using(var nxFresh=new NativeClient()){
         await ConnectNormal(nxFresh);Same(terminalPhysical,Capture());var nxSelected=await nxFresh.Exchange(4,[0,0]);Need(Reply(nxSelected,4));Prompt(nxSelected,true);View(nxSelected,false);Same(terminalPhysical,Capture());await Ready(nxFresh);
         var nxRetainedRole=Role(terminalPhysical)!;var nxMemberState=store.GetBladeSong(account);Need(nxRetainedRole.Level==10&&CharStore.GetExp(nxRetainedRole)==expected+54360UL&&CharStore.GetFatigue(nxRetainedRole)==150&&CharStore.GetAcceptedQuests(nxRetainedRole).Count==0&&CharStore.GetCompletedQuests(nxRetainedRole).Count==0&&nxMemberState.HasAcceleration(actual.Id)&&nxMemberState.InitialLevel==2&&nxMemberState.ClaimedLevelReward==0&&Day()==accDay&&Environment.TickCount64-accMono<180000);
+    if(accelerationLevelReward){
+        phase="ordinary-acceleration-level10-reward-prior";
+        var rewBeforeClaim=Capture();Same(terminalPhysical,rewBeforeClaim);
+        var rewOwnerActor=Current(rewBeforeClaim)??throw new InvalidOperationException();
+        Need(rewOwnerActor.Account==account&&rewOwnerActor.Selected?.Id==actual.Id&&rewOwnerActor.Selected.Level==10&&
+            rewOwnerActor.Phase=="Town"&&rewOwnerActor.AccelerationRun==null&&rewOwnerActor.PartyId==0&&
+            rewOwnerActor.SpecialRunKind==0&&BladeSongCatalog.IsOpen(game.Activities.Read())&&
+            nxMemberState.DeliveryScope==account&&nxMemberState.ClaimedLevelReward==0&&
+            BladeSongCatalog.NextLevelReward(2,0,10) is {Level:10,Item:490025811,Count:1});
+        var rewPriorDoc=MarketDoc(rewBeforeClaim)??throw new InvalidDataException();
+        var rewExpectedMarket=JsonNode.Parse(rewPriorDoc.Raw)!;
+        var rewMails=rewExpectedMarket["Mails"]!.AsArray();
+        var rewDeliveries=rewExpectedMarket["BladeSongDeliveries"]!.AsObject();
+        string rewDelivery=account+"/level/10";
+        Need(Num(rewExpectedMarket,"NextId")==2&&rewMails.Count==1&&
+            rewDeliveries.Count==1&&rewDeliveries[account+"/welcome"]?.GetValue<string>()==""&&
+            !rewDeliveries.ContainsKey(rewDelivery)&&!rewMails[0]!["Claimed"]!.GetValue<bool>()&&
+            !rewMails[0]!["Read"]!.GetValue<bool>());
+        byte[] rewClaimRequest=new[]{368u,1u}.SelectMany(x=>BitConverter.GetBytes(x)).ToArray();
+        void OneRewardFrame(byte[][] frames,int cls,ushort opcode,byte[] expectedBody){
+            var found=frames.Where(f=>Key(f,cls,opcode)).ToArray();
+            Need(found.Length==1&&Body(found[0]).SequenceEqual(expectedBody));
+        }
+        void ClaimedView(byte[][] frames){
+            byte[] info=new byte[43];info[0]=1;info[1]=10;info[4]=1;
+            OneRewardFrame(frames,0,1589,info);OneRewardFrame(frames,0,2085,new byte[808]);
+        }
+        void RewardFeedback(byte[][] frames,string text){
+            byte[] utf=Encoding.GetEncoding(54936).GetBytes(text);
+            var notices=frames.Where(f=>Key(f,0,488)).ToArray();
+            Need(notices.Length==2&&Body(notices[0]).SequenceEqual(new byte[]{2}.Concat(BitConverter.GetBytes(utf.Length)).Concat(utf))&&
+                Body(notices[1]).SequenceEqual(new byte[]{3}.Concat(BitConverter.GetBytes(utf.Length)).Concat(utf)));
+        }
+        phase="ordinary-acceleration-level10-reward-claim";
+        long rewBegan=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var rewClaimedFrames=await nxFresh.Exchange(680,rewClaimRequest);
+        long rewEnded=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Need(ReferenceEquals(Current(Capture()),rewOwnerActor));
+        byte[] rewAck=new byte[45];rewAck[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(rewAck.AsSpan(1),368);
+        OneRewardFrame(rewClaimedFrames,0,99,[2,0]);ClaimedView(rewClaimedFrames);
+        OneRewardFrame(rewClaimedFrames,1,680,rewAck);
+        RewardFeedback(rewClaimedFrames,"成长加速 · Lv.10 · Lv10达成礼盒 ×1 已寄到当前角色邮箱，请查收附件。");
+        Need(rewClaimedFrames.Where(f=>Key(f,0,99)||Key(f,0,1589)||Key(f,0,2085)||Key(f,1,680)||Key(f,0,488))
+            .Select(Opcode).SequenceEqual(new ushort[]{99,1589,2085,680,488,488})&&
+            !rewClaimedFrames.Any(f=>f[0]==0&&Opcode(f) is 13 or 14 or 35));
+        phase="ordinary-acceleration-level10-reward-physical";
+        var rewPaid=Capture();EqualRole(rewBeforeClaim,rewPaid);
+        Need(rewPaid.Revision==rewBeforeClaim.Revision+1);
+        var rewExpectedWorld=Global(rewBeforeClaim);var rewExpectedMember=rewExpectedWorld["BladeSong"]![account]!;
+        rewExpectedMember["Revision"]=Num(rewExpectedMember,"Revision")+1;rewExpectedMember["ClaimedLevelReward"]=10;
+        Equal(rewExpectedWorld,Global(rewPaid));
+        var rewPaidDoc=MarketDoc(rewPaid)??throw new InvalidDataException();
+        Need(rewPaidDoc.Revision==rewPriorDoc.Revision+1&&
+            rewPaid.Documents.Where(d=>d.Key!="auction-mailbox").SequenceEqual(rewBeforeClaim.Documents.Where(d=>d.Key!="auction-mailbox")));
+        var rewMarket=JsonNode.Parse(rewPaidDoc.Raw)!;
+        Need(rewMarket["Mails"]!.AsArray().Count==2);
+        var rewObservedMail=rewMarket["Mails"]![1]!;
+        long rewCreated=Num(rewObservedMail,"CreatedAt"), rewExpiryBase=Num(rewObservedMail,"ExpiresAt")-30*86400;
+        Need(rewCreated>=rewBegan&&rewCreated<=rewEnded&&rewExpiryBase>=rewCreated&&rewExpiryBase<=rewEnded);
+        var rewExpectedMail=JsonSerializer.SerializeToNode(new{
+            Id=2,ToCharId=actual.Id,ToAccount=account,Sender="成长加速作战！",Title="成长加速作战！",
+            Body="[成长加速作战！]活动奖励已送达， 请注意查收。",Gold=0,Cera=0,
+            Items=new[]{new{RawItem=(string?)null,Transfer=(object?)null,ItemId=490025811,Count=1,Claimed=false}},
+            CreatedAt=rewCreated,ExpiresAt=rewExpiryBase+30*86400,Read=false,Claimed=false,GoldClaimed=false,Saved=false})!;
+        Equal(rewExpectedMail,rewObservedMail);rewExpectedMarket["NextId"]=3;
+        rewDeliveries[rewDelivery]="";rewMails.Add(rewExpectedMail.DeepClone());Equal(rewExpectedMarket,rewMarket);
+        Need(store.GetBladeSong(account).ClaimedLevelReward==10&&Role(rewPaid)!.Level==10&&Day()==accDay);
+        async Task RepeatClaim(NativeClient peer){
+            var rewRepeated=await peer.Exchange(680,rewClaimRequest);
+            OneRewardFrame(rewRepeated,1,680,[0,19,0,112,1,0,0]);
+            RewardFeedback(rewRepeated,"成长加速 · 下一档为 Lv.20，达到等级后再领取。");
+            Need(rewRepeated.Where(f=>Key(f,1,680)||Key(f,0,488)).Select(Opcode)
+                .SequenceEqual(new ushort[]{680,488,488})&&
+                !rewRepeated.Any(f=>f[0]==0&&Opcode(f) is 99 or 1589 or 2085 or 13 or 14));
+            Same(rewPaid,Capture());
+        }
+        phase="ordinary-acceleration-level10-reward-repeat";
+        await RepeatClaim(nxFresh);
+        await Exit(nxFresh);Same(rewPaid,Capture());
+        phase="ordinary-acceleration-level10-reward-fresh";
+        using(var rewardFresh=new NativeClient()){
+            await ConnectNormal(rewardFresh);Same(rewPaid,Capture());
+            var rewSelectedAgain=await rewardFresh.Exchange(4,[0,0]);Need(Reply(rewSelectedAgain,4));
+            Prompt(rewSelectedAgain,true);ClaimedView(rewSelectedAgain);Same(rewPaid,Capture());await Ready(rewardFresh);
+            await RepeatClaim(rewardFresh);
+            Configure(false);await Exit(rewardFresh);Same(rewPaid,Capture());
+        }
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+            SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,
+            Level=10,ActualNatural9501=true,ActualNatural9507=true,FirstLevelReward=490025811,
+            Quantity=1,ActualFirstClaim=true,RepeatZeros=2,FreshRetained=true,NoAttachmentClaim=true}));
+        Console.WriteLine("CSHARP_A022_NATURAL_LEVEL10_REWARD_PASS level=10 item=490025811 quantity=1 first_claim=1 repeat_zero=2 fresh_retained=1 no_attachment_claim=true");
+        return;
+    }
         Configure(false);await Exit(nxFresh);Same(terminalPhysical,Capture());
     }
     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=10,ActualTutorial=true,ActualRosterDesignation=true,ActualConfirmation=true,ActualClear9501=true,ActualEntry9507=true,ActualFourRoomClear=true,ActualNextEnemyCount=17,NextAwardExp=49100,OneNextSettlement=true,FreshRetained=true,NoLevelRewardClaim=true,NoCardOrOtherReward=true,NoAttachmentClaim=true}));
@@ -1143,7 +1238,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
