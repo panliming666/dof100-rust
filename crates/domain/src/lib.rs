@@ -629,3 +629,5 @@ pub mod native_joann_potion_range_metadata;
 
 pub mod native_modeled_worn_equipment_subtotal;
 pub mod native_blade_song_level_reward_observation;
+
+pub mod native_worn_fame_source_lookup;

@@ -383,3 +383,6 @@ pub mod channel_inventory_preflight;
 
 /// Detached original ordinary clear calculations with the existing stage cap.
 pub mod ordinary_stage_clear_plan;
+
+#[cfg(test)]
+mod weekly_mission_cycle;
