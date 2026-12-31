@@ -1,7 +1,7 @@
 name: Native isolated current own Pixel-Ship first Fleet C4 only
 on:
   push:
-    branches: ['hold/prd-a146-cross-fleet-only-native-20261230']
+    branches: ['draft/prd-a146-cross-fleet-only-native-20261230']
     paths:
       - 'apps/native-host/src/airship_first_fleet.rs'
       - 'apps/native-host/src/store/airship_first_fleet.rs'
