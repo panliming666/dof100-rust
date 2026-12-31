@@ -1,7 +1,7 @@
 name: Native isolated own Arad first pass fact source parity
 on:
   push:
-    branches: ['draft/prd-a013-native-arad-first-pass-fact']
+    branches: ['hold/prd-a013-native-arad-first-pass-fact']
     paths:
       - 'apps/native-host/src/growth_equip_ticket/pass.rs'
       - 'apps/native-host/resources/native-entry/growth-equip-pass-catalog.json'
