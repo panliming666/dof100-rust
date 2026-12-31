@@ -1,0 +1,212 @@
+name: Native isolated own Arad first pass fact diagnostic
+on:
+  push:
+    branches: ['hold/prd-a013-native-arad-first-pass-fact']
+    paths:
+      - 'apps/native-host/tests/arad_first_pass_fact_tcp.rs'
+      - '.github/workflows/rust-a013-native-arad-first-pass-fact.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a013-arad-first-pass-fact-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A013_SOURCE_ACTUAL_HEAD: 0ddbd3db89947de401bd8b9bfc08d9e76edc5758
+  A013_SOURCE_ACTUAL_RUN: '52802674990'
+  A013_SOURCE_ACTUAL_JOB: '163443934500'
+jobs:
+  native-arad-first-pass-fact:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0ddbd3db89947de401bd8b9bfc08d9e76edc5758
+          path: .a013-source-proof
+          sparse-checkout: |
+            tools/csharp-battlepass-arad-fact-source-oracle/Program.cs
+            tools/csharp-battlepass-arad-fact-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a013-battlepass-arad-fact-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify fixed original source and prior actual no-gift prerequisite evidence without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          6c20de6cfa80e6bca2febf264dcea8cfbbabe050 Activities03/ActivityControl.Calendar03.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          5a1c32f0c1ab0a82e01bdbe3b672c9554cadb917 GameServer.BattlePass.cs
+          3e4f374da34f4b01c89788e13be2147c7458a1ea CharStore.BattlePass.cs
+          deb45cc0c50c6e8ff811ece60b62cc2666ee8e8c BattlePassLedger.cs
+          a159c10ff318d42878205089a3bb40707ef91c1a BattlePassCatalog.cs
+          b6c770351b62fe63fa9f7bbcdafcea3166c25fce battlepass-catalog.json
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ee7c34bd017954ea3dd9687c9c6732c535151fe CharStore.Branch.cs
+          96c9e0ae5405c8b5a98ca21570238711bb83ff84 GameServer.Arad.cs
+          a1e75fb7f14035a07b6191bb4791ac8dab9461d3 CharStore.Arad.cs
+          5c29d85d37431400473a001e20893a6c6098f618 Packets.Arad.cs
+          afdff9719dcc7eb57b961fb6a668c6d271aa1179 AradAccount.cs
+          3d5a66c1a068fbe1c98573af610be4e526a6ab1c AradBattleWire.cs
+          6b866444ac3c7a5b574e416a00ceae4153b9d67e AradCampaign.cs
+          69b328600cc78b48d7e55e6d645bcaaee41a1617 AradCampaign.Progress.cs
+          cdc86f0fb30427f1b19cd4be82b9ccb6a325ced3 AradCampaign.Pvf.cs
+          0faca5467f3f76665ddc84e97591838ddae8e439 AradConquest.cs
+          67034d084661710452c677e2e15b0dd040c73610 AradGabriel.cs
+          f1c046820fa2636ff7b05fd3f35d3ff942b53bd5 AradRoster.cs
+          8fb2ec324676efcee74a6452eba0d940ac06eb2c AradRoster.Pvf.cs
+          b0b4c689b38460e768adb9a44ebd6d61e4f9a50a AradRoster.Gear.Pvf.cs
+          9bc57eae9132814e32496e8cdc7f33689de53f0b CharStore.Adventure.cs
+          f4602c3235c095c9bfbf403729af6dbd4a286306 GameServer.Adventure.cs
+          BLOBS
+          # Original #731 actually verified observed own region0 no-gift prior
+          # and subsequent source start/stop + type60. Native prefix only:
+          # no start, BattlePass publication, reward, source rerun or import.
+          test "$(git -C .a013-source-proof rev-parse HEAD)" = "$A013_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a013-source-proof rev-parse 'HEAD:tools/csharp-battlepass-arad-fact-source-oracle/Program.cs')" = 24c25ff4d759f01d0f7e294a91497216a3341f7e
+          test "$(git -C .a013-source-proof rev-parse 'HEAD:tools/csharp-battlepass-arad-fact-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a013-source-proof rev-parse 'HEAD:.github/workflows/csharp-a013-battlepass-arad-fact-source.yml')" = efdcf1f25005a1cc2889c1bf71e6ba025997ee3b
+          # Prior native actual #735 and A012 are exact historical proof only; no rerun.
+          test "$(git rev-parse HEAD:apps/native-host/tests/arad_no_gift_prerequisite_tcp.rs)" = 1975420becf24d03ff2450ff4e03882026a1efac
+          test "$(git rev-parse HEAD:apps/native-host/tests/battlepass_first_page_tcp.rs)" = 65d9d82232d4f2901b43a42299e0ae798c898cbd
+          test "$(git rev-parse HEAD:.github/workflows/rust-a013-native-arad-no-gift-prerequisite.yml)" = 162da8d49eac892eca64025c1bfee53727f63458
+          test "$(git rev-parse HEAD:apps/native-host/tests/arad_first_pass_fact_tcp.rs)" = 90785151d97fad263f4ba2d757af5ff1f2c98f52
+          git diff --check
+      - name: Exact current native no-gift prerequisite guards and fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a013-arad-first-pass-fact-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A013 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/arad_first_pass_fact_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A013 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test arad_first_pass_fact_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|arad_first_pass_fact_tcp\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A013 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          target=native_arad_first_pass_fact_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_first_pass_fact_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A013 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A013 actual fixture name pass=1'
+      - name: Actual native own no-gift prerequisite and fresh closed roster, one disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          label="a013-arad-first-pass-fact-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/arad-pass-fact-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A013_PASS_FACT_DATABASE="dnf100_a013_pass_fact_$suffix" A013_PASS_FACT_OWNER="fixture_$(openssl rand -hex 6)" A013_PASS_FACT_PASSWORD="$(openssl rand -hex 24)" A013_PASS_FACT_MAC="$(openssl rand -hex 6)" A013_PASS_FACT_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A013_PASS_FACT_DATABASE" "$A013_PASS_FACT_OWNER" "$A013_PASS_FACT_PASSWORD" "$A013_PASS_FACT_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A013_PASS_FACT_DATABASE" "$A013_PASS_FACT_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A013_PASS_FACT_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          target=actual_native_own_arad_first_pass_fact_diagnostic
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_first_pass_fact_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|arad_first_pass_fact_tcp\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            grep -Fx 'NATIVE_A013_FIRST_PASS_FACT_GAP actual_own_no_gift_region0=1 actual_a012_first_page=1 actual_first_floor_refused=1 whole_prior_unchanged=true' "$private/native.log" || true
+            echo 'A013 actual own first pass fact diagnostic failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A013_PASS_FACT_PREREQUISITE_PASS original_source_run=52802674990 actual_auth=2 actual_current_own_region0_roster=2 no_tutorial_gift=true no_arad_start_or_pass_fact=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a013-arad-first-pass-fact-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A013 exact isolated cleanup failed'
+            exit 1
+          fi
