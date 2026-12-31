@@ -354,7 +354,11 @@ struct Sample {
     // owner/profile/day segment. A previously persisted positive timer can
     // never be treated as fresh earned proof by a reauth.
     proof: Option<EarnedProof>,
+    // A retained partial segment can only carry timing, never claim proof.
+    resume: Option<ResumeProof>,
 }
+#[derive(Clone, PartialEq, Eq)]
+struct ResumeProof(EarnedProof);
 #[derive(Default)]
 pub(crate) struct HoneyClock {
     prior: Option<Sample>,
@@ -362,6 +366,78 @@ pub(crate) struct HoneyClock {
 impl HoneyClock {
     pub(crate) fn clear(&mut self) {
         self.prior = None;
+    }
+    pub(crate) fn begin_partial_resume(
+        &mut self,
+        scope: &HoneyScope<'_>,
+        profile: &HoneyProfile,
+        clock: &dyn HostClock,
+        expected: &JourneyDocument,
+    ) -> Result<bool, StoreError> {
+        let observed = Observation::actual(scope, profile, clock)?;
+        self.begin_partial_observed(scope, observed, expected)
+    }
+    fn begin_partial_observed(
+        &mut self,
+        scope: &HoneyScope<'_>,
+        observed: Observation,
+        expected: &JourneyDocument,
+    ) -> Result<bool, StoreError> {
+        self.clear();
+        let book = image(scope, expected, observed.at)?.book;
+        if expected.revision <= 0
+            || book.daily_taken != 0
+            || !(1..STEP).contains(&book.elapsed)
+            || !within_first_window(&book, observed.at)?
+        {
+            return Ok(false);
+        }
+        self.prior = Some(Sample {
+            observation: observed,
+            proof: None,
+            resume: Some(ResumeProof(EarnedProof {
+                revision: expected.revision,
+                elapsed: book.elapsed,
+                through: book.through,
+            })),
+        });
+        Ok(true)
+    }
+    fn partial_matches(
+        &self,
+        expected: &JourneyDocument,
+        book: &Book,
+        observed: &Observation,
+    ) -> bool {
+        book.daily_taken == 0
+            && (1..STEP).contains(&book.elapsed)
+            && self.prior.as_ref().is_some_and(|sample| {
+                sample.proof.is_none()
+                    && sample.observation.same_segment(observed)
+                    && sample
+                        .resume
+                        .as_ref()
+                        .is_some_and(|p| p.0.matches(expected, book))
+            })
+    }
+    pub(crate) fn prepare_partial_credit(
+        &mut self,
+        scope: &HoneyScope<'_>,
+        profile: &HoneyProfile,
+        clock: &dyn HostClock,
+        expected: &JourneyDocument,
+        leaving: bool,
+        flush: bool,
+    ) -> Result<Option<HoneyCredit>, StoreError> {
+        let observed = Observation::actual(scope, profile, clock)?;
+        let book = image(scope, expected, observed.at)?.book;
+        if !self.partial_matches(expected, &book, &observed)
+            || !within_first_window(&book, observed.at)?
+        {
+            self.clear();
+            return Ok(None);
+        }
+        self.prepare_observed(scope, observed, expected, leaving, flush)
     }
     pub(crate) fn prepare_credit(
         &mut self,
@@ -372,6 +448,14 @@ impl HoneyClock {
         leaving: bool,
         flush: bool,
     ) -> Result<Option<HoneyCredit>, StoreError> {
+        if self
+            .prior
+            .as_ref()
+            .is_some_and(|sample| sample.resume.is_some())
+        {
+            self.clear();
+            return Ok(None);
+        }
         self.prepare_observed(
             scope,
             Observation::actual(scope, profile, clock)?,
@@ -408,6 +492,7 @@ impl HoneyClock {
             self.prior = (!leaving).then_some(Sample {
                 observation: next,
                 proof,
+                resume: None,
             });
             return Ok(None);
         };
@@ -428,7 +513,11 @@ impl HoneyClock {
         // This exact first daily claim only earns from the actual empty own
         // source book for the same uninterrupted current session. An older
         // partial unclaimed book can be read, not converted into a new grant.
-        if image.book.daily_taken == 0 && proof.is_none() {
+        let resume = prior
+            .resume
+            .as_ref()
+            .filter(|p| p.0.matches(expected, &image.book));
+        if image.book.daily_taken == 0 && proof.is_none() && resume.is_none() {
             self.clear();
             return Ok(None);
         }
@@ -448,7 +537,7 @@ impl HoneyClock {
             .elapsed
             .checked_add(next.at - first)
             .ok_or_else(invalid)?;
-        if elapsed >= 2 * STEP {
+        if elapsed >= 2 * STEP || resume.is_some() && elapsed >= STEP {
             // Next daily tier, full-day/period and crossing day are held.
             self.clear();
             return Ok(None);
@@ -464,11 +553,19 @@ impl HoneyClock {
             elapsed,
             through: next.at,
         });
+        let next_resume = resume.map(|_| {
+            ResumeProof(EarnedProof {
+                revision: next_revision,
+                elapsed,
+                through: next.at,
+            })
+        });
         let advance = HoneyAdvance {
             prior,
             next: (!leaving).then_some(Sample {
                 observation: next,
                 proof: next_proof,
+                resume: next_resume,
             }),
         };
         Ok(Some(HoneyCredit {
@@ -491,13 +588,14 @@ impl HoneyClock {
             self.clear();
             return Err(StoreError::RevisionConflict);
         }
-        if committed
-            .advance
-            .next
-            .as_ref()
-            .and_then(|s| s.proof.as_ref())
-            .is_some_and(|p| p.revision != committed.document.revision)
-        {
+        if committed.advance.next.as_ref().is_some_and(|s| {
+            s.proof
+                .as_ref()
+                .is_some_and(|p| p.revision != committed.document.revision)
+                || s.resume
+                    .as_ref()
+                    .is_some_and(|p| p.0.revision != committed.document.revision)
+        }) {
             self.clear();
             return Err(StoreError::RevisionConflict);
         }
@@ -669,6 +767,21 @@ pub(crate) fn verified_current_window(
             s.observation.same_segment(&observed)
                 && s.proof.as_ref().is_some_and(|p| p.matches(expected, &book))
         }))
+}
+
+/// Read-only partial window from the real newly observed online segment.
+/// The separate resume proof is never consulted by `earned` or a claim.
+pub(crate) fn verified_partial_window(
+    scope: &HoneyScope<'_>,
+    profile: &HoneyProfile,
+    clock: &dyn HostClock,
+    expected: &JourneyDocument,
+    history: &HoneyClock,
+) -> Result<bool, StoreError> {
+    let observed = Observation::actual(scope, profile, clock)?;
+    let book = image(scope, expected, observed.at)?.book;
+    Ok(history.partial_matches(expected, &book, &observed)
+        && within_first_window(&book, observed.at)?)
 }
 
 pub(crate) struct HoneyClaimPlan {
@@ -935,6 +1048,73 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+    #[test]
+    fn partial_resume_keeps_only_fresh_segment_and_never_claims() {
+        let snap = snapshot();
+        let scope = HoneyScope::checked(&snap, &snap.characters[0], &snap.characters, true)
+            .unwrap()
+            .unwrap();
+        let p = profile();
+        let catalog = NativeJourneyCatalog::pinned().unwrap();
+        let mut doc = catalog.document(None).unwrap();
+        let mut f = catalog.festival(&doc, &scope.row.account_id).unwrap();
+        let through = START + 65_000;
+        let book = Book {
+            through,
+            day: day(through).unwrap(),
+            elapsed: 65_000,
+            ..Book::default()
+        };
+        f["HoneyTime"] = serde_json::to_value(&book).unwrap();
+        doc["Festivals"][&scope.row.account_id] = f;
+        let before = JourneyDocument {
+            revision: 1,
+            document: Some(doc),
+        };
+        let resumed = observation(&scope, &p, through + 20_000, 1000);
+        let mut c = HoneyClock::default();
+        assert!(c.begin_partial_observed(&scope, resumed, &before).unwrap());
+        let current = observation(&scope, &p, through + 25_000, 6000);
+        assert!(c.partial_matches(&before, &book, &current));
+        assert!(!c.earned(&scope, &p, &current, &before, &book));
+        let credit = c
+            .prepare_observed(&scope, current.clone(), &before, false, true)
+            .unwrap()
+            .unwrap();
+        let (write, advance) = credit.into_parts();
+        let parts = write.into_parts();
+        assert_eq!(parts.expected, before);
+        let next = JourneyDocument {
+            revision: 2,
+            document: Some(parts.next),
+        };
+        let saved = c
+            .accept(HoneyCommittedCredit::committed(next, advance))
+            .unwrap();
+        let after = image(&scope, &saved, current.at).unwrap().book;
+        assert_eq!(after.elapsed, 70_000);
+        assert_eq!(after.through, current.at);
+        assert!(c.partial_matches(&saved, &after, &current));
+        assert!(!c.earned(&scope, &p, &current, &saved, &after));
+        assert!(
+            claim_observed(&scope, &p, &current, &c, &saved, &first())
+                .unwrap()
+                .unwrap()
+                .write
+                .is_none()
+        );
+        let mut expected = before.document.unwrap();
+        expected["Festivals"][&scope.row.account_id]["HoneyTime"] =
+            serde_json::to_value(&after).unwrap();
+        assert_eq!(saved.document.as_ref(), Some(&expected));
+        let limit = observation(&scope, &p, current.at + STEP, current.tick + STEP);
+        assert!(
+            c.prepare_observed(&scope, limit, &saved, false, true)
+                .unwrap()
+                .is_none()
+        );
+        assert!(c.prior.is_none());
     }
     #[test]
     fn pure_first_slot_transition_exact_panel_and_duplicate_from_static_vectors() {
