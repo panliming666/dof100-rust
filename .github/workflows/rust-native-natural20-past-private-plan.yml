@@ -1,0 +1,614 @@
+name: Actual isolated source and native natural20 private past-plan comparison
+on:
+  push:
+    branches: ['prd-natural20-past-private-plan-20261231']
+    paths:
+      - 'tools/csharp-natural20-past-delta-observation/Program.cs'
+      - 'tools/csharp-natural20-past-delta-observation/Natural20PastDelta.cs'
+      - 'tools/csharp-natural20-past-delta-observation/Oracle.csproj'
+      - 'apps/native-host/src/manual_past_skip.rs'
+      - 'apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs'
+      - '.github/workflows/rust-native-natural20-past-private-plan.yml'
+permissions:
+  contents: read
+concurrency:
+  group: natural20-past-private-plan-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD: a3b6424d318c96f2e597dfdcf192ccf0519abc95
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN: '52780790484'
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB: '163368867294'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_HEAD: 'f05f5cf25c6d6042e12330388f1461f5fc5df629'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_RUN: '52882392907'
+  JOB2_TUTORIAL_SOURCE_ACTUAL_JOB: '163714047370'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_HEAD: 'ee6c852215e6d100ddbd96bd52ca6a5222da1bed'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_RUN: '52889186824'
+  A032_NATURAL_LV2_SOURCE_ACTUAL_JOB: '163736752163'
+  A032_NATURAL_LV2_SOURCE_PROGRAM: 'd169b51ee62e9f1a60cf975a8b4f3eb3d7506bd3'
+  A030_NATURAL_LV2_PRIOR_NATIVE_HEAD: '0e438c4f7e82b9b770faeaa94e3bb947146345c5'
+  A030_NATURAL_LV2_PRIOR_NATIVE_RUN: '52909316289'
+  A030_NATURAL_LV2_PRIOR_NATIVE_JOB: '163802657414'
+  A030_NATURAL_LV2_SOURCE_HEAD: 'ee6c852215e6d100ddbd96bd52ca6a5222da1bed'
+  A030_NATURAL_LV2_SOURCE_RUN: '52889186824'
+  A030_NATURAL_LV2_SOURCE_JOB: '163736752163'
+  A030_LV1_WELCOME_ACTUAL_HEAD: '0957c6781175c762b123240c5447d99546544af8'
+  A030_LV1_WELCOME_ACTUAL_RUN: '52906548428'
+  A030_LV1_WELCOME_ACTUAL_JOB: '163793622791'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_HEAD: '6a2a8dbdb41ca3b3898b0ece1daf1ce089549bfe'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_RUN: '52912611476'
+  A019_NATURAL_LV2_WELCOME_ACTUAL_JOB: '163813413304'
+  A019_NATURAL_LV2_WELCOME_COMBINED_HEAD: 'd40ea9813bdafbba735444db2ed208e56eeafd19'
+  A019_NATURAL_LV2_WELCOME_COMBINED_RUN: '52914220845'
+  A019_NATURAL_LV2_WELCOME_COMBINED_JOB: '163818690441'
+  A020_PRIOR_CONFIRM_ACTUAL_HEAD: '859168e3e2567fe09960e8d897e66d285c7efda1'
+  A020_PRIOR_CONFIRM_ACTUAL_RUN: '52918286401'
+  A020_PRIOR_CONFIRM_ACTUAL_JOB: '163832014483'
+  A020_FIRST_9501_SOURCE_HEAD: 'c80a87ddd300f000ee69c43021baaa868e4a5fc8'
+  A020_FIRST_9501_SOURCE_RUN: '52890169811'
+  A020_FIRST_9501_SOURCE_JOB: '163740005843'
+  A021_PRIOR_ENTRY_ACTUAL_HEAD: 'f01b7a048020963737211f65d2da8c3ec0c4bad9'
+  A021_PRIOR_ENTRY_ACTUAL_RUN: '52924058720'
+  A021_PRIOR_ENTRY_ACTUAL_JOB: '163850812074'
+  A021_FIRST_CLEAR_SOURCE_HEAD: 'a6259b675b4c726d4ff1c24c9cfaed06b450899c'
+  A021_FIRST_CLEAR_SOURCE_RUN: '52891468830'
+  A021_FIRST_CLEAR_SOURCE_JOB: '163744234826'
+  A022_PRIOR_CLEAR_ACTUAL_HEAD: 'd08d43bb9586462c3b6c056b539ab6685af254db'
+  A022_PRIOR_CLEAR_ACTUAL_RUN: '52927936127'
+  A022_PRIOR_CLEAR_ACTUAL_JOB: '163863436756'
+  A022_NEXT_CLEAR_SOURCE_HEAD: 'ba8e1cb5c6b894f648af87ed7d177c7b33f0e3d8'
+  A022_NEXT_CLEAR_SOURCE_RUN: '52893565534'
+  A022_NEXT_CLEAR_SOURCE_JOB: '163751196811'
+  A022_9502_SOURCE_HEAD: '0755139800821dca0b5b28ca108ea97cdc20cb74'
+  A022_9502_SOURCE_RUN: '52921722084'
+  A022_9502_SOURCE_JOB: '163843189003'
+  A022_9507_ACTUAL_HEAD: 'e4de54a56ab9ca0b1c3c68795858a639478409d6'
+  A022_9507_ACTUAL_RUN: '52935135925'
+  A022_9507_ACTUAL_JOB: '163887304265'
+  A022_9503_SOURCE_HEAD: 'e31f4b221a85942dd83fa917d325ee4566e0baa4'
+  A022_9503_SOURCE_RUN: '52923497769'
+  A022_9503_SOURCE_JOB: '163848979190'
+  A022_9502_ACTUAL_HEAD: '4511f4678c4718f7635bd6fd9f3dff3b0d561a69'
+  A022_9502_ACTUAL_RUN: '52940063257'
+  A022_9502_ACTUAL_JOB: '163903772420'
+  NATURAL20_PREVIEW_SOURCE_RUN: '52924488527'
+  NATURAL20_PREVIEW_SOURCE_JOB: '163852215720'
+  NATURAL20_PREVIEW_FRESH_PRIOR_RUN: '52977641950'
+  NATURAL20_PREVIEW_FRESH_PRIOR_JOB: '164028770995'
+jobs:
+  natural20-past-private-plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      # Read-only historical actual map10 evidence (#790 run52926313498/job163858165734).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d7362c8cfcd01460247139970c56ab874a1e66e6
+          path: .map10-tested
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-natural20-map10-source.yml
+          sparse-checkout-cone-mode: false
+      # Read-only prior actual first3170 evidence (#793 run52931823203/job163876294647).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 38204e84370ee7cf5b50a216c766dc24f05c7b77
+          path: .story3170-tested
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-natural20-story3170-source.yml
+          sparse-checkout-cone-mode: false
+      # Independent fixed historical source/native actual receipts only.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: e31f4b221a85942dd83fa917d325ee4566e0baa4
+          path: .9503-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-acceleration-fourth-clear-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 4511f4678c4718f7635bd6fd9f3dff3b0d561a69
+          path: .9502-native-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/ordinary_job2_acceleration_9502_clear_native.rs
+            .github/workflows/rust-native-next-9502-clear.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 26921b7e3209b6b77bea703713ee897a96e9eeda
+          path: .natural20-preview-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-natural20-past-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f1dc378641402b92c8ccba0d445e3bc15b5420a1
+          path: .natural20-fresh-native-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs
+            .github/workflows/rust-native-next-9503-clear.yml
+          sparse-checkout-cone-mode: false
+
+      # Historical actual #890 and #831 exact merged code only; neither
+      # old target is executed as a separate historical test.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f623a7e64e159a4a2d405ec3cab5aff158db5e25
+          path: .full3170-actual-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural20-full3170-source
+            .github/workflows/csharp-ordinary-job2-natural20-full3170-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: fd342c01ce6babf248877d5ddc587f2d52cc7028
+          path: .past-preview-native-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs
+            .github/workflows/rust-native-natural20-past-preview.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git -C .map10-tested rev-parse HEAD)" = d7362c8cfcd01460247139970c56ab874a1e66e6
+          test "$(git -C .map10-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 31610dcc9b9dab6ba456c04a45fd90c6f6f3c252
+          test "$(git -C .map10-tested rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-map10-source.yml)" = 94a2cc96317d916dc01ac9ebaa262643a77c52cf
+          test "$(git -C .map10-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .story3170-tested rev-parse HEAD)" = 38204e84370ee7cf5b50a216c766dc24f05c7b77
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 2e595dec5a069702c732057cf21c4398020f9b43
+          test "$(git -C .story3170-tested rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-story3170-source.yml)" = 317bdeeb30091888172db2618938739dd2e98923
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97eeb3514cee03fd79aa9f33c5a5d394b80882dc GameServer.Tutorials.cs
+          47baf98f3f07e3ec41dd74565934833dc8449956 TutorialCatalog.cs
+          b6205aba530d0850891bea580fc3039749dbeac8 tutorial-data.json
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          1ee7c34bd017954ea3dd9687c9c6732c535151fe CharStore.Branch.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          c16cea7d1c37d7fe3bffb76bb91e519281b8614f BladeSongCatalog.cs
+          5f62b4f4e85a9f98674f1dea3673a04b67c0b84b GameServer.LevelAccelerationEntry.cs
+          dfa10338c4321071811e556dde0770307cd711a8 GameServer.LevelAcceleration.cs
+          86368bcce518e404bd8ce89440fbbbc9ef2c2d11 GrowthDungeons.cs
+          39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
+          6529bc5b77aa19c3635e92aca2d4919cf9ca2553 CharStore.BladeSong.cs
+          4528ad477bb7edd9ffa98b14b15e92a080b56ea6 CharStore.LevelAcceleration.cs
+          efb6a9e7a4905d02c524900d2fb692b9898f711e LevelAcceleration.cs
+          f2298d6f79d1529cca0a52bb0e783793a10da398 level-acceleration.json
+          d499f43c000c5d13c95f9083f28553d12b333321 Packets.ExtendedRooms.cs
+          0e42064d8b7349d5b8e5cec0f8483f8affde24ca GameServer.OculusFlow.cs
+          e01c7165f7f24d1c8dfa713afa3998e18251dc4c GameServer.SirocoQuestChain.cs
+          6a921ba2073f5722c22d8f0a3ced92690570f60c GameServer.DevilRecovery.cs
+          6ae7372a499e1cdfc1ee4743d820056e90069013 GameServer.GrowthDungeons.cs
+          bb215d4312dc200ea085a297b8b776c6db9f6d40 GameServer.GriefTower.cs
+          617b0746a8b7693665f80c432df00a7414335023 GameServer.TownResume.cs
+          a5b1a438c6b522631cdb4fa28a5f3b80df6bd6bc CharStore.DailyFatigue.cs
+          ff96c5f6fca763899d105ca866fca58d076339a0 CharStore.Gifts.cs
+          07737758528153a7fcec28416b4c7eb9794d65fe GmPanelRates.cs
+          1ddfe91ae1e0dab3b6eb15e67b62501fc9f8828b BladeSongDungeons.cs
+          118321e3da55402c7cbf10a419cae9db6460ea29 AdventureChallenges.cs
+          f78e8c2eacd7e884808f3bdbf6a767449da03c70 AdventureChallenges.Pvf.cs
+          9cd6a6fe9b9b1c49e5c59b0ce2f716484ef46532 CharStore.CombatWear.cs
+          77781893b47a4cb03326a7617c54a620544c37ea CharStore.Growth.cs
+          ed772037e0d71df76f68483c576096b0c4b3df98 initial-job-skills.json
+          88fc139f4d90a08f2ab40cfacc92f8d06305a315 all-job-skills.json
+          7c0fa2490c3081eef0f38a444101d72245389623 SkillCatalog.cs
+          c549c49ddbc68c06fdc905953d8adb1fa7138c8a AwakeningProfiles.cs
+          2a27044d3a4052caf2a779ac3ae98c149afa40a5 awakening-profiles.json
+          fffdba6d8f36be8f398bf6949a42aef6f02ba9e9 ExpertJobs.cs
+          b4010bf04b8504c1b48d293338c4301d994e0f22 PetProgress.cs
+          86bc5317593c081ce3f77badf4e37f8ecf48e7e0 GameServer.DungeonRewards.cs
+          ae5bfe602bfcf06d98d8e6beab0540e39ad3246e GameServer.ModCoins.cs
+          53ab47e9b68cce8da1bcd9bffc0e761a9cb97fe1 GameServer.FestivalPass.cs
+          c42ca9aac98eda36959d472df3f41f56c43da3d8 CharStore.ChallengeEvents.cs
+          d8ad9b7c91c071ac836a01a74bca874e91376582 AdventureRecommended.cs
+          a4f9e9fb9a5b7cbb915c4fdbb1a63e7b58c7a75f GameServer.AssaultGift.cs
+          bb468732a344dc0c3e0fb73296754366d638ccca GameServer.JoannPotions.cs
+          4024a3fc3808edfa1abcb1c648d6ee27f21a2076 CharStore.GmPanelRole.cs
+          4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
+          79f0f9459fcd32aa157a1eb94c78d3702bb3981d GameServer.ElfTree.cs
+          aad3a1ccd596bdaef3f3d69bd15279e645eb9c7e PastQuests.cs
+          9aa0cd64e6d8e45996e2de05c7a6b3861091cbb3 GameServer.PastQuests.cs
+          e05bf6fe8353b5cdad77d71b0a6fd3fe970a42a1 LevelStory.cs
+          74291da6512baf9be7bfac9447f6a397a1b5280f QuestCatalog.cs
+          dfc48682b73d62f3186c0157a6fea9c569be8334 TownResume.Pvf.cs
+          b15aaaeee8fc787d101646d43cafb6f6c8e6a5b6 DungeonRewards.cs
+          e6d43ae1b26e020cb5b0e312c74bdda2bc0ca4b4 GameServer.StorySettlement.cs
+          5fe41f2840f2e02ef662a6f628f92e71c4c9735a TownTransition.cs
+          7b4db1c1c449de7b48f66c469849ffa1687e4a29 GameServer.Wuling.cs
+          d7529ff1eb4f8a75d42dade2c29e30d5da4c2587 GameServer.SkyCastle.cs
+          2a2623ccf906c41b6c0c780b45a59b19658df356 GameServer.StoryEntry.cs
+          df76fc0d9c82dff7f16a06a0737f209ff1eca3b2 StoryEntry.Pvf.cs
+          5d1aa1e0be9330f466f0e0fa426a11cf606e2483 PastQuests.GmMainline.cs
+          622432cf0a97ad399bd2f1d886b05739189b0034 past-quests.json
+          831b9408556d7b3728a78094dd2e1a45ed034b70 past-quest-texts.json
+          f83c616e58d5e4420dc99a570ab70f9826e0999b quest-catalog.json
+          4dedd8123891b01720a86eb464bfce81cffe6690 quest-rewards.json.gz
+          b22cd251d1177c9ecf6fb7ff0a9cbb8685ffca2c SirocoQuestChain.cs
+          91ea24f928343886944334e5619232e0beb40fb2 epic-quest-layouts.json.gz
+          ef88fe9c5934bb51c71570a9a0d9ea24b54fa531 epic-quest-rooms.json.gz
+          1d730f8bf5ca2879e2069c15e69ad8b34e86fbfe EpicQuests.cs
+          f06883b3ec396a762224758dc9e0e2e5c4f84650 GameServer.StoryScene.cs
+          d9817701d5641789828b9bd7653712318070288c CharStore.QuestCompletion.cs
+          304a7bcd1aeab55d93a287a1dd484249ff85e083 extended-quest-rooms.json
+          79031d1848c826a815e1dfa55ca99606bdbe4c58 StoryRouteDoors.Pvf.cs
+          82cf776e6c3d38c541da93a1646d755bd481e50b StoryFullClear.cs
+          e184ba1d6ecb331aea3b97c583264d05bb008d99 QuestRewards.cs
+          1da3cff4755d1e1ee5e2d3bffed0614d966e4b7d GameServer.QuestRewards.cs
+          6da7117df0348edb925c564eb4a0b2a4523332fd CharStore.GrowthContract.cs
+          f6f25f6d8531043d5238991c0c240b94e4ba2476 GameServer.StoryCards.cs
+          71beed75f6f929663ffb2b5ac77f41fde9c5002e GameServer.StoryCardMail.cs
+          9bc57eae9132814e32496e8cdc7f33689de53f0b CharStore.Adventure.cs
+          abf06410c9613802664f4ee8b87ec746cfe04e1b QuestObjectives.cs
+          87065e5867906eb12d6e4a7b93bafabe7e0fb6f0 LevelStory.Pvf.cs
+          BLOBS
+          test "$(git rev-parse HEAD:tools/csharp-natural20-past-delta-observation/Oracle.csproj)" = 235956ee1db5c4e8ae0a0680748c5c48480ec488
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          # Count the exact linked historical helper sources, not unrelated newer sibling test files.
+          oracle='tools/csharp-natural20-past-delta-observation/Oracle.csproj'
+          test "$(grep -Fc '<Compile Include=' "$oracle")" -eq 12
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled10100Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/ControlledNameDecoration.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3145HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3146SceneEntry.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural4873HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/PrivateQuestIsolation.cs" />' "$oracle")" -eq 1
+          test "$(git rev-parse HEAD:tools/csharp-natural20-past-delta-observation/Program.cs)" = 8bc4d1daeaf27b3467633af90cd33dfe727ff716
+          test "$(git rev-parse HEAD:tools/csharp-natural20-past-delta-observation/Natural20PastDelta.cs)" = 3328e510c38d4b1e5de9d28b63f3a0786157d4cb
+          # Prior actual #890 run53026974213/job164193798801, exact merged code.
+          test "$(git -C .full3170-actual-proof rev-parse HEAD)" = f623a7e64e159a4a2d405ec3cab5aff158db5e25
+          test "$(git -C .full3170-actual-proof rev-parse HEAD:tools/csharp-natural20-full3170-source/Program.cs)" = 88de83b5608d5d70a9897fc3e98705b97cb7d151
+          test "$(git -C .full3170-actual-proof rev-parse HEAD:tools/csharp-natural20-full3170-source/Oracle.csproj)" = 235956ee1db5c4e8ae0a0680748c5c48480ec488
+          test "$(git -C .full3170-actual-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-full3170-source.yml)" = 2d9fbba074502816d1a192fb711edaf3ea71d295
+          # Prior actual #831 run52981887759/job164042832870, exact merged code.
+          test "$(git -C .past-preview-native-proof rev-parse HEAD)" = fd342c01ce6babf248877d5ddc587f2d52cc7028
+          test "$(git -C .past-preview-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs)" = b541ee0cf7ad57cc0f260528823f465b0af6f2e1
+          test "$(git -C .past-preview-native-proof rev-parse HEAD:.github/workflows/rust-native-natural20-past-preview.yml)" = c78e1c3e609eb6e8d8fb46ee102b7250e825eb8f
+          git diff --check
+      - name: Verify fixed historical native facts and targeted internal-plan preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$(git -C .9503-source-proof rev-parse HEAD)" = "$A022_9503_SOURCE_HEAD"
+          test "$(git -C .9503-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 20a28d2bb04496dbdb971c7e0d66529642bd7716
+          test "$(git -C .9503-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .9503-source-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-acceleration-fourth-clear-source.yml)" = 98727cba5ebc0ebd7cad52261bffc76bc616e9d9
+          test "$(git -C .9502-native-proof rev-parse HEAD)" = "$A022_9502_ACTUAL_HEAD"
+          test "$(git -C .9502-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9502_clear_native.rs)" = 831420538917d213b0c368a492d5da06cf142dd4
+          test "$(git -C .9502-native-proof rev-parse HEAD:.github/workflows/rust-native-next-9502-clear.yml)" = 77919f422fa28bd48ba00f6cf0ad943b266c2922
+          test "$A022_9503_SOURCE_RUN" = 52923497769
+          test "$A022_9503_SOURCE_JOB" = 163848979190
+          test "$A022_9502_ACTUAL_RUN" = 52940063257
+          test "$A022_9502_ACTUAL_JOB" = 163903772420
+          test "$(git -C .natural20-preview-source-proof rev-parse HEAD)" = 26921b7e3209b6b77bea703713ee897a96e9eeda
+          test "$(git -C .natural20-preview-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 1b317959111b70b6dd5a64fb034fee802defc5a1
+          test "$(git -C .natural20-preview-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .natural20-preview-source-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-past-source.yml)" = 58467d070515c9a32152c8cfcf0cf424dcb8ceb6
+          test "$(git -C .natural20-fresh-native-proof rev-parse HEAD)" = f1dc378641402b92c8ccba0d445e3bc15b5420a1
+          test "$(git -C .natural20-fresh-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs)" = f02624837deec8123a92a129b6f234c4df752243
+          test "$(git -C .natural20-fresh-native-proof rev-parse HEAD:.github/workflows/rust-native-next-9503-clear.yml)" = a41b76870310f24b7460d6ffcd17c3828e603dbe
+          test "$NATURAL20_PREVIEW_SOURCE_RUN" = 52924488527
+          test "$NATURAL20_PREVIEW_SOURCE_JOB" = 163852215720
+          test "$NATURAL20_PREVIEW_FRESH_PRIOR_RUN" = 52977641950
+          test "$NATURAL20_PREVIEW_FRESH_PRIOR_JOB" = 164028770995
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 7cb988eb4aba39a6e54182a53e33f81477f8312d
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502.rs)" = 1023da6d42b26198e820f38bf8152fbfa50887e7
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502_returned9503.rs)" = 42c8f9a60b969444a33d29bada6d41b3849aeb09
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9503.rs)" = 678d825bed985684de158d8f1c83e9f872ed27cc
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9502_paid.rs)" = a792d9d673abdc12d17b4b7cf4ee9930043b5fb9
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_paid.rs)" = 83523f07f7c31a08c8b299b6392fe5dac3ad7f27
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_clear.rs)" = e39c363cd083ff1abc17a60dcd29a03622ced098
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_paid.rs)" = d722aa4c75073525431da913fcfb49a144fc9f5e
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_first.rs)" = 2a388df67d8e2b3959a6b9606101805dbfbe839c
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 5edb1bfc1c8858a4ea881f1262b7d5bce69d5e26
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_paid.rs)" = db3e0ff7271d01b4955fbdc406d95ebf693e0177
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_role.rs)" = 133d7e8f52a2aba892c6b1b0e66b155e87c75133
+          test "$(git rev-parse HEAD:apps/native-host/src/town_exit.rs)" = 68d7ebe96d0ad163c69a947be607b9925b25af33
+          test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9507_reward.rs)" = 2f27ce8fea812feaf45377b938dfb72d4e731230
+          test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_level10_reward.rs)" = a8c587bd4ff86da18cf03fbd00b96dedf0aef5c0
+          test "$(git rev-parse HEAD:apps/native-host/src/manual_past_preview.rs)" = 2a83d6d69d6ac46b31b6d648f0382bd2f759fd22
+          test "$(git rev-parse HEAD:apps/native-host/src/game_growth_roster_designation.rs)" = 363ec67a4fd9ac36b7e27eaeeeebe036aa5cfd3e
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_admission.rs)" = 37821e99f7397332ada26ecc948715dc62aa211d
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_first.rs)" = 79610bb37a1f21fd5b25dc6903e6074708c5d822
+          test "$(git rev-parse HEAD:apps/native-host/src/town_entry.rs)" = 4405982ce7418deff28fa3979d2aba89abead9a2
+          test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs)" = 42ba4a18aedf614b66e9f3835d2cface5abccca8
+          test "$(git rev-parse HEAD:apps/native-host/src/manual_past_skip.rs)" = e5835670b12112cdcdf60eca0b5d9c1cf7fafb3c
+          test "$(git rev-parse HEAD:apps/native-host/src/manual_past_skip/transfer_table.rs)" = 76d6bc5fedd2aea0f30770296e01f4cec7845504
+          test "$(git rev-parse HEAD:apps/native-host/src/selection_switch.rs)" = b91c1d091e67ccffd143ca062862d0650b80d92d
+          test "$(git rev-parse HEAD:apps/native-host/src/lib.rs)" = 10621eeb1bbc0615cfd7ab0e48475d386dc6f334
+          test "$(git rev-parse HEAD:apps/native-host/Cargo.toml)" = d06f42df26867702e192e1f54ca0354b7a804ac2
+          test "$(git rev-parse HEAD:apps/native-host/Cargo.lock)" = 2c693c063686a6ae518b3e041c98cfaeedf639d2
+          test "$(git rev-parse HEAD:crates/domain/src/native_level_progression.rs)" = 9fdb5b8fe3bf2f58564497f2eafa0c77ff7fa1be
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/natural20-private-plan-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          if ! dotnet build tools/csharp-natural20-past-delta-observation/Oracle.csproj -c Release -m:1 -p:UseSharedCompilation=false "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$private/source-build.log" 2>&1; then
+            echo 'phase=source-build pass=0 fail=1'; exit 1
+          fi
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'phase=rust-toolchain pass=0 fail=1'; exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/manual_past_skip.rs apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs > "$private/fmt.log" 2>&1; then
+            echo 'phase=rust-format pass=0 fail=1'; exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test ordinary_job2_natural20_past_preview_native --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]' "$private/clippy.log" | sort -u | head -16 || true
+            echo 'phase=rust-scoped-strict pass=0 fail=1'; exit 1
+          fi
+          target='manual_past_skip::natural20_readonly_plan_tests::actual_natural20_past_plan_same_round_source_without_write'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --list > "$private/list.log" 2>&1
+          test "$(grep -Fxc "$target: test" "$private/list.log")" -eq 1
+          grep -Fxq '1 test, 0 benchmarks' "$private/list.log"
+          name='manual_past_skip::natural20_prior_fixture::native_next_9503_clear_name_preflight'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$name" -- --exact > "$private/name.log" 2>&1
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/name.log"
+          echo 'NATURAL20_PRIVATE_PLAN_PREFLIGHT_PASS source_build=1 actual_discovered=1 real_name_constructor=1 no_sql=true'
+      - name: Actual original private delta then independent native read-only plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$RUNNER_TEMP/natural20-private-plan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ ! -e "$private" && ! -L "$private" ]]
+          mkdir -m 700 -- "$private"
+          source_label="natural20-private-plan-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_label="natural20-private-plan-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          source_cid=''
+          native_cid=''
+          native_private=''
+          remove_owned() {
+            local label="$1" expected="$2" found observed
+            found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)" || return 1
+            if [[ -z "$found" ]]; then [[ -z "$expected" ]]; return; fi
+            [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$expected" || "$found" == "$expected" ) ]] || return 1
+            observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" || return 1
+            [[ "$observed" == "$found /$label $label" ]] || return 1
+            docker rm -fv "$found" >/dev/null 2>&1
+          }
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            remove_owned "$source_label" "$source_cid" || status=1
+            remove_owned "$native_label" "$native_cid" || status=1
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < $1 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+            [[ $(( (now + 7200) / 86400 )) -eq "$comparison_day" ]]
+          }
+          comparison_day=$(( ($(date -u +%s) + 7200) / 86400 ))
+          same_day_window 900
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private/pull.log" 2>&1
+
+          # Two separately generated databases and accounts. No source state
+          # or identity is ever imported into the native scenario.
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          game_owner="natural_$(openssl rand -hex 4)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          source_db="dnf100_natural_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          source_cid="$(docker run -d --name "$source_label" --label "dof100-audit=$source_label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/source-start.log")"
+          [[ "$source_cid" =~ ^[0-9a-f]{64}$ ]]
+          sql_source() { docker exec -i "$source_cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$source_cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql_source >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql_source >"$private/source-setup.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$password"
+          export NATURAL_PREFLIGHT_OWNER="$game_owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$game_password" NATURAL_PREFLIGHT_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          docker exec -e "MYSQL_PWD=$password" "$source_cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$source_db" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          same_day_window 900
+          if ! dotnet run --no-build --no-restore -c Release --project tools/csharp-natural20-past-delta-observation/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private/source-summary.json" --ordinary-job2-natural20-past-source >"$private/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=[a-z0-9-]{1,80}' "$private/source.log" | tail -1 || true
+            echo 'phase=original-past-delta pass=0 fail=1'; exit 1
+          fi
+          source_marker='CSHARP_ORDINARY_JOB2_NATURAL20_PAST_PASS natural-level20=1 fresh-before-past=1 actual-preview=1 actual-past-once=1 exact-role-and-source-carry=1 quests3156-3161-3167=1 ordinary-gate-eligible=1 repeat-no-write=1 no-map-entry=true no-level-reward-claim=true no-attachment-claim=true'
+          test "$(grep -Fxc "$source_marker" "$private/source.log")" -eq 1
+          # Validate exact safe source summary before Rust is permitted to run.
+          # The digest is never printed, sent to GITHUB_OUTPUT or uploaded.
+          if ! python3 - "$private/source-summary.json" "$private/source-delta" <<'PY_CHECK' >"$private/summary-check.log" 2>&1
+          import json, os, re, stat, sys
+          with os.fdopen(os.open(sys.argv[1], os.O_RDONLY | os.O_NOFOLLOW), "r", encoding="utf-8") as f:
+              info=os.fstat(f.fileno())
+              assert stat.S_ISREG(info.st_mode) and info.st_mode & 0o077 == 0 and 0 < info.st_size < 8192
+              v=json.load(f)
+          assert set(v)=={"SourceCommit","RustCommit","Job","Grow","Level","ActualNatural20","ActualFreshBeforePast","ActualPreview","ActualPastOnce","ExactRoleAndSourceCarry","Actual3156","Actual3161","Actual3167","ActualGateEligibility","RepeatNoWrite","NoMapEntry","NoLevelRewardClaim","NoAttachmentClaim","PastDeltaSha256"}
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert (v["Job"],v["Grow"],v["Level"])==(2,1,20)
+          for k in ("ActualNatural20","ActualFreshBeforePast","ActualPreview","ActualPastOnce","ExactRoleAndSourceCarry","Actual3156","Actual3161","Actual3167","ActualGateEligibility","RepeatNoWrite","NoMapEntry","NoLevelRewardClaim","NoAttachmentClaim"):
+              assert v[k] is True
+          digest=v["PastDeltaSha256"]
+          assert isinstance(digest,str) and re.fullmatch(r"[0-9a-f]{64}",digest)
+          with os.fdopen(os.open(sys.argv[2],os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,0o600),"w",encoding="ascii") as f:
+              f.write(digest)
+          PY_CHECK
+          then
+            echo 'phase=source-private-summary pass=0 fail=1'; exit 1
+          fi
+          echo "$source_marker"
+          source_completed_cid="$source_cid"
+          remove_owned "$source_label" "$source_cid"
+          source_cid=''
+          unset NATURAL_PREFLIGHT_SQL_USER NATURAL_PREFLIGHT_SQL_PASSWORD NATURAL_PREFLIGHT_OWNER NATURAL_PREFLIGHT_LOGIN_SECRET NATURAL_PREFLIGHT_MAC CN100_MYSQL_CONNECTION game_owner game_password game_mac db_user password source_db
+          same_day_window 600
+
+          native_private="$(mktemp -d "$RUNNER_TEMP/natural20-preview-native-XXXXXX")"
+          printf '%s' "$native_private" > "$private/native-private-path"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          export NATURAL20_PREVIEW_NATIVE_DATABASE="dnf100_natural20_preview_$suffix"
+          export NATURAL20_PREVIEW_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export NATURAL20_PREVIEW_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export NATURAL20_PREVIEW_NATIVE_MAC="$(openssl rand -hex 6)"
+          export NATURAL20_PREVIEW_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$NATURAL20_PREVIEW_NATIVE_DATABASE" "$NATURAL20_PREVIEW_NATIVE_OWNER" "$NATURAL20_PREVIEW_NATIVE_PASSWORD" "$NATURAL20_PREVIEW_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          native_cid="$(docker run -d --name "$native_label" --label "dof100-audit=$native_label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/native-start.log")"
+          [[ "$native_cid" =~ ^[0-9a-f]{64}$ && "$native_cid" != "$source_completed_cid" ]]
+          sql_native() { docker exec -i "$native_cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$native_cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql_native >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$NATURAL20_PREVIEW_NATIVE_DATABASE" "$NATURAL20_PREVIEW_NATIVE_DATABASE" "$db_user"
+          } | sql_native >"$private/native-setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          docker exec -e "MYSQL_PWD=$password" "$native_cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$NATURAL20_PREVIEW_NATIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          same_day_window 600
+          NATURAL20_PLAN_SOURCE_DELTA_SHA256="$(cat "$private/source-delta")"
+          [[ "$NATURAL20_PLAN_SOURCE_DELTA_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          export NATURAL20_PLAN_SOURCE_DELTA_SHA256
+          rm -f -- "$private/source-delta" "$private/source-summary.json"
+          target='manual_past_skip::natural20_readonly_plan_tests::actual_natural20_past_plan_same_round_source_without_write'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact --ignored --nocapture --test-threads=1 >"$private/native.log" 2>&1; then
+            echo 'phase=native-private-plan pass=0 fail=1'; exit 1
+          fi
+          prior_marker='NATIVE_NATURAL20_PAST_PREVIEW_ONLY_PASS actual_auth=5 fresh_lv20=true actual_ready=true source_preview=1 whole_physical_zero=true no_task_skip_or_entry=true'
+          marker='NATIVE_NATURAL20_PAST_PRIVATE_PLAN_PASS source_delta_exact=true actual_fresh_owner=true candidate_repeat_empty=true whole_physical_zero=true no_task_skip_or_entry=true'
+          grep -Eq "^(test $target \.\.\. )?$prior_marker$" "$private/native.log"
+          grep -Fxq "$marker" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+          unset NATURAL20_PLAN_SOURCE_DELTA_SHA256 RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD NATURAL20_PREVIEW_NATIVE_OWNER NATURAL20_PREVIEW_NATIVE_PASSWORD NATURAL20_PREVIEW_NATIVE_MAC password db_user
+      - name: Remove only exact run-owned isolated containers and private test directory
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          for kind in source native; do
+            label="natural20-private-plan-$kind-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+            if [[ -z "$found" ]]; then continue; fi
+            [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+              [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]
+            docker rm -fv "$found" >/dev/null 2>&1
+          done
+          private="$RUNNER_TEMP/natural20-private-plan-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if [[ -e "$private" || -L "$private" ]]; then
+            [[ -d "$private" && ! -L "$private" && "$(realpath -- "$private")" == "$private" ]]
+            if [[ -f "$private/native-private-path" && ! -L "$private/native-private-path" ]]; then
+              native_private="$(cat "$private/native-private-path")"
+              [[ "$(dirname -- "$native_private")" == "$RUNNER_TEMP" && "$(basename -- "$native_private")" =~ ^natural20-preview-native-[A-Za-z0-9]{6}$ ]]
+              if [[ -e "$native_private" || -L "$native_private" ]]; then
+                [[ -d "$native_private" && ! -L "$native_private" && "$(realpath -- "$native_private")" == "$native_private" ]]
+                rm -rf -- "$native_private"
+              fi
+            fi
+            rm -rf -- "$private"
+          fi
