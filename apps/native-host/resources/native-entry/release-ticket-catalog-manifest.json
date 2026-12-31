@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "scope": "public-source-completion-ticket-catalogs-only",
+  "source_repository": "panliming666/dof100",
+  "source_commit": "fd72e69992bcdf9cf46257469944832420df8a28",
+  "source_blobs": {
+    "CompletionTickets.Pvf.cs": "4302ea2db0a0d855a211dfce6ed0467f008bbd12",
+    "FreshRoot.csproj": "cbdf11a915b911fea922af7688554620ee3f4e8f"
+  },
+  "complete_manifest_verified": false,
+  "resources": [
+    {
+      "file": "awakening-ticket-catalog.json",
+      "schema": 1,
+      "rules": 9,
+      "sha256": "5da65766f1eaf71a9804b58707dcbbfea5e09d69a527a974b031f9fc3ae80a4b",
+      "size": 3101
+    },
+    {
+      "file": "growth-equip-ticket-catalog.json",
+      "schema": 1,
+      "rules": 17,
+      "sha256": "eace0e423302a88d21837b82ec3e14b6e85a88dd2212910d7af8854a41d3abde",
+      "size": 2962
+    }
+  ],
+  "source_file_sha256": {
+    "CompletionTickets.Pvf.cs": "bd07a36af325e866574d5681f77364082d350af5f862178fbf00e6ada6efec09",
+    "FreshRoot.csproj": "1b4c0383625f95bc6876b9eb73ebbf05352a62e9a8790f12c56b3612c276fb0c"
+  }
+}

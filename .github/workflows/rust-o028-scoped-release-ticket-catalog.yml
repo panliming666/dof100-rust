@@ -1,0 +1,79 @@
+name: O028 scoped public source catalog release artifact smoke
+on:
+  push:
+    branches: ['hold/prd-o028-scoped-release-ticket-catalog']
+    paths:
+      - 'apps/native-host/resources/native-entry/release-ticket-catalog-manifest.json'
+      - 'apps/native-host/resources/native-entry/awakening-ticket-catalog.json'
+      - 'apps/native-host/resources/native-entry/growth-equip-ticket-catalog.json'
+      - 'apps/native-host/src/completion_ticket_catalog.rs'
+      - 'tools/check-offline-release-ticket-catalog.py'
+      - '.github/workflows/rust-o028-scoped-release-ticket-catalog.yml'
+permissions:
+  contents: read
+concurrency:
+  group: o028-scoped-release-ticket-catalog-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  scoped-release-catalog:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Exact checked-in public source evidence and affected catalog bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/release-ticket-catalog-manifest.json)" = cc4a424e610341880d757529fc5c3c4e0009efb1
+          test "$(git rev-parse HEAD:tools/check-offline-release-ticket-catalog.py)" = fc8f079c81eaf54606132affa8cba593a61fd5bd
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/awakening-ticket-catalog.json)" = 6ad32934e56924bf5c26bf328b769074a9bb404c
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/growth-equip-ticket-catalog.json)" = 549757fb66f61bacbc7d9ab7806db755a3247972
+          test "$(git rev-parse HEAD:apps/native-host/src/completion_ticket_catalog.rs)" = 3bf835cfd3c77da78f680318cb8741eae23b4650
+          # Prior actual G030 source oracle is only pinned code evidence;
+          # this release smoke does not check out or rerun C#.
+          test "$(git rev-parse HEAD:tools/csharp-completion-ticket-catalog-oracle/Program.cs)" = cd941202907132741ffbc49d4455a649717b53af
+          test "$(git rev-parse HEAD:tools/csharp-completion-ticket-catalog-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/rust-g030-local-ticket-catalog.yml)" = 02f4499c80153417e48ee5bdc8c8113376f3950d
+          test ! -e "$GITHUB_WORKSPACE/.csharp-reference"
+          git diff --check
+          python3 -c 'import ast; from pathlib import Path; ast.parse(Path("tools/check-offline-release-ticket-catalog.py").read_text())'
+      - name: Offline release build and isolated local binary-only package smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          private="$(mktemp -d "$RUNNER_TEMP/o028-release-ticket-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'O028 dependency/toolchain preparation failed (private log withheld)'
+            exit 1
+          fi
+          export CARGO_TARGET_DIR="$private/target"
+          if ! cargo +1.88.0 build --manifest-path apps/native-host/Cargo.toml --release --bin dof100-native-host --locked --offline > "$private/build.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]' "$private/build.log" | sort -u | head -8 || true
+            echo 'O028 locked offline release build failed (private log withheld)'
+            exit 1
+          fi
+          mkdir "$private/distribution"
+          binary="$CARGO_TARGET_DIR/release/dof100-native-host"
+          test -f "$binary" && test -x "$binary"
+          install -m 0755 "$binary" "$private/distribution/dof100-native-host"
+          if ! python3 tools/check-offline-release-ticket-catalog.py "$(realpath "$GITHUB_WORKSPACE")" "$(realpath "$binary")" "$(realpath "$private/distribution")" > "$private/smoke.log" 2>&1; then
+            echo 'O028 scoped copied release smoke failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_O028_SCOPED_RELEASE_PASS release_binary_copy=1 public_source_catalogs=2 exact_rows=26 no_source_checkout_no_fixture_response_no_database=true complete_manifest=false'
+          grep -Fxq "$marker" "$private/smoke.log"
+          echo "$marker"
+          # No release, artifact upload, copied proprietary PVF or test responses.
