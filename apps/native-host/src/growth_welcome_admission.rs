@@ -97,12 +97,16 @@ impl OwnRead {
 pub(crate) fn expected_registration(
     owner: &str,
     role: u16,
+    level: u8,
     registered: i64,
     revision: i64,
 ) -> Option<Value> {
+    if !matches!(level, 1 | 2) {
+        return None;
+    }
     match revision {
-        1 => Some(super::canonical_pending(owner, role, registered)),
-        3 => Some(super::canonical_sent(owner, role, registered, false)),
+        1 => Some(super::canonical_pending(owner, role, level, registered)),
+        3 => Some(super::canonical_sent(owner, role, level, registered, false)),
         _ => None,
     }
 }
@@ -248,6 +252,20 @@ impl Admission {
         }
         Ok(())
     }
+    /// Read-only projection of the actual canonical, unconfirmed Lv2 member.
+    /// This does not confirm or establish acceleration entry eligibility.
+    pub(crate) fn natural_lv2_unconfirmed_prompt(&self) -> Option<Vec<u8>> {
+        if self.prior.row.level != 2
+            || self.current_profile.is_closed()
+            || self.prior.own_registration["AccelerationConfirmed"] != Value::Bool(false)
+        {
+            return None;
+        }
+        let mut body = vec![0; 14];
+        body[1] = 1;
+        body[6..10].copy_from_slice(&1i32.to_le_bytes());
+        Some(body)
+    }
     pub(crate) fn profile(&self) -> &Observation {
         &self.current_profile
     }
@@ -281,9 +299,9 @@ mod tests {
             other: Default::default(),
         };
         let registration = if retained {
-            super::super::canonical_sent(&row.account_id, row.id, NOW - 10, false)
+            super::super::canonical_sent(&row.account_id, row.id, row.level, NOW - 10, false)
         } else {
-            super::super::canonical_pending(&row.account_id, row.id, NOW - 10)
+            super::super::canonical_pending(&row.account_id, row.id, row.level, NOW - 10)
         };
         let document = if retained {
             JourneyDocument {

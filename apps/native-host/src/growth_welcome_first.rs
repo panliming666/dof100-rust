@@ -39,13 +39,13 @@ pub(crate) struct OwnView<'a> {
     pub(crate) current_owner_verified: bool,
 }
 
-fn canonical_pending(owner: &str, role: u16, at: i64) -> Value {
+fn canonical_pending(owner: &str, role: u16, level: u8, at: i64) -> Value {
     json!({
         "AccountId": owner,
         "Revision": 1,
         "CharId": role,
         "RosterIndex": 0,
-        "InitialLevel": 1,
+        "InitialLevel": level,
         "RegisteredAt": at,
         "RequiresAccelerationChoice": true,
         "AccelerationConfirmed": false,
@@ -68,8 +68,14 @@ fn canonical_pending(owner: &str, role: u16, at: i64) -> Value {
     })
 }
 
-fn canonical_sent(owner: &str, role: u16, registered: i64, first_info_pending: bool) -> Value {
-    let mut value = canonical_pending(owner, role, registered);
+fn canonical_sent(
+    owner: &str,
+    role: u16,
+    level: u8,
+    registered: i64,
+    first_info_pending: bool,
+) -> Value {
+    let mut value = canonical_pending(owner, role, level, registered);
     value["Revision"] = json!(if first_info_pending { 2 } else { 3 });
     value["FirstRewardSent"] = json!(true);
     value["GrowthWelcomePending"] = json!(false);
@@ -85,7 +91,7 @@ fn known_owner(view: &OwnView<'_>, now: i64) -> Result<Option<i64>, StoreError> 
         || view.row.id == 0
         || view.row.account_id != view.owner
         || view.row.slot != 0
-        || view.row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(view.row)
         || view.row.job != 2
         || now <= 0
     {
@@ -144,10 +150,12 @@ pub(crate) fn classify(view: &OwnView<'_>, now: i64) -> Result<Option<ArchiveKin
     let Some(registered) = known_owner(view, now)? else {
         return Ok(None);
     };
-    if *view.registration == canonical_pending(view.owner, view.row.id, registered) {
+    if *view.registration == canonical_pending(view.owner, view.row.id, view.row.level, registered)
+    {
         return Ok(exact_empty_document(view.document).then_some(ArchiveKind::Pending));
     }
-    if *view.registration != canonical_sent(view.owner, view.row.id, registered, false)
+    if *view.registration
+        != canonical_sent(view.owner, view.row.id, view.row.level, registered, false)
         || view.document.revision <= 0
     {
         return Ok(None);
@@ -243,8 +251,20 @@ pub(crate) fn first_expected(
         world_after_first,
         world_after_info,
         registration_before: view.registration.clone(),
-        registration_after_first: canonical_sent(view.owner, view.row.id, registered, true),
-        registration_after_info: canonical_sent(view.owner, view.row.id, registered, false),
+        registration_after_first: canonical_sent(
+            view.owner,
+            view.row.id,
+            view.row.level,
+            registered,
+            true,
+        ),
+        registration_after_info: canonical_sent(
+            view.owner,
+            view.row.id,
+            view.row.level,
+            registered,
+            false,
+        ),
         document_before: view.document.clone(),
         document_after: JourneyDocument {
             revision: doc_revision,
@@ -325,7 +345,7 @@ mod tests {
     #[test]
     fn exact_original_first_only_two_flags_one_mail_receipt() {
         let row = row();
-        let pending = canonical_pending(&row.account_id, row.id, NOW - 10);
+        let pending = canonical_pending(&row.account_id, row.id, row.level, NOW - 10);
         let empty = JourneyDocument {
             revision: 0,
             document: None,
@@ -385,7 +405,7 @@ mod tests {
     #[test]
     fn no_unverified_owner_partial_flags_claimed_mail_or_other_day() {
         let row = row();
-        let pending = canonical_pending(&row.account_id, row.id, NOW - 10);
+        let pending = canonical_pending(&row.account_id, row.id, row.level, NOW - 10);
         let empty = JourneyDocument {
             revision: 1,
             document: Some(default_document()),
