@@ -1,7 +1,7 @@
 name: Original A017 unavailable community exact current owner
 on:
   push:
-    branches: ['draft/prd-a017-pass-community-source-20261230']
+    branches: ['hold/prd-a017-pass-community-source-20261230']
     paths:
       - 'tools/csharp-pass-community-oracle/**'
       - '.github/workflows/csharp-pass-community-source.yml'
