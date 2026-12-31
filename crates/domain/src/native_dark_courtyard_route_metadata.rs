@@ -73,3 +73,47 @@ impl DarkCourtyardSourceLayout {
         self.rooms.iter().copied().find(|tile| tile.map == map)
     }
 }
+
+/// History for the already observed current week and character. Missing
+/// means known absent in that source read, not an unobserved history.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DarkObservedSequence {
+    Current(i32),
+    KnownMissing,
+}
+
+/// The source's legacy window comparison for the same week and character.
+/// No character identity, account state, or permission is established here.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DarkObservedWindow {
+    Matching { completed: i32 },
+    NotMatching,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedDarkFloorHistory {
+    pub sequence: DarkObservedSequence,
+    /// None means this comparison is not observed, not NotMatching.
+    pub legacy_window: Option<DarkObservedWindow>,
+}
+
+/// Source fd72 GameServer.DarkWorld.cs DarkNextFloor display only.
+/// Returns no candidate for unknown or invalid required observations.
+/// This is neither a next-floor action nor an actual progress receipt.
+pub fn observe_dark_next_floor(observed: Option<ObservedDarkFloorHistory>) -> Option<u8> {
+    let observed = observed?;
+    let cleared = match observed.sequence {
+        DarkObservedSequence::Current(-1) | DarkObservedSequence::KnownMissing => {
+            match observed.legacy_window? {
+                DarkObservedWindow::Matching { completed } => completed,
+                DarkObservedWindow::NotMatching => 0,
+            }
+        }
+        DarkObservedSequence::Current(sequence) => sequence,
+    };
+    match cleared {
+        0..=19 => Some((cleared + 1) as u8),
+        20 => Some(1),
+        _ => None,
+    }
+}

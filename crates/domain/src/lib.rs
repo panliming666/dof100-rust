@@ -524,6 +524,9 @@ pub mod native_regular_potion_metadata;
 pub mod native_weapon_grade_109;
 
 pub mod native_dark_courtyard_route_metadata;
+pub mod native_dark_board_display;
+pub mod native_neo_dimension_display;
+pub mod native_aeterna_hard_display;
 pub mod native_emblem_supplemental_colors;
 pub mod native_weapon_grade_114_116;
 pub mod native_worn_quality_display;
