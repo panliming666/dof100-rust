@@ -648,3 +648,5 @@ pub mod native_gathering_result_counts;
 pub mod native_grave_roster_best_display;
 pub mod native_miang_odd_grade_display;
 pub mod native_worn_fame_source_lookup;
+
+pub mod native_wedding_result_observation;
