@@ -1,7 +1,7 @@
 name: Native isolated own Arad first pass fact diagnostic
 on:
   push:
-    branches: ['hold/prd-a013-native-arad-first-pass-fact']
+    branches: ['draft/prd-a013-native-arad-first-pass-fact']
     paths:
       - 'apps/native-host/tests/arad_first_pass_fact_tcp.rs'
       - '.github/workflows/rust-a013-native-arad-first-pass-fact.yml'
@@ -191,7 +191,7 @@ jobs:
             echo 'A013 actual own first pass fact diagnostic failed (private log withheld)'
             exit 1
           fi
-          marker='NATIVE_A013_PASS_FACT_PREREQUISITE_PASS original_source_run=52802674990 actual_auth=2 actual_current_own_region0_roster=2 no_tutorial_gift=true no_arad_start_or_pass_fact=true'
+          marker='NATIVE_A013_FIRST_PASS_FACT_PASS actual_own_no_gift_region0=1 actual_a012_first_page=1 actual_first_floor=1 exact_type60_fact=1 duplicate_zero=1 stop_zero_reward=1 one_start_and_one_stop_commit=true no_other_assets=true'
           grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
           echo "$marker"
