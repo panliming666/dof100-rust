@@ -8,7 +8,7 @@ use dof100_native_host::{
     auth_http::{AuthHttpServer, HostClock, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
     journey_schedule::JourneySchedule,
-    stage_launch_config::load_local_launch_config,
+    stage_launch_config::{LaunchConfig, load_local_launch_config},
     store::{NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use std::{
@@ -376,13 +376,30 @@ fn local_network_check() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+fn local_stage_config_for_live_startup() -> Result<LaunchConfig, Box<dyn Error>> {
+    // Only the trusted local startup path chooses the policy. A failed
+    // explicit config is never historical. Validate before DB or listeners;
+    // valid staged mode is still intentionally not live-ready.
+    let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
+    let stage_config = load_local_launch_config(stage_path.as_deref())
+        .map_err(|_| "native stage launch configuration invalid or unavailable")?;
+    stage_config
+        .require_live_startup_ready()
+        .map_err(|_| "native staged launch runtime not yet ready")?;
+    Ok(stage_config)
+}
+
 fn local_preflight() -> Result<(), Box<dyn Error>> {
+    let stage_config = local_stage_config_for_live_startup()?;
     let database = local_database_config()
         .map_err(|_| "native preflight: invalid local database configuration")?;
-    let store = NativeMysqlStore::open(database).map_err(|error| match error {
-        StoreError::InvalidRecord => "native preflight: incompatible local database",
-        _ => "native preflight: local database unavailable",
-    })?;
+    let store =
+        NativeMysqlStore::open_with_launch_config(database, stage_config).map_err(|error| {
+            match error {
+                StoreError::InvalidRecord => "native preflight: incompatible local database",
+                _ => "native preflight: local database unavailable",
+            }
+        })?;
     let (auth_address, game_address, game_config) = local_game_config()
         .map_err(|_| "native preflight: invalid local listener configuration")?;
     NativeGameServer::preflight_local_startup(
@@ -570,15 +587,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() && args != ["run"] && !managed_child {
         return Err("use --help for native host configuration".into());
     }
-    // Only the trusted local startup path chooses the policy. A failed
-    // explicit config is never historical. Validate before DB or listeners;
-    // valid staged mode is still intentionally not live-ready.
-    let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
-    let stage_config = load_local_launch_config(stage_path.as_deref())
-        .map_err(|_| "native stage launch configuration invalid or unavailable")?;
-    stage_config
-        .require_live_startup_ready()
-        .map_err(|_| "native staged launch runtime not yet ready")?;
+    let stage_config = local_stage_config_for_live_startup()?;
     #[cfg(not(target_os = "linux"))]
     if managed_child {
         return Err("native managed runtime: unsupported platform".into());

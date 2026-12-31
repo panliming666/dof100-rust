@@ -37,20 +37,27 @@ impl Drop for Scratch {
 }
 
 fn assert_stopped(scratch: &Scratch, config: &Path, reason: &str) {
-    let output = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"))
-        .arg("run")
-        .env_clear()
-        .env("DNF100_STAGE_LAUNCH_CONFIG", config)
-        .current_dir(&scratch.0)
-        .output()
-        .unwrap();
-    assert!(!output.status.success(), "staged startup must stop");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(reason), "unexpected stage startup result");
-    assert!(
-        !String::from_utf8_lossy(&output.stdout).contains("listeners started"),
-        "staged startup must not start listeners"
-    );
+    for command in ["run", "--preflight"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_dof100-native-host"))
+            .arg(command)
+            .env_clear()
+            .env("DNF100_STAGE_LAUNCH_CONFIG", config)
+            .current_dir(&scratch.0)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "staged startup must stop");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(reason), "unexpected stage startup result");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            !stdout.contains("listeners started"),
+            "staged startup must not start listeners"
+        );
+        assert!(
+            !stdout.contains("Native startup preflight: ok"),
+            "staged startup preflight must not report success"
+        );
+    }
 }
 
 #[test]
