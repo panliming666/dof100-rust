@@ -1,7 +1,7 @@
 name: Native isolated first 9501 paid entry and ordinary retreat
 on:
   push:
-    branches: ['prd-a020-first-9501-native-20261231']
+    branches: ['hold/prd-a020-first-9501-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_welcome_first.rs'
