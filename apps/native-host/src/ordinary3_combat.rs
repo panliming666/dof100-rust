@@ -217,6 +217,33 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .map_err(|e| *e)
 }
 fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError> {
+    if dungeon == 10 {
+        if level != 20 {
+            return Err(invalid());
+        }
+        static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+        return DATA
+            .get_or_init(|| {
+                let data: Catalog = serde_json::from_value(
+                    crate::sky_castle_base_resource::combat_content()?.clone(),
+                )
+                .map_err(|_| invalid())?;
+                if data.schema != 1
+                    || data.source_commit != "fd72e69992bcdf9cf46257469944832420df8a28"
+                    || data.dungeon != 10
+                    || data.level != 20
+                    || !data.story_drop_without_accepted
+                    || !data.story_stones.is_empty()
+                    || data.monsters.len() != 5
+                    || data.items.len() != 550
+                {
+                    return Err(invalid());
+                }
+                Ok(data)
+            })
+            .as_ref()
+            .map_err(|error| *error);
+    }
     // Dungeon identity owns the monster-specific item/book provider. The
     // monster level selects rates within that catalog, not another dungeon.
     if crate::ordinary_catalog::monster_level(dungeon).map(i32::from) != Some(level) {
@@ -1015,8 +1042,37 @@ pub fn roll_loot(
     if context.equipment_percent < 0 || context.world_percent < 0 {
         return Err(invalid());
     }
+    if context.dungeon == 10 && !map10_source_placement(context)? {
+        return Err(invalid());
+    }
     let data = loot_catalog(context.dungeon, context.level)?;
     roll_loot_data(data, context, random)
+}
+// The only map10 source provider currently verified is the fixed ordinary
+// normal-difficulty solo base route. Never use another map or actor code
+// with this metadata. This is content validation, not an active-run proof.
+fn map10_source_placement(context: &LootContext) -> Result<bool, StoreError> {
+    if context.dungeon != 10
+        || context.level != 20
+        || context.difficulty != 0
+        || context.members != 1
+    {
+        return Ok(false);
+    }
+    Ok(maps(10)?
+        .maps
+        .iter()
+        .find(|map| map.map == context.map)
+        .is_some_and(|map| {
+            map.actors.iter().any(|actor| {
+                actor.id == context.actor
+                    && actor.code == context.monster
+                    && i32::from(actor.kind) == context.kind
+                    && i32::from(actor.level) == context.level
+                    && !actor.friend
+                    && actor.special == 0
+            })
+        }))
 }
 fn roll_loot_data(
     data: &Catalog,
@@ -1290,6 +1346,40 @@ fn story3150_event_maps() -> &'static CombatMaps {
     })
 }
 fn maps(dungeon: u32) -> Result<&'static CombatMaps, StoreError> {
+    if dungeon == 10 {
+        static DATA: OnceLock<Result<CombatMaps, StoreError>> = OnceLock::new();
+        return DATA
+            .get_or_init(|| {
+                use sha2::{Digest, Sha256};
+                crate::sky_castle_base_resource::combat_content()?;
+                let raw =
+                    include_bytes!("../resources/native-entry/sky-castle-base10-content.json");
+                if raw.len() != 10023
+                    || format!("{:x}", Sha256::digest(raw))
+                        != "866cf20a4ecea11d5def974febcecffcbdfa3849fcf16933580ebfda5a267442"
+                {
+                    return Err(invalid());
+                }
+                let data: CombatMaps = serde_json::from_slice(raw).map_err(|_| invalid())?;
+                if data.maps.len() != 8
+                    || data.maps.iter().map(|map| map.actors.len()).sum::<usize>() != 78
+                    || data.maps.iter().filter(|map| map.boss_room).count() != 1
+                    || data.maps.iter().any(|map| {
+                        map.actors.iter().any(|actor| {
+                            actor.level != 20
+                                || actor.friend
+                                || actor.special != 0
+                                || !matches!(actor.kind, 0 | 3)
+                        })
+                    })
+                {
+                    return Err(invalid());
+                }
+                Ok(data)
+            })
+            .as_ref()
+            .map_err(|error| *error);
+    }
     if let Some((index, route)) = crate::ordinary_catalog::additional(dungeon) {
         static DATA_EXTRA: [OnceLock<Result<CombatMaps, StoreError>>;
             crate::ordinary_catalog::ADDITIONAL_COUNT] =
@@ -2176,5 +2266,52 @@ mod story3149_combat_catalog_tests {
         assert_eq!(story3149_loot_monsters(13).map(|codes| codes.len()), Ok(6));
         assert!(story3149_loot_catalog(8).is_err());
         assert!(story3149_combat_maps().is_ok());
+    }
+}
+
+#[cfg(test)]
+mod sky_castle_base_combat_content_tests {
+    use super::*;
+
+    #[test]
+    fn current_source_map10_shared_combat_catalog_keeps_exact_base_placements() {
+        let provider = loot_catalog(10, 20).unwrap();
+        assert_eq!(provider.items.len(), 550);
+        assert_eq!(provider.rules.gear.len(), 525);
+        assert_eq!(provider.rules.stacks.len(), 4);
+        assert!(provider.story_drop_without_accepted && provider.story_stones.is_empty());
+        assert!(loot_catalog(10, 19).is_err());
+        let maps = maps(10).unwrap();
+        let expected = [4, 7, 11, 8, 6, 12, 20, 10];
+        let mut actors = 0;
+        for (map, count) in maps.maps.iter().zip(expected) {
+            assert_eq!(map.actors.len(), count);
+            assert_eq!(map.room_monster_count, i32::try_from(count).unwrap());
+            for actor in &map.actors {
+                assert!(provider.monsters.contains(&actor.code));
+                let mut context = LootContext {
+                    dungeon: 10,
+                    map: map.map,
+                    actor: actor.id,
+                    level: 20,
+                    kind: i32::from(actor.kind),
+                    difficulty: 0,
+                    members: 1,
+                    monster: actor.code,
+                    allow_items: true,
+                    equipment_percent: 100,
+                    world_percent: 100,
+                };
+                assert!(map10_source_placement(&context).unwrap());
+                context.difficulty = 1;
+                assert!(!map10_source_placement(&context).unwrap());
+                context.difficulty = 0;
+                context.actor = 0;
+                assert!(!map10_source_placement(&context).unwrap());
+                actors += 1;
+            }
+        }
+        assert_eq!(actors, 78);
+        assert!(!crate::ordinary_catalog::native_ordinary(10));
     }
 }
