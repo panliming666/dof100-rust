@@ -20,7 +20,7 @@ internal static class WisdomFlow
         public override ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token=default){Frame(bytes.Span);return ValueTask.CompletedTask;}
         public override Task WriteAsync(byte[] bytes,int offset,int count,CancellationToken token){Frame(bytes.AsSpan(offset,count));return Task.CompletedTask;}
     }
-    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false,bool guildWeekShop=false,bool guildWeekPaid=false)
+    internal static async Task Read(string output,bool publication=false,bool roomPublication=false,bool hostFlow=false,bool settlementPublication=false,bool settlementFaults=false,bool petFlow=false,bool guildFlow=false,bool guildFaults=false,bool pickupFlow=false,bool pickupFaults=false,bool pickupPublication=false,bool inventoryBoundary=false,bool lifeFlow=false,bool lifeFaults=false,bool lifePublication=false,bool lifePositive=false,bool guildWeekShop=false,bool guildWeekPaid=false,bool guildNaturalWeek=false)
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         string connection=Environment.GetEnvironmentVariable("CN100_MYSQL_CONNECTION")??"";
@@ -354,6 +354,14 @@ internal static class WisdomFlow
                 if(stale.Count(f=>f[0]==1&&BitConverter.ToUInt16(f,1)==43&&f[16]==0&&f[17]==22)!=1)throw new InvalidDataException("Original old ground after actual return rejected");
             }
             if(difficulty==1&&(exit.Any(f=>BitConverter.ToUInt16(f,1)==1140)||JsonSerializer.SerializeToElement(beforeExit).GetProperty("Revision").GetInt64()!=JsonSerializer.SerializeToElement(Snapshot()).GetProperty("Revision").GetInt64()))throw new InvalidDataException("Original C42 does not substitute Wisdom C46");
+            if(guildNaturalWeek)
+            {
+                Stage="natural-owner";
+                var proof=await GuildNaturalWeekEvidence.Read(config,store,log,actor,created.Id,owner,password,Snapshot);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{Schema=1,SourceCommit="fd72e69992bcdf9cf46257469944832420df8a28",RustCommit=Environment.GetEnvironmentVariable("RUST_COMMIT"),Scope="source-actual-natural-week-runtime",ContributionFlow=new{Owner=owner,Created=created,Seed=staged,Commands=steps},NaturalWeek=proof}));
+                Console.WriteLine("CSHARP_FD72_GUILD_NATURAL_WEEK_PASS real-edge=1 prior-clear=1 source-runtime=1 claim=300 donation=60000 contract=3000 hall=1 paid=60 product=1");
+                return;
+            }
             if(guildWeekShop)
             {
                 Stage="guild-week-store";

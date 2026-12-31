@@ -9,6 +9,12 @@ if(args.Length==2&&args[0]=="--reconnect-flow"&&Environment.Version.Major==10&&E
     try{await WisdomReconnect.Read(args[1]);}catch(Exception e){Console.Error.WriteLine("Source reconnect stage: "+WisdomReconnect.Stage);Console.Error.WriteLine("Source exception type: "+e.GetBaseException().GetType().Name);File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),e.ToString());Environment.ExitCode=1;}
     return;
 }
+if(args.Length==2&&args[0]=="--guild-natural-week-source"&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
+{
+    try{GuildNaturalWeekEvidence.Preflight();await WisdomFlow.Read(args[1],hostFlow:true,guildFlow:true,guildWeekShop:true,guildNaturalWeek:true);}
+    catch(Exception e){Console.Error.WriteLine("Source stage: "+WisdomFlow.Stage);Console.Error.WriteLine("Source exception type: "+e.GetBaseException().GetType().Name);File.WriteAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(args[1]))!,"source-exception.log"),e.ToString());Environment.ExitCode=1;}
+    return;
+}
 if(args.Length==2&&(args[0]=="--guild-week-shop-source"||args[0]=="--guild-week-shop-paid-source")&&Environment.Version.Major==10&&Environment.GetEnvironmentVariable("SOURCE_COMMIT")==pin)
 {
     try{await WisdomFlow.Read(args[1],hostFlow:true,guildFlow:true,guildWeekShop:true,guildWeekPaid:args[0]=="--guild-week-shop-paid-source");}
