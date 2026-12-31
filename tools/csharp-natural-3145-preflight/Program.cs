@@ -690,6 +690,8 @@ async Task<Physical> OrdinaryMap10AfterPast(NativeClient peer,Physical past)
     for(int visit=0;visit<visits.Length;visit++){
         int index=visits[visit];uint map=maps[index];bool revisit=!visited.Add(map);
         phase="natural20-map10-room-"+visit;
+        Physical? revisitPhysical=revisit?Capture():null;
+        if(revisit)Need(actor.LoadedRooms.TryGetValue((xs[index],ys[index]),out uint loadedMap)&&loadedMap==map);
         byte[][] roomFrames=entered;
         if(visit>0){
             int prior=visits[visit-1];
@@ -700,16 +702,26 @@ async Task<Physical> OrdinaryMap10AfterPast(NativeClient peer,Physical past)
         var baseActors=Packets.BaseRoomMonsters(map);
         Need(baseActors.Length==counts[index]&&baseActors.Select(x=>(int)x.Item1).SequenceEqual(Enumerable.Range(firstIds[index],counts[index]))&&
              baseActors.All(x=>x.Item2!=0&&x.Item3==20&&x.Item4!=5&&x.Item5!=1&&!Packets.IsExtendedFriend(map,x.Item1)));
-        var panel=Only(roomFrames,29);int alive=revisit?0:counts[index];
-        Need(panel.Length>=23+22*alive&&panel[0]==xs[index]&&panel[1]==ys[index]&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(14))==map&&panel[18]==alive);
+        var panel=Only(roomFrames,29);int alive=counts[index];
+        if(revisit){
+            // Source RoomVisitPacket compresses a previously C37-loaded cell
+            // into the exact mode-0 cached room body (no map/actor/drop list).
+            phase="natural20-map10-revisit-panel";
+            byte[] cached=new byte[16];
+            Array.Copy(Packets.StartMap(map,523124044u),cached,13);
+            cached[15]=byte.MaxValue;
+            Need(panel.SequenceEqual(cached)&&panel[0]==xs[index]&&panel[1]==ys[index]&&panel[13]==0);
+        }else Need(panel.Length>=23+22*alive&&panel[0]==xs[index]&&panel[1]==ys[index]&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(14))==map&&panel[18]==alive);
         if(!revisit)for(int n=0;n<baseActors.Length;n++){
             var expected=baseActors[n];int off=19+22*n;
             Need(BinaryPrimitives.ReadUInt16LittleEndian(panel.AsSpan(off+6))==expected.Item1&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(off+8))==expected.Item2&&panel[off+12]==expected.Item3&&panel[off+13]==expected.Item4);
         }
+        if(revisit)phase="natural20-map10-revisit-load";
         var loaded=await peer.Exchange(37,[]);actor=Actor();
         Need(Reply(loaded,37)&&Has(loaded,30)&&actor.Phase=="Dungeon"&&actor.MapId==map&&actor.DungeonEnteredAt==entry&&CharStore.GetFatigue(Own(Capture()))==paidFatigue);
         if(revisit){
-            Need(map==58599&&actor.KilledByMap[map].SetEquals(baseActors.Select(x=>(uint)x.Item1))&&actor.Kills==30);
+            Need(map==58599&&actor.LoadedRooms.TryGetValue((xs[index],ys[index]),out uint loadedMapAfter)&&loadedMapAfter==map&&actor.KilledByMap[map].SetEquals(baseActors.Select(x=>(uint)x.Item1))&&actor.Kills==30);
+            ExactPhysical(revisitPhysical!,Capture());
             continue;
         }
         var actualActors=((ushort,uint,byte,byte,byte,byte)[])roomMethod.Invoke(game,[actor])!;

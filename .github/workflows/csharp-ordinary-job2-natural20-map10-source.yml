@@ -1,7 +1,7 @@
 name: Original ordinary job2 natural20 past map10 clear source only
 on:
   push:
-    branches: ['prd-ordinary-job2-natural20-map10-source-20261231']
+    branches: ['hold/prd-ordinary-job2-natural20-map10-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-natural20-map10-source.yml'
@@ -115,7 +115,7 @@ jobs:
           4dedd8123891b01720a86eb464bfce81cffe6690 quest-rewards.json.gz
           BLOBS
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
-          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 8db074f3e38219955d8147803ab5db8ebc3d88f9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 31610dcc9b9dab6ba456c04a45fd90c6f6f3c252
           git diff --check
       - name: Full build and actual original ordinary job2 natural fourth 9503 clear only
         shell: bash
