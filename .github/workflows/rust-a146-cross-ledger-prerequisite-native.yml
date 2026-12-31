@@ -1,7 +1,7 @@
 name: Native isolated current own Pixel-Ship preselection prerequisite
 on:
   push:
-    branches: ['hold/prd-a146-cross-ledger-prerequisite-native-20261230']
+    branches: ['draft/prd-a146-cross-ledger-prerequisite-native-20261230']
     paths:
       - 'apps/native-host/tests/pixel_ship_cross_ledger_prerequisite_tcp.rs'
       - '.github/workflows/rust-a146-cross-ledger-prerequisite-native.yml'
