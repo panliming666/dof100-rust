@@ -2,7 +2,7 @@ name: Native natural 3145 ordinary map6 continuation
 
 on:
   push:
-    branches: ['hold/prd-natural-3145-map6-native-20261231']
+    branches: ['prd-natural-3145-map6-native-20261231']
     paths:
       - 'tools/csharp-natural-3145-map6-compare/**'
       - 'apps/native-host/tests/natural_3145_map6.rs'
