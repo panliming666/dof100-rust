@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::io;
 #[path = "game_acceleration9507_reward.rs"]
 mod earned_level10;
-pub(crate) use earned_level10::{Returned9507, RewardCurrent};
+pub(crate) use earned_level10::{Next9507ReturnedCurrent, Returned9507, RewardCurrent};
 pub(in crate::game) use earned_level10::{exact_reward_request, try_level10_reward};
 
 const ROUTE: SourceAccelerationRoute = SourceAccelerationRoute {
