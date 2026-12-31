@@ -127,46 +127,67 @@ impl NativeMysqlStore {
     ) -> Result<KnownNavigation, StoreError> {
         let prior = opaque.prior().clone();
         let now = opaque.seconds();
-        let (next_document, opcode, section, extra_sections, ack) = if opaque.fighting() {
-            let plan = crate::airship_first_fleet::battle::expected_battle_write(
-                opaque.row(),
-                prior.document(),
-                now,
-                opaque.request(),
-            )?
-            .ok_or(StoreError::RevisionConflict)?;
-            let next = plan.next_document.ok_or(StoreError::RevisionConflict)?;
-            let mut sections = plan.sections.into_iter();
-            let (opcode, section) = sections.next().ok_or(StoreError::InvalidRecord)?;
-            let extra_sections = sections.collect::<Vec<_>>();
-            if opcode != 2076 || !matches!(extra_sections.as_slice(), [(2074, _)]) {
-                return Err(StoreError::InvalidRecord);
-            }
-            (next, opcode, section, extra_sections, plan.ack_body)
-        } else {
-            let plan = if opaque.arriving() {
-                crate::airship_first_fleet::navigation::expected_natural_arrival(
+        let (next_document, opcode, section, extra_sections, ack) =
+            if let Some(index) = opaque.ship_build_index() {
+                let plan = crate::airship_first_fleet::battle::ship_build::expected_ship_build(
                     opaque.row(),
                     prior.document(),
                     now,
+                    index,
+                    opaque.request(),
                 )?
-            } else {
-                crate::airship_first_fleet::navigation::expected_navigation(
+                .ok_or(StoreError::RevisionConflict)?;
+                let next = plan.next_document.ok_or(StoreError::RevisionConflict)?;
+                let mut sections = plan.sections.into_iter();
+                let (opcode, section) = sections.next().ok_or(StoreError::InvalidRecord)?;
+                let extra_sections = sections.collect::<Vec<_>>();
+                if (opaque.fighting()
+                    && !(opcode == 2076 && matches!(extra_sections.as_slice(), [(2074, _)])))
+                    || (!opaque.fighting() && !extra_sections.is_empty())
+                {
+                    return Err(StoreError::InvalidRecord);
+                }
+                (next, opcode, section, extra_sections, plan.ack_body)
+            } else if opaque.fighting() {
+                let plan = crate::airship_first_fleet::battle::expected_battle_write(
                     opaque.row(),
                     prior.document(),
                     now,
                     opaque.request(),
                 )?
-            }
-            .ok_or(StoreError::RevisionConflict)?;
-            (
-                plan.next_document,
-                plan.section_opcode,
-                plan.section_body,
-                Vec::new(),
-                plan.ack_body,
-            )
-        };
+                .ok_or(StoreError::RevisionConflict)?;
+                let next = plan.next_document.ok_or(StoreError::RevisionConflict)?;
+                let mut sections = plan.sections.into_iter();
+                let (opcode, section) = sections.next().ok_or(StoreError::InvalidRecord)?;
+                let extra_sections = sections.collect::<Vec<_>>();
+                if opcode != 2076 || !matches!(extra_sections.as_slice(), [(2074, _)]) {
+                    return Err(StoreError::InvalidRecord);
+                }
+                (next, opcode, section, extra_sections, plan.ack_body)
+            } else {
+                let plan = if opaque.arriving() {
+                    crate::airship_first_fleet::navigation::expected_natural_arrival(
+                        opaque.row(),
+                        prior.document(),
+                        now,
+                    )?
+                } else {
+                    crate::airship_first_fleet::navigation::expected_navigation(
+                        opaque.row(),
+                        prior.document(),
+                        now,
+                        opaque.request(),
+                    )?
+                }
+                .ok_or(StoreError::RevisionConflict)?;
+                (
+                    plan.next_document,
+                    plan.section_opcode,
+                    plan.section_body,
+                    Vec::new(),
+                    plan.ack_body,
+                )
+            };
         let revision = prior.document.revision;
         let (next, next_document) = next_document;
         if revision.checked_add(1) != Some(next) || revision <= 0 {

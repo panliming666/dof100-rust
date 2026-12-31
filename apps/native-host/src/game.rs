@@ -1920,6 +1920,13 @@ fn retire_first_floor_owner(
 
 /// The actual native source owner path for one ordinary Arad floor. Shared
 /// account peers, unrelated regions and any clear report stay unsupported.
+// Temporary bounded diagnostics for the private A013 fixture only. No
+// payload, identifiers, credential or state data; never affects execution.
+pub(crate) fn a013_source_diagnostic(stage: &'static str) {
+    if std::env::var_os("A013_PASS_FACT_PRIVATE").is_some() {
+        eprintln!("A013_DIAG:{stage}");
+    }
+}
 fn first_floor_command(
     writer: &mut SharedWriter,
     session: &mut Session,
@@ -1935,6 +1942,13 @@ fn first_floor_command(
             services,
             page_revision,
         );
+    if session.arad_region == 0 && opcode == 1793 {
+        a013_source_diagnostic(if source_no_gift {
+            "page-present"
+        } else {
+            "page-unavailable"
+        });
+    }
     if (!source_no_gift && session.arad_region != 1)
         || !session.room_runtime.backpack_init_sent
         || session.entry_quest_pending
@@ -1942,6 +1956,9 @@ fn first_floor_command(
         || !story3147_current_town_owner(session, services)?
     {
         return send(writer, 1, opcode, &[0, 1, 0]);
+    }
+    if source_no_gift && opcode == 1793 {
+        a013_source_diagnostic("ordinary-ready");
     }
     let (Some(row), Some(cache)) = (
         session.selected.as_ref(),
@@ -1966,6 +1983,9 @@ fn first_floor_command(
     if !solitary {
         return send(writer, 1, opcode, &[0, 1, 0]);
     }
+    if source_no_gift && opcode == 1793 {
+        a013_source_diagnostic("own-business-snapshot");
+    }
     let scope = crate::adventure_day::FirstFloorScope {
         row,
         cache: &cache,
@@ -1987,8 +2007,14 @@ fn first_floor_command(
     }
     .map_err(db)?;
     let Some(plan) = plan else {
+        if source_no_gift && opcode == 1793 {
+            a013_source_diagnostic("plan-unavailable");
+        }
         return send(writer, 1, opcode, &[0, 1, 0]);
     };
+    if source_no_gift && opcode == 1793 {
+        a013_source_diagnostic("plan-accepted");
+    }
     let physical = snapshot
         .characters
         .iter()
@@ -2008,7 +2034,12 @@ fn first_floor_command(
         .save_ordinary3_adventure(&snapshot, physical, &plan.globals)
     {
         Ok(saved) => saved,
-        Err(StoreError::RevisionConflict) => return send(writer, 1, opcode, &[0, 1, 0]),
+        Err(StoreError::RevisionConflict) => {
+            if source_no_gift && opcode == 1793 {
+                a013_source_diagnostic("business-revision-conflict");
+            }
+            return send(writer, 1, opcode, &[0, 1, 0]);
+        }
         Err(error) => return Err(db(error)),
     };
     session.adopt_roster_snapshot(&saved.snapshot);
