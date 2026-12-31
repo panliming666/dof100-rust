@@ -130,3 +130,56 @@ fn dark_floor_legacy_fallback_requires_an_observed_window_comparison() {
     }
     assert_eq!(display(None), None);
 }
+
+#[test]
+fn already_observed_courtyard_result_has_exact_source_text_order() {
+    use dof100_domain::native_dark_courtyard_route_metadata::{
+        DarkCourtyardResultDisplay as View, ObservedDarkCourtyardResult as Seen,
+        observe_dark_courtyard_result as display,
+    };
+    // Synthetic display flags only; no actual settlement or delivery.
+    for (stage, victory, expected) in [
+        (
+            false,
+            false,
+            View::ContributionText("庭院第7层 · 已计入贡献，本周本层礼盒已寄过".into()),
+        ),
+        (
+            true,
+            false,
+            View::MailFeedback("庭院第7层 · 阶段突破奖励礼盒 ×1 已寄到邮箱".into()),
+        ),
+        (
+            false,
+            true,
+            View::MailFeedback("庭院第7层 · 黑色魔物阻截成功礼盒 ×1 已寄到邮箱".into()),
+        ),
+        (
+            true,
+            true,
+            View::MailFeedback(
+                "庭院第7层 · 阶段突破奖励礼盒 ×1、黑色魔物阻截成功礼盒 ×1 已寄到邮箱".into(),
+            ),
+        ),
+    ] {
+        assert_eq!(
+            display(Some(Seen {
+                floor: 7,
+                stage_mailed: stage,
+                victory_mailed: victory,
+            })),
+            Some(expected)
+        );
+    }
+    for floor in [0, 21, 255] {
+        assert_eq!(
+            display(Some(Seen {
+                floor,
+                stage_mailed: false,
+                victory_mailed: false,
+            })),
+            None
+        );
+    }
+    assert!(display(None).is_none());
+}

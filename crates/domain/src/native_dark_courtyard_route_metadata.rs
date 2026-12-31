@@ -117,3 +117,45 @@ pub fn observe_dark_next_floor(observed: Option<ObservedDarkFloorHistory>) -> Op
         _ => None,
     }
 }
+
+/// Source fd72 CharStore.DarkRewards.cs d78fb722e6277dc9faccb67ade8e4b9ea06459a8.
+/// Both flags must describe an independently observed, already published
+/// courtyard result; they do not establish delivery or entitlement.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedDarkCourtyardResult {
+    pub floor: u8,
+    pub stage_mailed: bool,
+    pub victory_mailed: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum DarkCourtyardResultDisplay {
+    MailFeedback(String),
+    ContributionText(String),
+}
+
+/// Pure description of the observed source result, not publication, mail,
+/// resource calculation, grant, receipt, permission or state creation.
+pub fn observe_dark_courtyard_result(
+    observed: Option<ObservedDarkCourtyardResult>,
+) -> Option<DarkCourtyardResultDisplay> {
+    let observed = observed?;
+    if !(1..=20).contains(&observed.floor) {
+        return None;
+    }
+    let boxes = match (observed.stage_mailed, observed.victory_mailed) {
+        (false, false) => {
+            return Some(DarkCourtyardResultDisplay::ContributionText(format!(
+                "庭院第{}层 · 已计入贡献，本周本层礼盒已寄过",
+                observed.floor
+            )));
+        }
+        (true, false) => "阶段突破奖励礼盒 ×1",
+        (false, true) => "黑色魔物阻截成功礼盒 ×1",
+        (true, true) => "阶段突破奖励礼盒 ×1、黑色魔物阻截成功礼盒 ×1",
+    };
+    Some(DarkCourtyardResultDisplay::MailFeedback(format!(
+        "庭院第{}层 · {boxes} 已寄到邮箱",
+        observed.floor
+    )))
+}

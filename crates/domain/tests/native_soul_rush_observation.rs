@@ -81,3 +81,207 @@ fn room_index_is_row_major_but_source_map_is_column_major() {
     assert!(observe_room(255, 0).is_none());
     assert!(observe_room(0, 550_124).is_none());
 }
+
+#[test]
+fn observed_record_comparison_keeps_each_difficulty_best_and_highest_independent() {
+    use dof100_domain::native_soul_rush_observation::{
+        ObservedSoulRushDifficulty as Diff, ObservedSoulRushRecordComparison as Seen,
+        ObservedSoulRushRecords as Stats, compare_observed_records as compare,
+    };
+    // Synthetic statistics comparison only, not a result or reward producer.
+    let before = Stats {
+        normal_score: 20,
+        normal_best_ms: 0,
+        hard_score: 100,
+        hard_best_ms: 10_000,
+    };
+    let observed = |difficulty, score, elapsed_ms, before, after| Seen {
+        difficulty,
+        progress: ObservedSoulRushProgress { score, elapsed_ms },
+        before,
+        after,
+    };
+    let ordinary = Stats {
+        normal_score: 65,
+        ..before
+    };
+    assert_eq!(
+        compare(Some(observed(Diff::Normal, 65, 5_000, before, ordinary))),
+        Some(true)
+    );
+    let first_best = Stats {
+        normal_score: 100,
+        normal_best_ms: 8_000,
+        ..ordinary
+    };
+    assert_eq!(
+        compare(Some(observed(
+            Diff::Normal,
+            100,
+            8_000,
+            ordinary,
+            first_best
+        ))),
+        Some(true)
+    );
+    let higher_slower = Stats {
+        normal_score: 105,
+        ..first_best
+    };
+    assert_eq!(
+        compare(Some(observed(
+            Diff::Normal,
+            105,
+            9_000,
+            first_best,
+            higher_slower
+        ))),
+        Some(true)
+    );
+    let hard_faster = Stats {
+        hard_best_ms: 9_000,
+        ..higher_slower
+    };
+    assert_eq!(
+        compare(Some(observed(
+            Diff::Hard,
+            100,
+            9_000,
+            higher_slower,
+            hard_faster
+        ))),
+        Some(true)
+    );
+    assert_eq!(
+        compare(Some(observed(
+            Diff::Normal,
+            100,
+            9_000,
+            higher_slower,
+            hard_faster
+        ))),
+        Some(false)
+    );
+    assert_eq!(
+        compare(Some(observed(
+            Diff::Normal,
+            65,
+            5_000,
+            before,
+            Stats {
+                normal_score: 65,
+                normal_best_ms: 5_000,
+                ..before
+            }
+        ))),
+        Some(false)
+    );
+}
+
+#[test]
+fn observed_record_comparison_has_no_candidate_for_unknown_or_rank_zero() {
+    use dof100_domain::native_soul_rush_observation::{
+        ObservedSoulRushDifficulty as Diff, ObservedSoulRushRecordComparison as Seen,
+        ObservedSoulRushRecords as Stats, compare_observed_records as compare,
+    };
+    let stats = Stats {
+        normal_score: 0,
+        normal_best_ms: 0,
+        hard_score: 0,
+        hard_best_ms: 0,
+    };
+    let rank_zero = Seen {
+        difficulty: Diff::Normal,
+        progress: ObservedSoulRushProgress {
+            score: 0,
+            elapsed_ms: 120_000,
+        },
+        before: stats,
+        after: stats,
+    };
+    assert_eq!(compare(None), None);
+    assert_eq!(compare(Some(rank_zero)), None);
+    assert_eq!(
+        compare(Some(Seen {
+            progress: ObservedSoulRushProgress {
+                score: 100,
+                elapsed_ms: 0
+            },
+            ..rank_zero
+        })),
+        None
+    );
+    assert_eq!(
+        compare(Some(Seen {
+            progress: ObservedSoulRushProgress {
+                score: 100,
+                elapsed_ms: 120_001
+            },
+            ..rank_zero
+        })),
+        None
+    );
+}
+
+#[test]
+fn observed_records_compare_original_signed_history_without_normalizing_it() {
+    use dof100_domain::native_soul_rush_observation::{
+        ObservedSoulRushDifficulty as Diff, ObservedSoulRushRecordComparison as Seen,
+        ObservedSoulRushRecords as Stats, compare_observed_records as compare,
+    };
+    let before = Stats {
+        normal_score: -5,
+        normal_best_ms: -7,
+        hard_score: -9,
+        hard_best_ms: 120_001,
+    };
+    let observed = Seen {
+        difficulty: Diff::Normal,
+        progress: ObservedSoulRushProgress {
+            score: 100,
+            elapsed_ms: 1,
+        },
+        before,
+        after: Stats {
+            normal_score: 100,
+            ..before
+        },
+    };
+    // Math.Min(prior, reported) preserves even a negative existing best.
+    assert_eq!(compare(Some(observed)), Some(true));
+    assert_eq!(
+        compare(Some(Seen {
+            after: Stats {
+                normal_score: 100,
+                normal_best_ms: 0,
+                ..before
+            },
+            ..observed
+        })),
+        Some(false)
+    );
+    let hard = Seen {
+        difficulty: Diff::Hard,
+        after: Stats {
+            hard_score: 100,
+            hard_best_ms: 1,
+            ..before
+        },
+        ..observed
+    };
+    assert_eq!(compare(Some(hard)), Some(true));
+    assert_eq!(
+        compare(Some(Seen {
+            progress: ObservedSoulRushProgress {
+                score: 65,
+                elapsed_ms: 10
+            },
+            after: Stats {
+                hard_score: 65,
+                ..before
+            },
+            ..hard
+        })),
+        Some(true)
+    );
+}

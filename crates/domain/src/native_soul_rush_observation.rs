@@ -63,3 +63,70 @@ pub fn observe_room(index: u8, reported_map: u32) -> Option<SoulRushObservedRoom
         y,
     })
 }
+
+/// Source fd72 GameServer.SoulRush.cs cac5c93d0ab12aa6c1fc7df509c0198fa599535d
+/// State.Add statistics only. An existing paid-rank or reward is not an input.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedSoulRushRecords {
+    pub normal_score: i32,
+    pub normal_best_ms: i32,
+    pub hard_score: i32,
+    pub hard_best_ms: i32,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservedSoulRushDifficulty {
+    Normal,
+    Hard,
+}
+
+/// Before and after must each be independently observed for the same
+/// existing record and already published positive-rank result. Progress
+/// elapsed_ms is the observed source Run.Millis report, not a raw clock.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedSoulRushRecordComparison {
+    pub difficulty: ObservedSoulRushDifficulty,
+    pub progress: ObservedSoulRushProgress,
+    pub before: ObservedSoulRushRecords,
+    pub after: ObservedSoulRushRecords,
+}
+
+/// Compares four observed statistics only, returning no state plan or
+/// authority. Missing, invalid or rank-zero observations cannot be compared.
+pub fn compare_observed_records(input: Option<ObservedSoulRushRecordComparison>) -> Option<bool> {
+    let value = input?;
+    // Stored historical values are signed i32 in the source. Do not
+    // repair, range-check or clamp either observed record.
+    if !(1..=120_000).contains(&value.progress.elapsed_ms) {
+        return None;
+    }
+    let progress = observe_progress(Some(value.progress))?;
+    if progress.rank == 0 {
+        return None;
+    }
+    let best = |prior: i32| {
+        if progress.rank < 4 {
+            prior
+        } else if prior == 0 {
+            progress.reported_ms as i32
+        } else {
+            prior.min(progress.reported_ms as i32)
+        }
+    };
+    let a = value.after;
+    let b = value.before;
+    Some(match value.difficulty {
+        ObservedSoulRushDifficulty::Normal => {
+            a.normal_score == b.normal_score.max(progress.score)
+                && a.normal_best_ms == best(b.normal_best_ms)
+                && a.hard_score == b.hard_score
+                && a.hard_best_ms == b.hard_best_ms
+        }
+        ObservedSoulRushDifficulty::Hard => {
+            a.hard_score == b.hard_score.max(progress.score)
+                && a.hard_best_ms == best(b.hard_best_ms)
+                && a.normal_score == b.normal_score
+                && a.normal_best_ms == b.normal_best_ms
+        }
+    })
+}
