@@ -1,7 +1,7 @@
 name: Native O010 generated local empty MySQL restore source parity
 on:
   push:
-    branches: ['hold/prd-o010-generated-empty-restore-native-20261230']
+    branches: ['prd-o010-generated-empty-restore-native-20261230']
     paths:
       - 'apps/native-host/src/main.rs'
       - 'apps/native-host/src/store.rs'
