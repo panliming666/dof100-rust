@@ -3,7 +3,7 @@ name: Local channel inventory configuration preflight
 on:
   push:
     branches:
-      - 'hold/prd-o014-local-channel-inventory-preflight'
+      - 'prd-o014-local-channel-inventory-preflight'
     paths:
       - '.github/workflows/rust-native-channel-inventory-preflight.yml'
       - 'apps/native-host/src/channel_inventory_preflight.rs'
