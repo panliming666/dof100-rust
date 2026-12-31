@@ -106,6 +106,32 @@ pub(crate) enum Plan {
     First(Box<NewRegistration>),
 }
 
+/// Source-derived business subject, independent of current-owner/session authority.
+pub(crate) fn supported_designation_role(row: &CharacterRecord) -> bool {
+    if row.level == 1 {
+        return true;
+    }
+    if row.level != 2 || row.job != 2 {
+        return false;
+    }
+    let Ok(state) = row.state() else {
+        return false;
+    };
+    let no_quests = |key| {
+        state
+            .get(key)
+            .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
+    };
+    state.get("grow_type").and_then(Value::as_u64) == Some(1)
+        && state.get("tutorial_finished").and_then(Value::as_bool) == Some(true)
+        && state.get("exp").and_then(Value::as_u64) == Some(1000)
+        && row.effective_experience().ok() == Some(1000)
+        && no_quests("accepted_quests")
+        && no_quests("completed_quests")
+        && state.get("blade_song").is_none()
+        && state.get("cera").is_none_or(|v| v.as_i64() == Some(0))
+}
+
 fn source_image(owner: &str, role: u16, initial_level: u8, at: i64) -> Value {
     json!({
         "AccountId": owner,
@@ -221,7 +247,7 @@ pub(crate) fn plan(
 pub(crate) fn reply(success: bool) -> Vec<EntryPacket> {
     reply_for_initial_level(success, 1)
 }
-fn reply_for_initial_level(success: bool, initial_level: u16) -> Vec<EntryPacket> {
+pub(crate) fn reply_for_initial_level(success: bool, initial_level: u16) -> Vec<EntryPacket> {
     let mut ack = vec![0u8; if success { 45 } else { 47 }];
     ack[0] = u8::from(success);
     let mut packets = Vec::with_capacity(2);
@@ -307,6 +333,37 @@ mod tests {
             actual_roster_sent: true,
             selected_none: true,
         }
+    }
+    #[test]
+    fn observed_natural_lv2_business_subject_only() {
+        let mut v = fixture();
+        assert!(supported_designation_role(&v.row));
+        v.row.level = 2;
+        assert!(!supported_designation_role(&v.row));
+        v.row.state_json =
+            json!({"level":2,"job":2,"grow_type":1,"tutorial_finished":true,"exp":1000})
+                .to_string();
+        assert!(supported_designation_role(&v.row));
+        let good = v.row.clone();
+        for (key, bad) in [
+            ("exp", json!(1001)),
+            ("tutorial_finished", json!(false)),
+            ("grow_type", json!(0)),
+            ("accepted_quests", json!([3145])),
+            ("cera", json!(1)),
+        ] {
+            let mut state = good.state().unwrap();
+            state[key] = bad;
+            v.row.state_json = state.to_string();
+            assert!(!supported_designation_role(&v.row));
+        }
+        v.row = good;
+        let obs = observation(true);
+        assert_eq!(plan(&request(0), &context(&v, &obs), 100).unwrap(), None);
+        assert_eq!(
+            reply_for_initial_level(true, 2)[0].body,
+            [0, 1, 0, 0, 0, 0, 2, 0, 0]
+        );
     }
     #[test]
     fn source_image_level_is_observed_and_live_scope_unchanged() {

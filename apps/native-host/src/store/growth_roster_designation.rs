@@ -229,7 +229,7 @@ fn current_read(
         || row.slot != slot
         || row.name != name
         || row.job != 2
-        || row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(&row)
     {
         return Err(StoreError::RevisionConflict);
     }

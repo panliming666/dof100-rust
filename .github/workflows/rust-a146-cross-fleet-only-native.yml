@@ -147,7 +147,8 @@ jobs:
             echo 'phase=pixel-cross-fleet-only-pure pass=0 fail=1'; exit 1
           fi
           grep -Fxq "test $target ... ok" "$private/pure.log"
-          grep -Eq '^test result: ok\\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9]+(\\.[0-9]+)?s$' "$private/pure.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/pure.log"
+          echo 'A146_CROSS_DOMAIN_GUARD_PASS'
           # Only the real fixture name constructor; no SQL or actual claim.
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test pixel_ship_cross_fleet_only_tcp --locked --offline native_pixel_ship_cross_fleet_only_fixture_name_preflight -- --exact > "$private/name.log" 2>&1; then
             grep -oE 'error\[E[0-9]{4}\]|pixel_ship_cross_fleet_only_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
