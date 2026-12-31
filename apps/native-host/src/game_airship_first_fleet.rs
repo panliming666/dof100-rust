@@ -497,6 +497,18 @@ pub(super) fn publish_selection(
     let Ok(saved) = services
         .store
         .first_fleet_document(&identity.binding.account, identity.binding.character)
+        .or_else(|error| {
+            if matches!(error, StoreError::InvalidRecord) {
+                services.store.first_cross_fleet_document(
+                    &identity.binding.account,
+                    identity.binding.character,
+                    today,
+                    seconds,
+                )
+            } else {
+                Err(error)
+            }
+        })
     else {
         // Existing actual successful C4 own prior Adventure proof above
         // remains mandatory. Separate exact formed-only same-day read.
@@ -564,6 +576,10 @@ pub(super) fn publish_selection(
     else {
         return Ok(());
     };
+    let cross = saved
+        .document
+        .as_ref()
+        .is_some_and(|raw| airship_first_fleet::exact_cross_document(&row, raw, today, seconds));
     // Native OS entropy is sampled only for a true first source C4. A
     // known same-day durable fleet uses its stored exact sites instead.
     let Ok(Some(plan)) = airship_first_fleet::plan_first_login(&scope, &saved, true) else {
@@ -599,13 +615,20 @@ pub(super) fn publish_selection(
         },
         None => saved,
     };
-    if !stable(session, services, &initial, &identity, &snapshot, true)?
-        || services
+    let retained = if cross {
+        services.store.first_cross_fleet_document(
+            &identity.binding.account,
+            identity.binding.character,
+            today,
+            seconds,
+        )
+    } else {
+        services
             .store
             .first_fleet_document(&identity.binding.account, identity.binding.character)
-            .ok()
-            .as_ref()
-            != Some(&confirmed)
+    };
+    if !stable(session, services, &initial, &identity, &snapshot, true)?
+        || retained.ok().as_ref() != Some(&confirmed)
         || !stable(session, services, &initial, &identity, &snapshot, true)?
     {
         return Ok(());
@@ -613,6 +636,10 @@ pub(super) fn publish_selection(
     drop(headers);
     drop(shared);
     send_panel(writer, &plan.body)?;
+    if cross {
+        // Initial mixed archive display only; no later fleet action witness.
+        return Ok(());
+    }
     state.active_verified = Some(identity.clone());
     // Only after the actual successful source initial N2072 output.
     state.formation_published = formation_proposal::capture_actual_publication(

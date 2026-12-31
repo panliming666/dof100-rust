@@ -93,3 +93,46 @@ pub(crate) fn first_free_page(
         },
     }))
 }
+
+/// Original #731 first ordinary Arad fact image only. The actual game
+/// must independently prove a current real first run, and commit its
+/// full business state and this exact page together. No enrollment or
+/// generic fact authority is provided by this comparison.
+pub(crate) fn first_arad_fact(
+    owner: &str,
+    character: u16,
+    seconds: i64,
+    prior: &Value,
+) -> Result<Option<FirstFreePagePlan>, StoreError> {
+    let Some(first) = first_free_page(owner, character, seconds, None)? else {
+        return Ok(None);
+    };
+    if prior != first.image() {
+        return Ok(None);
+    }
+    let mut state: State =
+        serde_json::from_value(prior.clone()).map_err(|_| StoreError::InvalidRecord)?;
+    if !apply(&mut state, 60, 1)? {
+        return Ok(None);
+    }
+    state.revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::InvalidRecord)?;
+    let image = serde_json::to_value(&state).map_err(|_| StoreError::InvalidRecord)?;
+    Ok(Some(FirstFreePagePlan {
+        prior: Some(prior.clone()),
+        image,
+        view: ViewPlan {
+            globals: Value::Null,
+            needs_save: true,
+            marker: ViewMarker {
+                character,
+                day: day(seconds),
+                revision: state.revision,
+            },
+            first: false,
+            state,
+        },
+    }))
+}

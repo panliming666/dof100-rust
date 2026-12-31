@@ -413,7 +413,13 @@ pub fn pending_first_floor_owner(snapshot: &NativeAccountSnapshot) -> Option<u16
     {
         return None;
     }
-    owned_run(&state, owner).map(|_| owner)
+    if owned_run(&state, owner).is_some()
+        || no_gift_committed_start(snapshot, &state, owner).is_some()
+    {
+        Some(owner)
+    } else {
+        None
+    }
 }
 
 /// Source MarkAradConnection's ordinary cancellation at a verified first/last
@@ -447,10 +453,17 @@ pub fn prepare_first_floor_connection_cleanup(
     {
         return Ok(None);
     }
-    let Some(run) = owned_run(&state, active_owner) else {
+    let started_at = if let Some(run) = owned_run(&state, active_owner) {
+        run.started_at
+    } else if physical.id == active_owner {
+        let Some(started) = no_gift_committed_start(snapshot, &state, active_owner) else {
+            return Ok(None);
+        };
+        started
+    } else {
         return Ok(None);
     };
-    if now < run.started_at {
+    if now < started_at {
         return Ok(None);
     }
     state.campaign = crate::arad_progress::advance_campaign(
@@ -465,4 +478,341 @@ pub fn prepare_first_floor_connection_cleanup(
         globals: with_state(snapshot, data, &state)?,
         packets: Vec::new(),
     }))
+}
+
+/// A013 fixed #731 source no-gift first-floor business image. Pure only:
+/// the caller must independently prove the actual currently selected ordinary
+/// owner and observed own seat before creating a real run. This helper does
+/// not change the warm route, activity admission, or commit any fact.
+pub(crate) fn exact_no_gift_first_floor_image(
+    prior: &AradAccountState,
+    owner: u16,
+    observed_seat: &AradSeat,
+    now: i64,
+) -> Result<Option<AradAccountState>, StoreError> {
+    if owner == 0
+        || now <= 0
+        || prior.tutorial_gift
+        || prior.recruited
+        || prior.active_player != 0
+        || prior.first_adventure != 0
+        || prior.current.is_some()
+        || !prior.campaign.runs.is_empty()
+        || !prior.campaign.rest_until.is_empty()
+        || prior.roster.heroes.len() != 1
+        || !prior.roster.mercenaries.is_empty()
+        || !prior.roster.presets.is_empty()
+        || prior.roster.capsules != 0
+        || prior.roster.login_paid != 0
+        || prior.roster.last_gold_day >= 0
+        || prior.connect_day >= prior.campaign.day
+        || prior.campaign.session_coins != 0
+        || prior.campaign.last_cleared != 0
+        || prior
+            .campaign
+            .best
+            .get(&i32::from(REGION))
+            .copied()
+            .unwrap_or(0)
+            != 0
+        || observed_seat.character != u32::from(owner)
+        || observed_seat.region != 0
+        || observed_seat.mercenary != 0
+        || !observed_seat.other.is_empty()
+    {
+        return Ok(None);
+    }
+    let Some(today) = now
+        .checked_add(7200)
+        .and_then(|v| i32::try_from(v / 86400).ok())
+    else {
+        return Ok(None);
+    };
+    if prior.campaign.day != today || prior.campaign.week != today / 7 {
+        return Ok(None);
+    }
+    let catalog = AradCatalog::pinned()?;
+    if !first_floor(catalog) {
+        return Ok(None);
+    };
+    let hero = &prior.roster.heroes[0];
+    if hero.id != i32::from(owner) || hero.grade != 5 || hero.job != 2 || hero.grow != 1 {
+        return Ok(None);
+    }
+    let Some(actor) = catalog.template(hero) else {
+        return Ok(None);
+    };
+    let Some(power) = exact_hero_power(catalog, hero) else {
+        return Ok(None);
+    };
+    let Some(traits) = prior.campaign.daily_attributes.get(&i32::from(REGION)) else {
+        return Ok(None);
+    };
+    if !normal_traits(traits) {
+        return Ok(None);
+    };
+    let matches = i32::try_from(
+        traits
+            .iter()
+            .filter(|t| actor.attributes.contains(t))
+            .count(),
+    )
+    .map_err(|_| invalid())?;
+    let seats = vec![
+        observed_seat.clone(),
+        AradSeat::default(),
+        AradSeat::default(),
+        AradSeat::default(),
+    ];
+    let mut next = prior.clone();
+    next.campaign.runs.push(AradRun {
+        dungeon: FIRST_DUNGEON,
+        day: today,
+        week: prior.campaign.week,
+        power,
+        matches,
+        matched_members: i32::from(matches > 0),
+        seats: seats.clone(),
+        attributes: traits.clone(),
+        started_at: now,
+        last_at: now,
+        ..AradRun::default()
+    });
+    next.current = Some(AradPreset {
+        index: 0,
+        name: String::new(),
+        seats,
+        ..AradPreset::default()
+    });
+    next.first_adventure = 1;
+    next.active_player = i32::from(owner);
+    Ok(Some(next))
+}
+
+/// Original exact ordinary stop image for the actually committed no-gift
+/// first run. Reconstruct the previous default to compare the whole modeled
+/// business value; never clear another run or award a reward.
+pub(crate) fn exact_no_gift_first_stop_image(
+    running: &AradAccountState,
+    owner: u16,
+    now: i64,
+) -> Result<Option<(AradAccountState, i32)>, StoreError> {
+    let [run] = running.campaign.runs.as_slice() else {
+        return Ok(None);
+    };
+    let [seat, _, _, _] = run.seats.as_slice() else {
+        return Ok(None);
+    };
+    let Some(elapsed) = now.checked_sub(run.started_at).filter(|n| *n >= 0) else {
+        return Ok(None);
+    };
+    if now.checked_add(7200).map(|v| v / 86400) != Some(i64::from(run.day)) {
+        return Ok(None);
+    };
+    let mut prior = running.clone();
+    prior.campaign.runs.clear();
+    prior.active_player = 0;
+    prior.first_adventure = 0;
+    prior.current = None;
+    if exact_no_gift_first_floor_image(&prior, owner, seat, run.started_at)?.as_ref()
+        != Some(running)
+    {
+        return Ok(None);
+    }
+    let mut stopped = running.clone();
+    stopped.campaign.runs.clear();
+    stopped.active_player = 0;
+    Ok(Some((stopped, elapsed.min(i64::from(i32::MAX)) as i32)))
+}
+
+fn no_gift_business_prior(
+    snapshot: &NativeAccountSnapshot,
+    scope: &FirstFloorScope<'_>,
+) -> Result<bool, StoreError> {
+    if scope.region != 0
+        || scope.now <= 0
+        || scope.runtime.phase != "Town"
+        || !scope.runtime.backpack_init_sent
+        || scope.cache.owner != scope.row.id
+        || scope.cache.challenge_award_pending
+        || scope.cache.day != crate::journey::service_day(scope.now)?
+        || snapshot.characters.len() != 1
+        || !selected_current(snapshot, scope.row)?
+        || !crate::skin_slot_unlock::visible_configured_events(scope.activity_file)?.contains(&2520)
+    {
+        return Ok(false);
+    };
+    let fresh = AdventureSession::from_snapshot(snapshot, scope.row.id, scope.now)?;
+    Ok(fresh.progress == scope.cache.progress
+        && fresh.challenges == scope.cache.challenges
+        && fresh.mastery_level == scope.cache.mastery_level
+        && fresh.last_mastery_experience == scope.cache.last_mastery_experience
+        && arad_globals(snapshot, scope.now, None)? == snapshot.globals)
+}
+
+/// #731 exact current no-gift ordinary first-floor plan. Only called from the
+/// existing current-owner command after actual A012 Rev1 publication; the plan
+/// writes the accepted run and exact existing own fact together, no new pass.
+pub fn prepare_no_gift_first_floor_fact(
+    snapshot: &NativeAccountSnapshot,
+    scope: &FirstFloorScope<'_>,
+    body: &[u8],
+) -> Result<Option<FirstFloorPlan>, StoreError> {
+    if !no_gift_business_prior(snapshot, scope)? {
+        return Ok(None);
+    };
+    let mut expected = [0u8; 68];
+    expected[..4].copy_from_slice(&1u32.to_le_bytes());
+    expected[4..8].copy_from_slice(&1u32.to_le_bytes());
+    expected[24..28].copy_from_slice(&u32::from(scope.row.id).to_le_bytes());
+    if body != expected {
+        return Ok(None);
+    };
+    let (data, prior) = account_state(snapshot)?;
+    let seat = AradSeat {
+        character: u32::from(scope.row.id),
+        ..AradSeat::default()
+    };
+    let Some(next) = exact_no_gift_first_floor_image(&prior, scope.row.id, &seat, scope.now)?
+    else {
+        return Ok(None);
+    };
+    let Some(book) = snapshot
+        .globals
+        .get("BattlePass")
+        .and_then(Value::as_object)
+    else {
+        return Ok(None);
+    };
+    if book.len() != 1 {
+        return Ok(None);
+    };
+    let Some(page) = book.get(&scope.row.account_id) else {
+        return Ok(None);
+    };
+    let Some(fact) = crate::growth_equip_ticket::pass::first_free_page::first_arad_fact(
+        &scope.row.account_id,
+        scope.row.id,
+        scope.now,
+        page,
+    )?
+    else {
+        return Ok(None);
+    };
+    let mut globals = with_state(snapshot, data, &next)?;
+    globals["BattlePass"][&scope.row.account_id] = fact.image().clone();
+    let view = overview(snapshot, scope, &next);
+    let mut packets = vec![
+        packet(1879, view.presets()?),
+        packet(1883, view.status()),
+        ack(1793, vec![1]),
+    ];
+    for index in 0..3 {
+        packets.push(fact.packet(index)?);
+    }
+    Ok(Some(FirstFloorPlan { globals, packets }))
+}
+
+/// #731 source ordinary stop only, preserving exact previously earned fact.
+pub fn prepare_no_gift_first_floor_stop(
+    snapshot: &NativeAccountSnapshot,
+    scope: &FirstFloorScope<'_>,
+    body: &[u8],
+) -> Result<Option<FirstFloorPlan>, StoreError> {
+    if body != [2, 0, 0, 0] || !no_gift_business_prior(snapshot, scope)? {
+        return Ok(None);
+    };
+    let (data, running) = account_state(snapshot)?;
+    let Some((stopped, elapsed)) =
+        exact_no_gift_first_stop_image(&running, scope.row.id, scope.now)?
+    else {
+        return Ok(None);
+    };
+    let Some(book) = snapshot
+        .globals
+        .get("BattlePass")
+        .and_then(Value::as_object)
+    else {
+        return Ok(None);
+    };
+    if book.len() != 1 {
+        return Ok(None);
+    };
+    let Some(page) = book.get(&scope.row.account_id) else {
+        return Ok(None);
+    };
+    let Some(first) = crate::growth_equip_ticket::pass::first_free_page::first_free_page(
+        &scope.row.account_id,
+        scope.row.id,
+        scope.now,
+        None,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(fact) = crate::growth_equip_ticket::pass::first_free_page::first_arad_fact(
+        &scope.row.account_id,
+        scope.row.id,
+        scope.now,
+        first.image(),
+    )?
+    else {
+        return Ok(None);
+    };
+    if page != fact.image() {
+        return Ok(None);
+    };
+    let view = overview(snapshot, scope, &stopped);
+    let catalog = AradCatalog::pinned()?;
+    let mut response = vec![1, 0, 0];
+    response.extend(elapsed.to_le_bytes());
+    response.extend([0; 12]);
+    Ok(Some(FirstFloorPlan {
+        globals: with_state(snapshot, data, &stopped)?,
+        packets: vec![
+            packet(1880, view.members(catalog, true, false)?),
+            packet(1882, view.members(catalog, false, false)?),
+            packet(1881, view.progress(catalog)?),
+            ack(1794, response),
+        ],
+    }))
+}
+
+// Only the exact known source no-gift run and previously committed whole
+// current-owned fact can be recognized by existing ordinary retirement.
+// The original warm cancellation path remains unchanged.
+fn no_gift_committed_start(
+    snapshot: &NativeAccountSnapshot,
+    state: &AradAccountState,
+    owner: u16,
+) -> Option<i64> {
+    let [row] = snapshot.characters.as_slice() else {
+        return None;
+    };
+    if row.id != owner || row.account_id != snapshot.account.id {
+        return None;
+    }
+    let [run] = state.campaign.runs.as_slice() else {
+        return None;
+    };
+    let _ = exact_no_gift_first_stop_image(state, owner, run.started_at).ok()??;
+    let book = snapshot.globals.get("BattlePass")?.as_object()?;
+    if book.len() != 1 {
+        return None;
+    }
+    let first = crate::growth_equip_ticket::pass::first_free_page::first_free_page(
+        &row.account_id,
+        owner,
+        run.started_at,
+        None,
+    )
+    .ok()??;
+    let fact = crate::growth_equip_ticket::pass::first_free_page::first_arad_fact(
+        &row.account_id,
+        owner,
+        run.started_at,
+        first.image(),
+    )
+    .ok()??;
+    (book.get(&row.account_id)? == fact.image()).then_some(run.started_at)
 }

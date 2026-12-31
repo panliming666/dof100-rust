@@ -1,8 +1,13 @@
-name: Native isolated own Arad first pass fact diagnostic
+name: Native isolated own Arad first pass fact source parity
 on:
   push:
     branches: ['draft/prd-a013-native-arad-first-pass-fact']
     paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_battlepass_first_page.rs'
+      - 'apps/native-host/src/adventure_day.rs'
+      - 'apps/native-host/src/adventure_day/warm_arad_first_floor.rs'
+      - 'apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs'
       - 'apps/native-host/tests/arad_first_pass_fact_tcp.rs'
       - '.github/workflows/rust-a013-native-arad-first-pass-fact.yml'
 permissions:
@@ -101,6 +106,12 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/tests/battlepass_first_page_tcp.rs)" = 65d9d82232d4f2901b43a42299e0ae798c898cbd
           test "$(git rev-parse HEAD:.github/workflows/rust-a013-native-arad-no-gift-prerequisite.yml)" = 162da8d49eac892eca64025c1bfee53727f63458
           test "$(git rev-parse HEAD:apps/native-host/tests/arad_first_pass_fact_tcp.rs)" = 90785151d97fad263f4ba2d757af5ff1f2c98f52
+          # Production candidate exact current-source scoped ordinary business paths.
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 7c0186d0b36971cb4053d076f10001709e7c711d
+          test "$(git rev-parse HEAD:apps/native-host/src/game_battlepass_first_page.rs)" = d67bb1370e397ea6ec9875e3b3c35aa3e7fb0be5
+          test "$(git rev-parse HEAD:apps/native-host/src/adventure_day.rs)" = 883732e0318cbcbcabc36e6cf74a9bbf2657d729
+          test "$(git rev-parse HEAD:apps/native-host/src/adventure_day/warm_arad_first_floor.rs)" = 8bd6ba183564637a1bcb735d0985f7a4f4900ea1
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs)" = 6bd7c6d6d64e01ad549147d193a4d5b3c6118978
           git diff --check
       - name: Exact current native no-gift prerequisite guards and fixture preflight
         shell: bash
@@ -114,7 +125,7 @@ jobs:
             echo 'A013 locked dependencies failed (private log withheld)'
             exit 1
           fi
-          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/arad_first_pass_fact_tcp.rs >"$private/fmt.log" 2>&1; then
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_battlepass_first_page.rs apps/native-host/src/adventure_day.rs apps/native-host/src/adventure_day/warm_arad_first_floor.rs apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs apps/native-host/tests/arad_first_pass_fact_tcp.rs >"$private/fmt.log" 2>&1; then
             echo 'A013 changed-file format failed (private log withheld)'
             exit 1
           fi
