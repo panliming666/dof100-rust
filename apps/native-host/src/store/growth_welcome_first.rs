@@ -1,6 +1,7 @@
 //! A030 detached dedicated typed current-own read-only adapter.
 //! Fixed original #706 first welcome and #714 existing-own-zero prior.
-//! No store write, raw account credential/hash, unrelated world payload,
+//! Narrow current-owner welcome and natural Lv2 confirmation mutations.
+//! No raw account credential/hash, unrelated world payload,
 //! generic mail access or runtime registration. Exact whole source JSON
 //! equality is checked in indexed RR before canonical comparison views.
 use super::{CharacterRecord, JourneyDocument, NativeMysqlStore, StoreError};
@@ -185,7 +186,7 @@ fn document_read(
     }
     let expected = match registration_revision {
         1 => crate::mailbox::default_document(),
-        3 => {
+        3 | 4 => {
             let (created,expires):(String,String)=tx.exec_first(r#"
                 SELECT JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Mails[0].CreatedAt')),
                        JSON_UNQUOTE(JSON_EXTRACT(payload,'$.Mails[0].ExpiresAt'))
@@ -702,5 +703,107 @@ impl NativeMysqlStore {
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
         Ok(KnownWelcomeInfo { first })
+    }
+    /// Exactly one source-owned Rev3 -> Rev4 confirmation. No mailbox write,
+    /// role/wallet change, reward, preference change or dungeon authority.
+    pub(crate) fn commit_natural_lv2_confirmation(
+        &self,
+        opaque: &crate::game::growth_welcome_delivery::ConfirmationCurrent<'_>,
+    ) -> Result<KnownNaturalLv2Confirmation, StoreError> {
+        let prior = opaque.prior();
+        let registered = prior.own_registration["RegisteredAt"]
+            .as_i64()
+            .ok_or_else(invalid)?;
+        let expected = expected_registration(&prior.row.account_id, prior.row.id, 2, registered, 3)
+            .ok_or_else(invalid)?;
+        let next = expected_registration(&prior.row.account_id, prior.row.id, 2, registered, 4)
+            .ok_or_else(invalid)?;
+        if prior.row.level != 2 || prior.own_registration != expected || !opaque.still_current() {
+            return Err(StoreError::RevisionConflict);
+        }
+        let mut conn = Self::connection(&self.config)?;
+        Self::require_schema(&mut conn)?;
+        let mut tx = conn
+            .start_transaction(
+                TxOpts::default().set_isolation_level(Some(IsolationLevel::RepeatableRead)),
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        let complement = lock_stage(
+            &mut tx,
+            prior,
+            prior.world_revision,
+            &prior.world_digest,
+            &expected,
+            &prior.document,
+            prior.document_digest.as_deref(),
+        )?;
+        if !opaque.still_current() {
+            return Err(StoreError::RevisionConflict);
+        }
+        let result = (|| {
+            let (revision, hash) = write_registration(
+                &mut tx,
+                &prior.row.account_id,
+                prior.world_revision,
+                &prior.world_digest,
+                &expected,
+                &next,
+            )?;
+            let after = lock_stage(
+                &mut tx,
+                prior,
+                revision,
+                &hash,
+                &next,
+                &prior.document,
+                prior.document_digest.as_deref(),
+            )?;
+            if after != complement || !opaque.still_current() {
+                return Err(StoreError::RevisionConflict);
+            }
+            Ok(KnownNaturalLv2Confirmation {
+                revision,
+                hash,
+                registration: next,
+            })
+        })();
+        let known = match result {
+            Ok(known) => known,
+            Err(error) => {
+                tx.rollback()
+                    .map_err(|_| StoreError::CommitOutcomeUnknown)?;
+                return Err(error);
+            }
+        };
+        tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
+        Ok(known)
+    }
+}
+
+pub(crate) struct KnownNaturalLv2Confirmation {
+    revision: i64,
+    hash: String,
+    registration: serde_json::Value,
+}
+impl KnownNaturalLv2Confirmation {
+    pub(crate) fn revision(&self) -> i64 {
+        self.revision
+    }
+    pub(crate) fn registration(&self) -> &serde_json::Value {
+        &self.registration
+    }
+    pub(crate) fn matches_retained(&self, before: &OwnRead, fresh: &OwnRead) -> bool {
+        fresh.world_revision == self.revision
+            && fresh.world_digest == self.hash
+            && fresh.own_registration == self.registration
+            && fresh.row == before.row
+            && fresh.role_digest == before.role_digest
+            && fresh.account_ordinal == before.account_ordinal
+            && fresh.own_cera == before.own_cera
+            && fresh.adventure_login_day == before.adventure_login_day
+            && fresh.adventure_login_days == before.adventure_login_days
+            && fresh.document == before.document
+            && fresh.document_digest == before.document_digest
+            && fresh.pending_roster_read.is_none()
     }
 }

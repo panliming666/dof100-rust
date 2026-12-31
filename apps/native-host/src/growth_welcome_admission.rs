@@ -107,6 +107,7 @@ pub(crate) fn expected_registration(
     match revision {
         1 => Some(super::canonical_pending(owner, role, level, registered)),
         3 => Some(super::canonical_sent(owner, role, level, registered, false)),
+        4 if level == 2 => Some(super::canonical_confirmed_lv2(owner, role, registered)),
         _ => None,
     }
 }
@@ -252,19 +253,26 @@ impl Admission {
         }
         Ok(())
     }
-    /// Read-only projection of the actual canonical, unconfirmed Lv2 member.
-    /// This does not confirm or establish acceleration entry eligibility.
-    pub(crate) fn natural_lv2_unconfirmed_prompt(&self) -> Option<Vec<u8>> {
-        if self.prior.row.level != 2
-            || self.current_profile.is_closed()
-            || self.prior.own_registration["AccelerationConfirmed"] != Value::Bool(false)
-        {
+    /// Read-only source projection for the exact own current natural Lv2 archive.
+    /// Does not grant a server-side dungeon route or alter authentication.
+    pub(crate) fn natural_lv2_prompt(&self) -> Option<Vec<u8>> {
+        if self.prior.row.level != 2 || self.current_profile.is_closed() {
             return None;
         }
+        let active = self.prior.own_registration["AccelerationConfirmed"].as_bool()?;
         let mut body = vec![0; 14];
         body[1] = 1;
+        let count = i32::from(active).to_le_bytes();
+        body[2..6].copy_from_slice(&count);
         body[6..10].copy_from_slice(&1i32.to_le_bytes());
+        body[10..14].copy_from_slice(&count);
         Some(body)
+    }
+    pub(crate) fn natural_lv2_confirmed_projection(&self) -> bool {
+        self.prior.row.level == 2
+            && !self.current_profile.is_closed()
+            && self.prior.own_registration["Revision"] == 4
+            && self.prior.own_registration["AccelerationConfirmed"] == Value::Bool(true)
     }
     pub(crate) fn profile(&self) -> &Observation {
         &self.current_profile

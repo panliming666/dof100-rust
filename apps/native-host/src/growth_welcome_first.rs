@@ -83,6 +83,13 @@ fn canonical_sent(
     value
 }
 
+fn canonical_confirmed_lv2(owner: &str, role: u16, registered: i64) -> Value {
+    let mut value = canonical_sent(owner, role, 2, registered, false);
+    value["Revision"] = json!(4);
+    value["AccelerationConfirmed"] = json!(true);
+    value
+}
+
 fn known_owner(view: &OwnView<'_>, now: i64) -> Result<Option<i64>, StoreError> {
     if !view.current_owner_verified
         || view.owner.is_empty()
@@ -144,8 +151,8 @@ fn expected_document(owner: &str, role: u16, created: i64, expires: i64) -> Valu
 }
 
 /// Only exact source pending/default or exact retained one source first
-/// welcome. No legacy partial-recovery, later gifts, claimed mail, foreign
-/// rows, old periods, additional roles, conversion or progression.
+/// welcome, including the exact natural Lv2 confirmed retained image. No
+/// partial recovery, later gifts, claimed mail, foreign rows or progression.
 pub(crate) fn classify(view: &OwnView<'_>, now: i64) -> Result<Option<ArchiveKind>, StoreError> {
     let Some(registered) = known_owner(view, now)? else {
         return Ok(None);
@@ -154,10 +161,11 @@ pub(crate) fn classify(view: &OwnView<'_>, now: i64) -> Result<Option<ArchiveKin
     {
         return Ok(exact_empty_document(view.document).then_some(ArchiveKind::Pending));
     }
-    if *view.registration
-        != canonical_sent(view.owner, view.row.id, view.row.level, registered, false)
-        || view.document.revision <= 0
-    {
+    let exact_unconfirmed = *view.registration
+        == canonical_sent(view.owner, view.row.id, view.row.level, registered, false);
+    let exact_confirmed_lv2 = view.row.level == 2
+        && *view.registration == canonical_confirmed_lv2(view.owner, view.row.id, registered);
+    if (!exact_unconfirmed && !exact_confirmed_lv2) || view.document.revision <= 0 {
         return Ok(None);
     }
     let Some(document) = view.document.document.as_ref() else {
