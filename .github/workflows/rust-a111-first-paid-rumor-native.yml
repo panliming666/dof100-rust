@@ -1,7 +1,7 @@
 name: Native isolated own first paid current-port rumor source parity
 on:
   push:
-    branches: ['hold/prd-a111-native-first-paid-rumor']
+    branches: ['draft/prd-a111-native-first-paid-rumor']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_airship_first_fleet.rs'
