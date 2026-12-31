@@ -2,7 +2,7 @@ name: Native natural ordinary map9 after map6
 
 on:
   push:
-    branches: ['prd-natural-after-map6-map9-native-20261231']
+    branches: ['hold/prd-natural-after-map6-map9-native-20261231']
     paths:
       - 'tools/csharp-natural-3145-map9-compare/**'
       - 'apps/native-host/tests/natural_3145_map6.rs'
