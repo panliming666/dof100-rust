@@ -1,7 +1,7 @@
 name: Native isolated ordinary own Arad no-gift prerequisite only
 on:
   push:
-    branches: ['hold/prd-a013-native-arad-no-gift-prerequisite']
+    branches: ['draft/prd-a013-native-arad-no-gift-prerequisite']
     paths:
       - 'apps/native-host/tests/arad_no_gift_prerequisite_tcp.rs'
       - '.github/workflows/rust-a013-native-arad-no-gift-prerequisite.yml'
