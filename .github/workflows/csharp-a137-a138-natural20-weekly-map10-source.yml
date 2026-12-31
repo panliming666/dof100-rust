@@ -1,7 +1,7 @@
 name: Original A137 A138 ordinary natural20 map10 weekly evidence
 on:
   push:
-    branches: ['prd-a137-a138-natural20-weekly-map10-source']
+    branches: ['hold/prd-a137-a138-natural20-weekly-map10-source']
     paths:
       - 'tools/csharp-a137-a138-natural20-weekly-map10/Program.cs'
       - 'tools/csharp-a137-a138-natural20-weekly-map10/Oracle.csproj'
