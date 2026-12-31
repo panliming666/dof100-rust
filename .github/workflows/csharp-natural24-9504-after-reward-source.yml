@@ -3,7 +3,7 @@ name: Original natural Lv24 9504 after actual earned tier source only
 # Historical source files are pinned for provenance, never built or imported.
 on:
   push:
-    branches: ['prd-natural24-9504-after-reward-source']
+    branches: ['hold/prd-natural24-9504-after-reward-source']
     paths:
       - 'tools/csharp-natural24-9504-source/Program.cs'
       - 'tools/csharp-natural24-9504-source/Oracle.csproj'
