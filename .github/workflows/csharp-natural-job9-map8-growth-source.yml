@@ -2,7 +2,7 @@ name: CSharp ordinary natural level18 growth observation
 
 on:
   push:
-    branches: ['prd-natural-job9-map8-growth-source-20261231']
+    branches: ['hold/prd-natural-job9-map8-growth-source-20261231']
     paths:
       - 'tools/csharp-natural-job9-map8-growth-source/**'
       - '.github/workflows/csharp-natural-job9-map8-growth-source.yml'
