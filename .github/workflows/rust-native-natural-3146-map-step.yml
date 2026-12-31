@@ -2,7 +2,7 @@ name: Native natural 3146 ordinary map step
 
 on:
   push:
-    branches: ['prd-natural-3146-map-step']
+    branches: ['hold/prd-natural-3146-map-step']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - 'tools/csharp-natural-3145-preflight/Natural3146MapStep.cs'
