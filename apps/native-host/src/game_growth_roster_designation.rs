@@ -7,13 +7,15 @@
 use super::{Services, Session, SharedWriter, send};
 use crate::{
     growth_roster_designation::{
-        Context, NewRegistration, Observation, Plan, exact_request, plan, reply,
+        Context, NewRegistration, Observation, Plan, exact_request, plan,
+        prior_zero::{CurrentPrior, plan_current_prior_zero},
+        reply,
     },
     journey::service_day,
     online_delivery::PeerEndpoint,
     store::{
-        CharacterRecord, JourneyDocument, KnownRosterDesignation, RosterRead, RosterWriteOutcome,
-        StoreError,
+        CharacterRecord, JourneyDocument, KnownRosterDesignation, PriorZeroRead, RosterRead,
+        RosterWriteOutcome, StoreError,
     },
 };
 use serde_json::{Value, json};
@@ -151,6 +153,7 @@ impl Login {
 struct Roster {
     row: CharacterRecord,
     day: i32,
+    prior_zero: Option<PriorZeroRead>,
 }
 
 #[derive(Default)]
@@ -196,6 +199,28 @@ impl State {
         let Some(day) = now_day(services) else {
             return;
         };
+        let prior_zero = (|| {
+            let now = i64::try_from(services.clock.unix_millis().ok()? / 1000).ok()?;
+            if service_day(now).ok()? != day {
+                return None;
+            }
+            let first = services
+                .store
+                .growth_roster_prior_zero_read(&login.account, row.id, now)
+                .ok()?;
+            if first.read.view.row != *row
+                || !cached_matches(session, &first.read)
+                || services
+                    .store
+                    .growth_roster_prior_zero_read(&login.account, row.id, now)
+                    .ok()
+                    .as_ref()
+                    != Some(&first)
+            {
+                return None;
+            }
+            Some(first)
+        })();
         if !login.matches(session, services)
             || capture_profile(services).as_ref() != Some(&profile)
             || now_day(services) != Some(day)
@@ -206,6 +231,7 @@ impl State {
         self.roster = Some(Roster {
             row: row.clone(),
             day,
+            prior_zero,
         });
     }
 
@@ -532,6 +558,289 @@ impl VerifiedRosterDesignation<'_> {
     }
 }
 
+pub(crate) struct VerifiedPriorZeroDesignation<'a> {
+    session: &'a mut Session,
+    services: &'a Services,
+    state: &'a mut State,
+    prior: PriorZeroRead,
+    evidence: Evidence,
+    request: [u8; 16],
+    _shared: MutexGuard<'a, Option<JourneyDocument>>,
+    pending: MutexGuard<'a, BTreeSet<(u16, String)>>,
+    finalized: bool,
+}
+impl Drop for VerifiedPriorZeroDesignation<'_> {
+    fn drop(&mut self) {
+        if !self.finalized {
+            self.state.retire();
+        }
+    }
+}
+
+/// No writer authority is returned for repeat, closed, malformed or
+/// invalid index. A future read-only source rejection/repeat path uses
+/// its own actual current read; this only seals one new original image.
+pub(super) fn seal_actual_prior_zero<'a>(
+    session: &'a mut Session,
+    services: &'a Services,
+    state: &'a mut State,
+    body: &[u8],
+) -> io::Result<Option<VerifiedPriorZeroDesignation<'a>>> {
+    if exact_request(body) != Some(0) {
+        return Ok(None);
+    }
+    let Some(evidence) = current_evidence(session, services, state, body) else {
+        return Ok(None);
+    };
+    if evidence.profile.is_closed() {
+        return Ok(None);
+    }
+    let shared = match services.auction.lock() {
+        Ok(lock) => lock,
+        Err(_) => {
+            state.retire();
+            return Err(io::Error::other("growth roster auction cache"));
+        }
+    };
+    let pending = match services.pending_mail_headers.lock() {
+        Ok(lock) => lock,
+        Err(_) => {
+            state.retire();
+            return Err(io::Error::other("growth roster mail header cache"));
+        }
+    };
+    if !pending.is_empty()
+        || current_evidence(session, services, state, body).as_ref() != Some(&evidence)
+    {
+        state.retire();
+        return Ok(None);
+    }
+    let Some(sample) = state.roster.as_ref().and_then(|r| r.prior_zero.clone()) else {
+        return Ok(None);
+    };
+    let now = i64::try_from(
+        services
+            .clock
+            .unix_millis()
+            .map_err(|_| super::db(StoreError::Unavailable))?
+            / 1000,
+    )
+    .map_err(|_| super::db(StoreError::InvalidRecord))?;
+    let prior = match services.store.growth_roster_prior_zero_read(
+        &evidence.row.account_id,
+        evidence.row.id,
+        now,
+    ) {
+        Ok(p) => p,
+        Err(StoreError::RevisionConflict) => {
+            state.retire();
+            return Ok(None);
+        }
+        Err(e) => {
+            state.retire();
+            return Err(super::db(e));
+        }
+    };
+    if prior != sample
+        || prior.adventure_day != evidence.day
+        || prior.read.view.row != evidence.row
+        || prior.read.view.own_registration.is_some()
+        || prior.read.view.own_cera != Some(0)
+        || !cached_matches(session, &prior.read)
+        || services
+            .store
+            .growth_roster_prior_zero_read(&evidence.row.account_id, evidence.row.id, now)
+            .ok()
+            .as_ref()
+            != Some(&prior)
+        || current_evidence(session, services, state, body).as_ref() != Some(&evidence)
+    {
+        state.retire();
+        return Ok(None);
+    }
+    let request: [u8; 16] = body
+        .try_into()
+        .map_err(|_| super::db(StoreError::InvalidRecord))?;
+    Ok(Some(VerifiedPriorZeroDesignation {
+        session,
+        services,
+        state,
+        prior,
+        evidence,
+        request,
+        _shared: shared,
+        pending,
+        finalized: false,
+    }))
+}
+
+impl VerifiedPriorZeroDesignation<'_> {
+    pub(crate) fn prior(&self) -> &PriorZeroRead {
+        &self.prior
+    }
+    fn same_exact_current(&self) -> bool {
+        self.pending.is_empty()
+            && self
+                .state
+                .roster
+                .as_ref()
+                .and_then(|r| r.prior_zero.as_ref())
+                == Some(&self.prior)
+            && cached_matches(self.session, &self.prior.read)
+            && self.session.owner_snapshot.as_ref().map(|s| s.revision)
+                == Some(self.prior.read.view.revision)
+            && current_evidence(self.session, self.services, self.state, &self.request).as_ref()
+                == Some(&self.evidence)
+    }
+    fn actual_now(&self) -> Result<i64, StoreError> {
+        i64::try_from(
+            self.services
+                .clock
+                .unix_millis()
+                .map_err(|_| StoreError::Unavailable)?
+                / 1000,
+        )
+        .map_err(|_| StoreError::InvalidRecord)
+    }
+
+    /// Only after exact current SQL world/document/indexed own locks.
+    /// Uses real trusted host wall timestamp, derives source image from
+    /// the exact prior, never accepts a desired registration from caller.
+    pub(crate) fn locked_first(
+        &self,
+        locked: &PriorZeroRead,
+    ) -> Result<NewRegistration, StoreError> {
+        if locked != &self.prior || !self.same_exact_current() {
+            return Err(StoreError::RevisionConflict);
+        }
+        let now = self.actual_now()?;
+        if service_day(now)? != self.evidence.day {
+            return Err(StoreError::RevisionConflict);
+        }
+        let current = Context {
+            view: &locked.read.view,
+            roster: &self.session.roster,
+            verified_account: self
+                .session
+                .account
+                .as_deref()
+                .ok_or(StoreError::RevisionConflict)?,
+            observation: &self.evidence.profile,
+            actual_character_list: true,
+            actual_roster_sent: true,
+            selected_none: self.session.selected.is_none(),
+        };
+        let Some(Plan::First(write)) = plan_current_prior_zero(
+            &self.request,
+            &current,
+            &CurrentPrior {
+                view: &locked.read.view,
+                world_digest: locked.world_digest(),
+                actual_own_adventure_day: locked.adventure_day,
+                actual_own_adventure_days: locked.adventure_days,
+            },
+            now,
+        )?
+        else {
+            return Err(StoreError::RevisionConflict);
+        };
+        if !self.same_exact_current() {
+            return Err(StoreError::RevisionConflict);
+        }
+        Ok(*write)
+    }
+
+    pub(crate) fn still_current(&self, write: &NewRegistration) -> Result<bool, StoreError> {
+        let Some(at) = write.image().get("RegisteredAt").and_then(Value::as_i64) else {
+            return Err(StoreError::InvalidRecord);
+        };
+        let now = self.actual_now()?;
+        Ok(write.prior() == &self.prior.read.view
+            && now >= at
+            && service_day(now)? == self.evidence.day
+            && self.same_exact_current())
+    }
+
+    // Known actual source world commit must be adopted for the still same
+    // current authenticated own roster regardless of a later operator
+    // close/day change; never adopt into a displaced endpoint or a newer
+    // mismatching world. No raw global reload: update exactly two own
+    // already verified cache keys and the returned world revision.
+    pub(crate) fn finish_known(&mut self, known: &KnownRosterDesignation) -> bool {
+        let publish_before = self.same_exact_current();
+        let owner = &self.evidence.row.account_id;
+        let role = self.evidence.row.id;
+        let saved = known.saved();
+        let same_actor = |session: &Session, state: &State, services: &Services| {
+            state
+                .login
+                .as_ref()
+                .is_some_and(|login| login.matches(session, services))
+                && own_roster_row(session, owner) == Some(&self.evidence.row)
+        };
+        let verified = same_actor(self.session, self.state, self.services)
+            && saved.view.account == *owner
+            && saved.view.row == self.evidence.row
+            && saved.view.revision == self.prior.read.view.revision.checked_add(1).unwrap_or(0)
+            && saved.view.own_cera == Some(0)
+            && saved.view.own_registration.is_some()
+            && self
+                .services
+                .store
+                .growth_roster_current_read(owner, role)
+                .ok()
+                .as_ref()
+                == Some(saved)
+            && same_actor(self.session, self.state, self.services);
+        let adopted = if verified {
+            let (Some(snapshot), Some(registration)) = (
+                self.session.owner_snapshot.as_mut(),
+                saved.view.own_registration.as_ref(),
+            ) else {
+                self.state.retire();
+                self.finalized = true;
+                return false;
+            };
+            if snapshot.revision != self.prior.read.view.revision
+                || snapshot.account.id != *owner
+                || snapshot.characters.as_slice() != std::slice::from_ref(&self.evidence.row)
+                || !snapshot
+                    .globals
+                    .get("BladeSong")
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| m.is_empty())
+                || !snapshot
+                    .globals
+                    .get("AccountCera")
+                    .and_then(Value::as_object)
+                    .is_some_and(|m| {
+                        m.len() == 1 && m.get(owner.as_str()).and_then(Value::as_i64) == Some(0)
+                    })
+            {
+                false
+            } else {
+                snapshot.globals["BladeSong"][owner.as_str()] = registration.clone();
+                snapshot.revision = saved.view.revision;
+                true
+            }
+        } else {
+            false
+        };
+        if adopted && let Some(roster) = self.state.roster.as_mut() {
+            roster.prior_zero = None;
+        }
+        let can_publish = adopted
+            && publish_before
+            && current_evidence(self.session, self.services, self.state, &self.request).as_ref()
+                == Some(&self.evidence);
+        if !can_publish {
+            self.state.retire();
+        }
+        self.finalized = true;
+        can_publish
+    }
+}
+
 // A032 only. Read-only closed/invalid/repeated original responses need the
 // same actual CharacterList witness and complete fresh indexed own prior,
 // not the first-only writer token. Disjoint lock scopes avoid re-locking
@@ -617,6 +926,27 @@ pub(super) fn try_request(
 ) -> io::Result<bool> {
     if !matches!(exact_request(body), Some(0 | 1 | u32::MAX)) {
         return Ok(false);
+    }
+    if exact_request(body) == Some(0)
+        && state
+            .roster
+            .as_ref()
+            .is_some_and(|r| r.prior_zero.is_some())
+    {
+        let Some(opaque) = seal_actual_prior_zero(session, services, state, body)? else {
+            return Ok(false);
+        };
+        match services.store.commit_growth_roster_existing_zero(opaque) {
+            Ok(RosterWriteOutcome::Committed(known)) => {
+                if known.current() {
+                    publish_reply(writer, true)?;
+                }
+            }
+            Ok(RosterWriteOutcome::DefiniteRollback) => publish_reply(writer, false)?,
+            Err(StoreError::RevisionConflict) => return Ok(false),
+            Err(e) => return Err(super::db(e)),
+        }
+        return Ok(true);
     }
     let Some(evidence) = current_evidence(session, services, state, body) else {
         return Ok(false);

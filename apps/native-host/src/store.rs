@@ -21,7 +21,7 @@ mod fruit_welfare_first;
 mod growth_gate_denial;
 mod growth_roster_designation;
 pub(crate) use growth_roster_designation::{
-    KnownRosterDesignation, RosterRead, RosterWriteOutcome,
+    KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
 mod honey_first;
 mod jar_free_wood;
