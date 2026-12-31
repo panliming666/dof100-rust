@@ -2244,6 +2244,11 @@ impl NativeMysqlStore {
             Option<&Value>,
         ) -> Result<SessionMutation, StoreError>,
     {
+        // Explicit staged runtime is not yet ready. A programmatic staged
+        // store must not plan or start a session mutation as legacy.
+        self.launch_config()
+            .require_live_startup_ready()
+            .map_err(|_| StoreError::InvalidRecord)?;
         let invalid = || StoreError::InvalidRecord;
         let mut sql = Self::connection(&self.config)?;
         Self::require_schema(&mut sql)?;

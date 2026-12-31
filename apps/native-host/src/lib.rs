@@ -14,6 +14,10 @@ mod adventure_name;
 pub mod adventure_session;
 mod airship_first_fleet;
 pub mod amplify;
+#[cfg(test)]
+mod anton_flow_test;
+pub(crate) mod anton_maps;
+pub mod anton_wire;
 pub mod arad_catalog;
 mod arad_conquest_no_run_refusal;
 mod arad_gabriel_closed_refusal;
@@ -362,10 +366,27 @@ pub(crate) mod title_return_query;
 
 pub mod myth_light_fd72;
 
+pub mod awakening_scene_room;
+pub mod awakening_trial_progress_observation;
 pub mod awakening_ticket;
 pub mod growth_equip_ticket;
 
 pub mod ordinary_stage_projection;
 pub mod stage_cap_account_view;
 
+mod stage_fame_observation;
+pub use stage_fame_observation::{ExistingNaturalCoatFame, observe_existing_natural_coat_fame};
 pub mod stage_launch_config;
+pub mod stage_resources;
+
+/// Local operator channel inventory validation only; no activation or authority.
+pub mod channel_inventory_preflight;
+
+/// Detached original ordinary clear calculations with the existing stage cap.
+pub mod ordinary_stage_clear_plan;
+
+#[cfg(test)]
+mod weekly_mission_cycle;
+
+/// Fixed public stage template basis observations only.
+pub mod stage_public_nonweapon_fame_basis;

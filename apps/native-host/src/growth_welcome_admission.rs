@@ -71,6 +71,9 @@ impl OwnRead {
             },
         )
     }
+    pub(crate) fn observed_reward_archive(&self, now: i64) -> Result<bool, StoreError> {
+        Ok(matches!(self.archive(now)?, Some(ArchiveKind::Rewarded(_))))
+    }
     fn archive(&self, now: i64) -> Result<Option<ArchiveKind>, StoreError> {
         if !self.shape(now)? {
             return Ok(None);
@@ -111,6 +114,25 @@ pub(crate) fn expected_registration(
         _ => None,
     }
 }
+/// Exact source registration comparison for an already independently observed row.
+/// Later reward revisions are accepted only for the fixed actual Lv20 source shape.
+pub(crate) fn expected_registration_for_row(
+    row: &CharacterRecord,
+    registered: i64,
+    revision: i64,
+) -> Option<Value> {
+    if let Some(tier) = super::level20_archive::Tier::from_observed_role(row, revision) {
+        return Some(tier.expected_member(row, registered));
+    }
+    expected_registration(
+        &row.account_id,
+        row.id,
+        super::registration_level(row, revision),
+        registered,
+        revision,
+    )
+}
+
 pub(crate) fn expected_retained_document(
     owner: &str,
     role: u16,
@@ -130,6 +152,7 @@ pub(crate) enum SelectionOrigin<'a> {
         actual_first_response_published: bool,
     },
     ActualFreshClosedRoster,
+    ProgressedRoster,
     ActualOwnedRetainedReturn,
 }
 
@@ -187,6 +210,13 @@ impl Admission {
                     && saved.own_cera == Some(0)
                     && saved.own_registration.as_ref() == Some(&read.own_registration)
             }
+            (ArchiveKind::Retained, SelectionOrigin::ProgressedRoster) => {
+                super::progressed(&read.row)
+            }
+            (
+                ArchiveKind::Rewarded(_),
+                SelectionOrigin::ProgressedRoster | SelectionOrigin::ActualOwnedRetainedReturn,
+            ) => super::progressed(&read.row) && !profile.is_closed(),
             (
                 ArchiveKind::Retained,
                 SelectionOrigin::ActualFreshClosedRoster
@@ -253,10 +283,12 @@ impl Admission {
         }
         Ok(())
     }
-    /// Read-only source projection for the exact own current natural Lv2 archive.
+    /// Read-only projection of the original registration after settlement.
     /// Does not grant a server-side dungeon route or alter authentication.
-    pub(crate) fn natural_lv2_prompt(&self) -> Option<Vec<u8>> {
-        if self.prior.row.level != 2 || self.current_profile.is_closed() {
+    pub(crate) fn registered_growth_prompt(&self) -> Option<Vec<u8>> {
+        if (self.prior.row.level != 2 && !super::progressed(&self.prior.row))
+            || self.current_profile.is_closed()
+        {
             return None;
         }
         let active = self.prior.own_registration["AccelerationConfirmed"].as_bool()?;
@@ -268,11 +300,21 @@ impl Admission {
         body[10..14].copy_from_slice(&count);
         Some(body)
     }
-    pub(crate) fn natural_lv2_confirmed_projection(&self) -> bool {
-        self.prior.row.level == 2
+    pub(crate) fn confirmed_display(&self) -> bool {
+        (self.prior.row.level == 2 || super::progressed(&self.prior.row))
             && !self.current_profile.is_closed()
-            && self.prior.own_registration["Revision"] == 4
+            && (self.prior.own_registration["Revision"] == 4
+                || matches!(self.kind, ArchiveKind::Rewarded(_)))
             && self.prior.own_registration["AccelerationConfirmed"] == Value::Bool(true)
+    }
+    pub(crate) fn claimed_level_display(&self) -> u8 {
+        match self.kind {
+            ArchiveKind::Rewarded(tier) => tier.level(),
+            ArchiveKind::Retained | ArchiveKind::Pending => 0,
+        }
+    }
+    pub(crate) fn natural_lv2_confirmed_projection(&self) -> bool {
+        self.prior.row.level == 2 && self.confirmed_display()
     }
     pub(crate) fn profile(&self) -> &Observation {
         &self.current_profile
@@ -444,5 +486,106 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+    #[test]
+    fn detached_source_postreward_display_and_archive_read_only_boundaries() {
+        use super::super::level20_archive::Tier;
+        let active = observation(true);
+        let closed = observation(false);
+        for (tier, revision, claimed) in [(Tier::First10, 5, 10), (Tier::Second20, 6, 20)] {
+            // Detached pure source-shape observation: not a real role or receipt.
+            let mut read = fixture(true);
+            read.row.level = 20;
+            read.row.state_json = json!({"level":20,"exp":1219958,"fatigue":144,"grow_type":1,
+                "tutorial_finished":true,"cera":0,"accepted_quests":[],"completed_quests":[]})
+            .to_string();
+            let registered = NOW - 60;
+            let stamps = [
+                (NOW - 50, NOW - 50 + 30 * 86400),
+                (NOW - 40, NOW - 40 + 30 * 86400),
+                (NOW - 30, NOW - 30 + 30 * 86400),
+            ];
+            read.own_registration = tier.expected_member(&read.row, registered);
+            assert_eq!(read.own_registration["Revision"], revision);
+            read.document = JourneyDocument {
+                revision: i64::try_from(tier.count()).unwrap(),
+                document: tier
+                    .expected_archive(&read.row, registered, &stamps[..tier.count()], NOW)
+                    .unwrap(),
+            };
+            let prior = read.clone();
+            let observed = Admission::compare_before_c4(
+                &[0, 0],
+                &read.row.account_id,
+                std::slice::from_ref(&read.row),
+                true,
+                (SelectionOrigin::ProgressedRoster, &active),
+                &read,
+                NOW,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(observed.kind(), ArchiveKind::Rewarded(tier));
+            assert_eq!(observed.claimed_level_display(), claimed);
+            assert!(observed.confirmed_display());
+            assert!(!observed.natural_lv2_confirmed_projection());
+            let mut expected = [0u8; 14];
+            expected[1] = 1;
+            for offset in [2, 6, 10] {
+                expected[offset..offset + 4].copy_from_slice(&1i32.to_le_bytes());
+            }
+            assert_eq!(observed.registered_growth_prompt().unwrap(), expected);
+            assert!(read == prior);
+            assert!(
+                Admission::compare_before_c4(
+                    &[0, 0],
+                    &read.row.account_id,
+                    std::slice::from_ref(&read.row),
+                    true,
+                    (SelectionOrigin::ProgressedRoster, &closed),
+                    &read,
+                    NOW,
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert!(
+                Admission::compare_before_c4(
+                    &[0, 0],
+                    &read.row.account_id,
+                    std::slice::from_ref(&read.row),
+                    true,
+                    (SelectionOrigin::ActualFreshClosedRoster, &active),
+                    &read,
+                    NOW,
+                )
+                .unwrap()
+                .is_none()
+            );
+            let mut missing = read.clone();
+            missing.document.document.as_mut().unwrap()["BladeSongDeliveries"]
+                .as_object_mut()
+                .unwrap()
+                .remove(&format!("{}/level/10", missing.row.account_id));
+            assert!(!missing.observed_reward_archive(NOW).unwrap());
+            assert!(
+                !observed
+                    .compare_after_c4(
+                        &read.row.account_id,
+                        &read.row,
+                        true,
+                        &active,
+                        &missing,
+                        NOW
+                    )
+                    .unwrap()
+            );
+            assert!(
+                !observed
+                    .compare_after_c4("foreign", &read.row, true, &active, &read, NOW)
+                    .unwrap()
+            );
+            assert!(read == prior);
+        }
     }
 }

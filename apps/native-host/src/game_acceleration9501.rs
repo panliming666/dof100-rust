@@ -2,10 +2,13 @@
 //! Unregistered: the genuine paid-entry witness type is intentionally not
 //! defined here. The actual store path must supply it before integration.
 use super::{MessageKey, Services, Session, SharedWriter, db, send};
+#[path = "game_acceleration9501_returned9507.rs"]
+mod returned9507;
 use crate::{room_loading::RoomRuntime, store::VerifiedAcceleration9501Entry};
 use dof100_domain::native_acceleration_9501_metadata::{
     FIRST_SOURCE_ROUTE as ROUTE, source_door_link,
 };
+pub(crate) use returned9507::{Next9507Current, Returned9501};
 use std::collections::BTreeSet;
 use std::io;
 
@@ -995,6 +998,7 @@ pub(super) fn return_known_settled(
     if plan.character != *row {
         return Err(db(crate::store::StoreError::InvalidRecord));
     }
+    let source_entry_ticks = s.room_runtime.dungeon_entered_at_ticks;
     s.room_runtime.apply_exit(plan.runtime);
     s.room_runtime.map_id = 0;
     s.room_runtime.room = 0;
@@ -1033,5 +1037,6 @@ pub(super) fn return_known_settled(
             packet.compressed,
         )?;
     }
+    s.returned9501 = Returned9501::after_actual_return(run, source_entry_ticks, s, v)?;
     Ok(true)
 }

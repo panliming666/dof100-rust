@@ -1,0 +1,306 @@
+name: Original ordinary job2 natural20 full3170 clear and hand-in source only
+on:
+  push:
+    branches: ['hold/prd-ordinary-job2-natural20-full3170-source-20261231']
+    paths:
+      - 'tools/csharp-natural20-full3170-source/Program.cs'
+      - 'tools/csharp-natural20-full3170-source/Oracle.csproj'
+      - '.github/workflows/csharp-ordinary-job2-natural20-full3170-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-job2-natural20-full3170-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-ordinary-job2-natural20-full3170-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      # Read-only historical actual map10 evidence (#790 run52926313498/job163858165734).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d7362c8cfcd01460247139970c56ab874a1e66e6
+          path: .map10-tested
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-natural20-map10-source.yml
+          sparse-checkout-cone-mode: false
+      # Read-only prior actual first3170 evidence (#793 run52931823203/job163876294647).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 38204e84370ee7cf5b50a216c766dc24f05c7b77
+          path: .story3170-tested
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight
+            .github/workflows/csharp-ordinary-job2-natural20-story3170-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git -C .map10-tested rev-parse HEAD)" = d7362c8cfcd01460247139970c56ab874a1e66e6
+          test "$(git -C .map10-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 31610dcc9b9dab6ba456c04a45fd90c6f6f3c252
+          test "$(git -C .map10-tested rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-map10-source.yml)" = 94a2cc96317d916dc01ac9ebaa262643a77c52cf
+          test "$(git -C .map10-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .story3170-tested rev-parse HEAD)" = 38204e84370ee7cf5b50a216c766dc24f05c7b77
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 2e595dec5a069702c732057cf21c4398020f9b43
+          test "$(git -C .story3170-tested rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-story3170-source.yml)" = 317bdeeb30091888172db2618938739dd2e98923
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97eeb3514cee03fd79aa9f33c5a5d394b80882dc GameServer.Tutorials.cs
+          47baf98f3f07e3ec41dd74565934833dc8449956 TutorialCatalog.cs
+          b6205aba530d0850891bea580fc3039749dbeac8 tutorial-data.json
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          1ee7c34bd017954ea3dd9687c9c6732c535151fe CharStore.Branch.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          c16cea7d1c37d7fe3bffb76bb91e519281b8614f BladeSongCatalog.cs
+          5f62b4f4e85a9f98674f1dea3673a04b67c0b84b GameServer.LevelAccelerationEntry.cs
+          dfa10338c4321071811e556dde0770307cd711a8 GameServer.LevelAcceleration.cs
+          86368bcce518e404bd8ce89440fbbbc9ef2c2d11 GrowthDungeons.cs
+          39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
+          6529bc5b77aa19c3635e92aca2d4919cf9ca2553 CharStore.BladeSong.cs
+          4528ad477bb7edd9ffa98b14b15e92a080b56ea6 CharStore.LevelAcceleration.cs
+          efb6a9e7a4905d02c524900d2fb692b9898f711e LevelAcceleration.cs
+          f2298d6f79d1529cca0a52bb0e783793a10da398 level-acceleration.json
+          d499f43c000c5d13c95f9083f28553d12b333321 Packets.ExtendedRooms.cs
+          0e42064d8b7349d5b8e5cec0f8483f8affde24ca GameServer.OculusFlow.cs
+          e01c7165f7f24d1c8dfa713afa3998e18251dc4c GameServer.SirocoQuestChain.cs
+          6a921ba2073f5722c22d8f0a3ced92690570f60c GameServer.DevilRecovery.cs
+          6ae7372a499e1cdfc1ee4743d820056e90069013 GameServer.GrowthDungeons.cs
+          bb215d4312dc200ea085a297b8b776c6db9f6d40 GameServer.GriefTower.cs
+          617b0746a8b7693665f80c432df00a7414335023 GameServer.TownResume.cs
+          a5b1a438c6b522631cdb4fa28a5f3b80df6bd6bc CharStore.DailyFatigue.cs
+          ff96c5f6fca763899d105ca866fca58d076339a0 CharStore.Gifts.cs
+          07737758528153a7fcec28416b4c7eb9794d65fe GmPanelRates.cs
+          1ddfe91ae1e0dab3b6eb15e67b62501fc9f8828b BladeSongDungeons.cs
+          118321e3da55402c7cbf10a419cae9db6460ea29 AdventureChallenges.cs
+          f78e8c2eacd7e884808f3bdbf6a767449da03c70 AdventureChallenges.Pvf.cs
+          9cd6a6fe9b9b1c49e5c59b0ce2f716484ef46532 CharStore.CombatWear.cs
+          77781893b47a4cb03326a7617c54a620544c37ea CharStore.Growth.cs
+          ed772037e0d71df76f68483c576096b0c4b3df98 initial-job-skills.json
+          88fc139f4d90a08f2ab40cfacc92f8d06305a315 all-job-skills.json
+          7c0fa2490c3081eef0f38a444101d72245389623 SkillCatalog.cs
+          c549c49ddbc68c06fdc905953d8adb1fa7138c8a AwakeningProfiles.cs
+          2a27044d3a4052caf2a779ac3ae98c149afa40a5 awakening-profiles.json
+          fffdba6d8f36be8f398bf6949a42aef6f02ba9e9 ExpertJobs.cs
+          b4010bf04b8504c1b48d293338c4301d994e0f22 PetProgress.cs
+          86bc5317593c081ce3f77badf4e37f8ecf48e7e0 GameServer.DungeonRewards.cs
+          ae5bfe602bfcf06d98d8e6beab0540e39ad3246e GameServer.ModCoins.cs
+          53ab47e9b68cce8da1bcd9bffc0e761a9cb97fe1 GameServer.FestivalPass.cs
+          c42ca9aac98eda36959d472df3f41f56c43da3d8 CharStore.ChallengeEvents.cs
+          d8ad9b7c91c071ac836a01a74bca874e91376582 AdventureRecommended.cs
+          a4f9e9fb9a5b7cbb915c4fdbb1a63e7b58c7a75f GameServer.AssaultGift.cs
+          bb468732a344dc0c3e0fb73296754366d638ccca GameServer.JoannPotions.cs
+          4024a3fc3808edfa1abcb1c648d6ee27f21a2076 CharStore.GmPanelRole.cs
+          4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
+          79f0f9459fcd32aa157a1eb94c78d3702bb3981d GameServer.ElfTree.cs
+          aad3a1ccd596bdaef3f3d69bd15279e645eb9c7e PastQuests.cs
+          9aa0cd64e6d8e45996e2de05c7a6b3861091cbb3 GameServer.PastQuests.cs
+          e05bf6fe8353b5cdad77d71b0a6fd3fe970a42a1 LevelStory.cs
+          74291da6512baf9be7bfac9447f6a397a1b5280f QuestCatalog.cs
+          dfc48682b73d62f3186c0157a6fea9c569be8334 TownResume.Pvf.cs
+          b15aaaeee8fc787d101646d43cafb6f6c8e6a5b6 DungeonRewards.cs
+          e6d43ae1b26e020cb5b0e312c74bdda2bc0ca4b4 GameServer.StorySettlement.cs
+          5fe41f2840f2e02ef662a6f628f92e71c4c9735a TownTransition.cs
+          7b4db1c1c449de7b48f66c469849ffa1687e4a29 GameServer.Wuling.cs
+          d7529ff1eb4f8a75d42dade2c29e30d5da4c2587 GameServer.SkyCastle.cs
+          2a2623ccf906c41b6c0c780b45a59b19658df356 GameServer.StoryEntry.cs
+          df76fc0d9c82dff7f16a06a0737f209ff1eca3b2 StoryEntry.Pvf.cs
+          5d1aa1e0be9330f466f0e0fa426a11cf606e2483 PastQuests.GmMainline.cs
+          622432cf0a97ad399bd2f1d886b05739189b0034 past-quests.json
+          831b9408556d7b3728a78094dd2e1a45ed034b70 past-quest-texts.json
+          f83c616e58d5e4420dc99a570ab70f9826e0999b quest-catalog.json
+          4dedd8123891b01720a86eb464bfce81cffe6690 quest-rewards.json.gz
+          b22cd251d1177c9ecf6fb7ff0a9cbb8685ffca2c SirocoQuestChain.cs
+          91ea24f928343886944334e5619232e0beb40fb2 epic-quest-layouts.json.gz
+          ef88fe9c5934bb51c71570a9a0d9ea24b54fa531 epic-quest-rooms.json.gz
+          1d730f8bf5ca2879e2069c15e69ad8b34e86fbfe EpicQuests.cs
+          f06883b3ec396a762224758dc9e0e2e5c4f84650 GameServer.StoryScene.cs
+          d9817701d5641789828b9bd7653712318070288c CharStore.QuestCompletion.cs
+          304a7bcd1aeab55d93a287a1dd484249ff85e083 extended-quest-rooms.json
+          79031d1848c826a815e1dfa55ca99606bdbe4c58 StoryRouteDoors.Pvf.cs
+          82cf776e6c3d38c541da93a1646d755bd481e50b StoryFullClear.cs
+          e184ba1d6ecb331aea3b97c583264d05bb008d99 QuestRewards.cs
+          1da3cff4755d1e1ee5e2d3bffed0614d966e4b7d GameServer.QuestRewards.cs
+          6da7117df0348edb925c564eb4a0b2a4523332fd CharStore.GrowthContract.cs
+          f6f25f6d8531043d5238991c0c240b94e4ba2476 GameServer.StoryCards.cs
+          71beed75f6f929663ffb2b5ac77f41fde9c5002e GameServer.StoryCardMail.cs
+          9bc57eae9132814e32496e8cdc7f33689de53f0b CharStore.Adventure.cs
+          abf06410c9613802664f4ee8b87ec746cfe04e1b QuestObjectives.cs
+          87065e5867906eb12d6e4a7b93bafabe7e0fb6f0 LevelStory.Pvf.cs
+          BLOBS
+          test "$(git rev-parse HEAD:tools/csharp-natural20-full3170-source/Oracle.csproj)" = 235956ee1db5c4e8ae0a0680748c5c48480ec488
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          # Count the exact linked historical helper sources, not unrelated newer sibling test files.
+          oracle='tools/csharp-natural20-full3170-source/Oracle.csproj'
+          test "$(grep -Fc '<Compile Include=' "$oracle")" -eq 12
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled10100Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/ControlledNameDecoration.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3145HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3146SceneEntry.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural4873HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/PrivateQuestIsolation.cs" />' "$oracle")" -eq 1
+          test "$(git rev-parse HEAD:tools/csharp-natural20-full3170-source/Program.cs)" = 88de83b5608d5d70a9897fc3e98705b97cb7d151
+          git diff --check
+      - name: Full build and actual original ordinary natural 3170 scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="ordinary-job2-natural20-full3170-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private_dir="$(mktemp -d "$RUNNER_TEMP/job2-natural20-full3170-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local found observed
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          if ! dotnet build tools/csharp-natural20-full3170-source/Oracle.csproj -c Release -m:1 -p:UseSharedCompilation=false "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$private_dir/build.log" 2>&1; then
+            grep -oE 'error (CS|MSB|NETSDK)[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/build.log" | sort -u | tail -n 8 || true
+            echo 'Original ordinary job2 natural20 full3170 clear and hand-in full build failed (private log withheld)'
+            exit 1
+          fi
+          echo 'CSHARP_ORDINARY_JOB2_ACCELERATION_FULL_BUILD_PASS'
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          game_owner="natural_$(openssl rand -hex 4)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$password"
+          export NATURAL_PREFLIGHT_OWNER="$game_owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$game_password" NATURAL_PREFLIGHT_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$source_db" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          if ! dotnet run --no-build --no-restore -c Release --project tools/csharp-natural20-full3170-source/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir/source-summary.json" --ordinary-job2-natural20-full3170-source > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_ORDINARY_JOB2_NATURAL20_FULL3170_FAIL phase=[a-z0-9-]{1,80}' "$private_dir/source.log" | tail -1 || true
+            echo 'Original ordinary job2 natural20 full3170 clear and hand-in failed (private log withheld)'
+            exit 1
+          fi
+          marker='CSHARP_ORDINARY_JOB2_NATURAL20_FULL3170_PASS natural-level20=1 actual-map10=1 quest3170-accepted=1 rooms=7 hostiles=30 actor-rows=40 quest-ready=1 settlement=1 free-card=1 hand-in=1 quest-gold=922 quest-item=104000205 fatigue=142 duplicate-no-write=1 fresh-retained=1 no-later-quest=true'
+          grep -Fxq "$marker" "$private_dir/source.log"
+          python3 - "$private_dir/source-summary.json" <<'PY_CHECK'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              v=json.load(f)
+          assert set(v)=={"SourceCommit","RustCommit","Job","Grow","ActualNatural20","ActualMap10","Actual3170Accepted","Actual3170Rooms","Actual3170Hostiles","Actual3170ActorRows","ActualQuestReady","ActualSettlement","ActualFreeCard","ActualHandIn","ActualQuestGold","ActualQuestItem","FinalFatigue","DuplicateNoWrite","FreshRetained","NoLaterQuest"}
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert (v["Job"],v["Grow"],v["Actual3170Rooms"],v["Actual3170Hostiles"],v["Actual3170ActorRows"],v["ActualQuestGold"],v["ActualQuestItem"],v["FinalFatigue"])==(2,1,7,30,40,922,104000205,142)
+          for k in ("ActualNatural20","ActualMap10","Actual3170Accepted","ActualQuestReady","ActualSettlement","ActualFreeCard","ActualHandIn","DuplicateNoWrite","FreshRetained","NoLaterQuest"):
+              assert v[k] is True
+          PY_CHECK
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="ordinary-job2-natural20-full3170-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi

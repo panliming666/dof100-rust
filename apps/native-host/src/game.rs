@@ -1,9 +1,10 @@
+#[cfg(test)]
+use crate::roster::roster_body;
 use crate::{
     adventure::NativeAdventureProfile,
     auth::{ChannelHandoff, PendingLogins, normalize_mac},
     auth_http::{HostClock, SystemHostClock},
     online_delivery::{PeerEndpoint, SharedWriter},
-    roster::roster_body,
     store::{CharacterRecord, NativeMysqlStore, StoreError},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -34,11 +35,19 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
+#[path = "game_anton86.rs"]
+mod anton86;
 pub(crate) use airship_first_fleet_delivery::{
     FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
 };
 #[path = "game_acceleration9501.rs"]
 pub(crate) mod acceleration9501_delivery;
+#[path = "game_acceleration9502.rs"]
+pub(crate) mod acceleration9502_delivery;
+#[path = "game_acceleration9503.rs"]
+pub(crate) mod acceleration9503_delivery;
+#[path = "game_acceleration9507.rs"]
+pub(crate) mod acceleration9507_delivery;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -144,6 +153,7 @@ pub struct NativeGameConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeGamePreflightError {
     Configuration,
+    StageLaunch,
     Activity,
     Operating,
     Resource,
@@ -152,6 +162,7 @@ impl std::fmt::Display for NativeGamePreflightError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Configuration => "native preflight: invalid game configuration",
+            Self::StageLaunch => "native preflight: stage launch configuration or realm not ready",
             Self::Activity => "native preflight: invalid activity configuration",
             Self::Operating => {
                 "native preflight: unsupported or unavailable operating configuration"
@@ -299,6 +310,13 @@ impl NativeGameServer {
         config: &NativeGameConfig,
         activity_file: Option<PathBuf>,
     ) -> Result<(), NativeGamePreflightError> {
+        store
+            .launch_config()
+            .require_live_startup_ready()
+            .map_err(|_| NativeGamePreflightError::StageLaunch)?;
+        store
+            .check_launch_realm_consistency()
+            .map_err(|_| NativeGamePreflightError::StageLaunch)?;
         startup_activity_schedule(activity_file, None)
             .map_err(|_| NativeGamePreflightError::Activity)?;
         validate_startup_config(address, config)
@@ -508,6 +526,9 @@ impl NativeGameServer {
             .launch_config()
             .require_live_startup_ready()
             .map_err(|_| io::Error::other("native staged launch runtime not yet ready"))?;
+        store.check_launch_realm_consistency().map_err(|_| {
+            io::Error::other("native stage launch realm inconsistent or unavailable")
+        })?;
         let NativeActivityInput {
             file: activity_file,
             journey: journey_schedule_override,
@@ -606,6 +627,8 @@ impl Drop for NativeGameServer {
 }
 
 struct Session {
+    anton86: Option<anton86::Trial>,
+    anton_channel: bool,
     peer: u32,
     account: Option<String>,
     verified_mac: Option<String>,
@@ -647,6 +670,13 @@ struct Session {
     growth_welcome_pending: Option<crate::growth_welcome_first::admission::Admission>,
     growth_lv2_confirmation: Option<growth_welcome_delivery::ConfirmationOrigin>,
     acceleration9501: Option<acceleration9501_delivery::Run9501>,
+    returned9501: Option<acceleration9501_delivery::Returned9501>,
+    acceleration9507: Option<acceleration9507_delivery::Run9507>,
+    acceleration9502: Option<acceleration9502_delivery::Run9502>,
+    returned9502: Option<acceleration9502_delivery::Returned9502>,
+    acceleration9503: Option<acceleration9503_delivery::Run9503>,
+    returned9503: Option<acceleration9503_delivery::reward::Returned9503>,
+    returned9507: Option<acceleration9507_delivery::Returned9507>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
@@ -2071,6 +2101,52 @@ fn sole_ordinary_hero_owner(
     sole_bound_adventure_owner(session, services, snapshot)
 }
 
+// Keep the shared ordinary suffix closed to retained story routes. The
+// one actual earned-coat C19 has a distinct historical 3145 archive scope;
+// its old layout is not a live dungeon, and cannot admit another command.
+fn sole_equipment_hero_owner(
+    session: &Session,
+    services: &Services,
+    snapshot: Option<&crate::store::NativeAccountSnapshot>,
+    earned_coat: bool,
+) -> Option<crate::online_delivery::OwnerBinding> {
+    if let Some(binding) = sole_ordinary_hero_owner(session, services, snapshot) {
+        return Some(binding);
+    }
+    if !earned_coat
+        || session.arad_region != 0
+        || session.arad_refresh_at != 0
+        || !crate::story3145_combat::earned_coat_hero_route_is_inactive(&session.room_runtime)
+            .ok()?
+    {
+        return None;
+    }
+    let selected = session.selected.as_ref()?;
+    let row = if let Some(snapshot) = snapshot {
+        let physical = snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)?;
+        if selected != physical
+            && crate::selection_switch::source_selected_physical(snapshot, selected)
+                .ok()
+                .as_ref()
+                != Some(physical)
+        {
+            return None;
+        }
+        physical
+    } else {
+        selected
+    };
+    if crate::story3145_exit::validate_reselect_archive(row).is_err()
+        || !crate::ordinary_gear_wear::earned_coat_scope(row, &row.state().ok()?).ok()?
+    {
+        return None;
+    }
+    sole_bound_adventure_owner(session, services, snapshot)
+}
+
 // Only registry identity and same-account peer isolation are shared by the
 // two read-side suffixes. Their route-specific scope remains separate.
 fn sole_bound_adventure_owner(
@@ -2130,10 +2206,13 @@ fn post_ordinary_gear_hero(
     services: &Services,
     before: &crate::store::NativeAccountSnapshot,
     after: &crate::store::NativeAccountSnapshot,
-    binding: &crate::online_delivery::OwnerBinding,
+    scope: (&crate::online_delivery::OwnerBinding, bool),
     now: i64,
 ) -> io::Result<()> {
-    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+    let (binding, earned_coat) = scope;
+    if sole_equipment_hero_owner(session, services, Some(after), earned_coat).as_ref()
+        != Some(binding)
+    {
         return Ok(());
     }
     let Ok(Some(cache)) = session.endpoint.adventure() else {
@@ -2171,7 +2250,9 @@ fn post_ordinary_gear_hero(
     let catalog = crate::arad_catalog::AradCatalog::pinned().map_err(db)?;
     let members = view.members(catalog, true, false).map_err(db)?;
     let presets = view.presets().map_err(db)?;
-    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+    if sole_equipment_hero_owner(session, services, Some(after), earned_coat).as_ref()
+        != Some(binding)
+    {
         return Ok(());
     }
     let saved = match services
@@ -2184,7 +2265,8 @@ fn post_ordinary_gear_hero(
     };
     session.owner_snapshot = Some(saved.snapshot.clone());
     session.adopt_roster_snapshot(&saved.snapshot);
-    if sole_ordinary_hero_owner(session, services, Some(&saved.snapshot)).as_ref() != Some(binding)
+    if sole_equipment_hero_owner(session, services, Some(&saved.snapshot), earned_coat).as_ref()
+        != Some(binding)
     {
         return Ok(());
     }
@@ -3330,7 +3412,7 @@ fn try_staged_selection(
                     && packet.opcode == 1605
                     && let Some(body) = growth_welcome
                         .as_ref()
-                        .and_then(|growth| growth.natural_lv2_prompt())
+                        .and_then(|growth| growth.registered_growth_prompt())
                 {
                     packet.body = body;
                 }
@@ -3341,7 +3423,7 @@ fn try_staged_selection(
                     && packet.body[95..99] == [0; 4]
                     && growth_welcome
                         .as_ref()
-                        .is_some_and(|growth| growth.natural_lv2_confirmed_projection())
+                        .is_some_and(|growth| growth.confirmed_display())
                 {
                     packet.body[95..99].copy_from_slice(&100i32.to_le_bytes());
                 }
@@ -5792,8 +5874,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         peer,
     };
     let mut writer = endpoint.writer.clone();
-    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+    let local_anton = std::env::var("DNF100_ANTON86_LOCAL").as_deref() == Ok("1")
+        && remote_ip.is_loopback()
+        && services.config.public_address.is_loopback();
+    #[cfg(test)]
+    let gateway_principal = crate::anton_flow_test::authenticate_qa_gateway(&mut stream)?;
+    let mut welcome = login_body(peer, &services.config);
+    if local_anton && std::env::var("DNF100_ANTON86_CHANNEL").as_deref() == Ok("23") {
+        welcome[3] = 23;
+    }
+    send(&mut writer, 1, 1, &welcome)?;
     let mut session = Session {
+        anton86: None,
+        anton_channel: local_anton && welcome[3] == 23,
         peer,
         account: None,
         verified_mac: None,
@@ -5835,6 +5928,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         growth_welcome_pending: None,
         growth_lv2_confirmation: None,
         acceleration9501: None,
+        returned9501: None,
+        acceleration9507: None,
+        acceleration9502: None,
+        returned9502: None,
+        acceleration9503: None,
+        returned9503: None,
+        returned9507: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
@@ -5878,6 +5978,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         growth_ticket_post: None,
         battle_pass_view: None,
     };
+    #[cfg(test)]
+    if let Some(authenticated) = gateway_principal {
+        session.account = Some(authenticated);
+    }
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
         let mut post_dispatch: Option<DispatchPost> = None;
@@ -6098,6 +6202,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
+                    if local_anton && session.anton86.is_some() && !writer.retired() {
+                        let _guard = services
+                            .command_gate
+                            .lock()
+                            .map_err(|_| io::Error::other("native command gate"))?;
+                        anton86::poll(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            services.clock.unix_millis()? / 1000,
+                        )?;
+                    }
                     if ordinary_card_scope(&session) {
                         let _idle_guard = services
                             .command_gate
@@ -6114,6 +6230,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             let Some(packet) = read_native_client_packet(&mut stream)? else {
                 break;
             };
+            if local_anton {
+                eprintln!(
+                    "anton-local C{} len={} area={}/{} phase={}",
+                    packet.key.opcode,
+                    packet.body.len(),
+                    session.room_runtime.town,
+                    session.room_runtime.area,
+                    session.room_runtime.phase
+                );
+            }
             if session.classic_clock.character.is_some() {
                 session
                     .classic_clock
@@ -6139,6 +6265,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            if local_anton
+                && packet.key.class == 1
+                && anton86::dispatch(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?
+            {
+                // This early handler runs before DispatchPost is installed.
+                // Release the gate here so the next command and idle tick can proceed.
+                drop(command_guard.take());
+                continue;
+            }
             // A032 requires the actual explicit C1/C8 CharacterList lifecycle.
             // A character selection/roster mutation/retirement cannot carry
             // the old closed-origin witness into a new context.
@@ -6156,6 +6298,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.growth_welcome_pending = None;
                 session.growth_lv2_confirmation = None;
                 session.acceleration9501 = None;
+                session.returned9501 = None;
+                session.acceleration9507 = None;
+                session.acceleration9502 = None;
+                session.returned9502 = None;
+                session.acceleration9503 = None;
+                session.returned9503 = None;
+                session.returned9507 = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
@@ -8081,6 +8230,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 // A144 only fixed current-own first daily source claim/refusal.
                 680 if packet.key.class == 1
+                    && session.returned9507.is_some()
+                    && acceleration9507_delivery::exact_reward_request(&packet.body) =>
+                {
+                    if !acceleration9507_delivery::try_level10_reward(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )? {
+                        send(&mut writer, 1, 680, &[0, 19, 0, 112, 1, 0, 0])?;
+                    }
+                }
+                680 if packet.key.class == 1
+                    && session.returned9503.is_some()
+                    && acceleration9507_delivery::exact_reward_request(&packet.body) =>
+                {
+                    let mut marker = session.returned9503.take().expect("checked returned9503");
+                    let handled = acceleration9503_delivery::reward::try_next_reward(
+                        &mut marker,
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )?;
+                    if handled {
+                        session.returned9503 = Some(marker);
+                    } else {
+                        send(&mut writer, 1, 680, &[0, 19, 0, 112, 1, 0, 0])?;
+                    }
+                }
+                680 if packet.key.class == 1
                     && crate::pixel_daily_side_claim::exact_request(&packet.body)
                     && {
                         let mut pixel = std::mem::take(&mut session.pixel_entry);
@@ -8538,6 +8720,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.fruit_welfare.retire();
                         session.flower_default.retire();
                         session.jar_free_wood.retire();
+                        session.returned9503 = None;
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -9533,14 +9716,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 services,
                                 &before,
                                 &after,
-                                &binding,
+                                (&binding, false),
                                 (now / 1000) as i64,
                             )?;
                         }
                         continue;
                     }
                     if let Some(request) = crate::ordinary_gear_wear::parse(&packet.body) {
-                        let hero_binding = sole_ordinary_hero_owner(&session, services, None);
+                        let earned_coat = crate::ordinary_gear_wear::earned_coat_request(request);
+                        let hero_binding =
+                            sole_equipment_hero_owner(&session, services, None, earned_coat);
                         let context = crate::ordinary_gear_wear::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
                                 session.account.as_deref() == Some(row.account_id.as_str())
@@ -9589,7 +9774,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 services,
                                 &before,
                                 &after,
-                                &binding,
+                                (&binding, earned_coat),
                                 (now / 1000) as i64,
                             )?;
                         }
@@ -9993,6 +10178,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 16 => {
+                    session.returned9503 = None;
                     if packet.body.len() < 5 || packet.body[4] > 4 {
                         send(&mut writer, 1, 16, &[0, 0, 0])?;
                         continue;
@@ -10012,6 +10198,42 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &packet.body,
                         now,
                     )? {
+                        continue;
+                    }
+                    if dungeon != 9507 {
+                        session.returned9501 = None;
+                    }
+                    if dungeon == 9503
+                        && acceleration9503_delivery::enter(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
+                    if dungeon == 9502
+                        && acceleration9502_delivery::enter(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
+                    if dungeon == 9507
+                        && acceleration9507_delivery::enter(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
                         continue;
                     }
                     if dungeon == 9501
@@ -10293,6 +10515,36 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 }
                 35 | 36 | 623 | 15 => {
                     if packet.key.opcode == 15
+                        && acceleration9503_delivery::selector(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
+                    if packet.key.opcode == 15
+                        && acceleration9502_delivery::selector(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
+                    if packet.key.opcode == 15
+                        && acceleration9507_delivery::selector(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
+                    if packet.key.opcode == 15
                         && acceleration9501_delivery::selector(
                             &mut writer,
                             &session,
@@ -10381,7 +10633,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         retry(&mut writer, &mut session)?;
                         break;
                     }
-                    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    send(&mut writer, 1, 1, &welcome)?;
                     if packet.key.class == 1 {
                         let mut growth = std::mem::take(&mut session.growth_roster_designation);
                         growth.observe_actual_login(&session, services);
@@ -10418,7 +10670,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         publish_roster(&mut writer, &mut session, services, now)?;
                         if packet.key.class == 1 && packet.body.is_empty() {
                             let mut growth = std::mem::take(&mut session.growth_roster_designation);
-                            growth.observe_actual_closed_roster(&session, services);
+                            growth.observe_actual_roster(&session, services);
                             session.growth_roster_designation = growth;
                         }
                     } else if session.list_due == Some(0) {
@@ -10859,6 +11111,39 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if session.acceleration9503.is_some() {
+                        if packet.key.opcode == 39 {
+                            let _ = acceleration9503_delivery::report_known_death(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                            )?;
+                        }
+                        continue;
+                    }
+                    if session.acceleration9502.is_some() {
+                        if packet.key.opcode == 39 {
+                            let _ = acceleration9502_delivery::report_known_death(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                            )?;
+                        }
+                        continue;
+                    }
+                    if session.acceleration9507.is_some() {
+                        if packet.key.opcode == 39 {
+                            let _ = acceleration9507_delivery::report_known_death(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                            )?;
+                        }
+                        continue;
+                    }
                     if session.acceleration9501.is_some() {
                         if packet.key.opcode == 39 {
                             let _ = acceleration9501_delivery::report_known_death(
@@ -11161,6 +11446,42 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if session.acceleration9503.is_some() {
+                        if packet.key.opcode == 46 {
+                            let _ = acceleration9503_delivery::settle_known_clear(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                                now,
+                            )?;
+                        }
+                        continue;
+                    }
+                    if session.acceleration9502.is_some() {
+                        if packet.key.opcode == 46 {
+                            let _ = acceleration9502_delivery::settle_known_clear(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                                now,
+                            )?;
+                        }
+                        continue;
+                    }
+                    if session.acceleration9507.is_some() {
+                        if packet.key.opcode == 46 {
+                            let _ = acceleration9507_delivery::settle_known_clear(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                                now,
+                            )?;
+                        }
+                        continue;
+                    }
                     if session.acceleration9501.is_some() {
                         if packet.key.opcode == 46 {
                             let _ = acceleration9501_delivery::settle_known_clear(
@@ -11221,6 +11542,123 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if session.acceleration9503.is_some() {
+                        match packet.key.opcode {
+                            37 => {
+                                let _ = acceleration9503_delivery::first_load(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            42 => {
+                                if !acceleration9503_delivery::return_known_settled(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                    (now / 1000) as i64,
+                                )? {
+                                    let _ = acceleration9503_delivery::return_first(
+                                        &mut writer,
+                                        &mut session,
+                                        services,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            45 => {
+                                let _ = acceleration9503_delivery::move_forward(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    if session.acceleration9502.is_some() {
+                        match packet.key.opcode {
+                            37 => {
+                                let _ = acceleration9502_delivery::first_load(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            42 => {
+                                if !acceleration9502_delivery::return_known_settled(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                    (now / 1000) as i64,
+                                )? {
+                                    let _ = acceleration9502_delivery::return_first(
+                                        &mut writer,
+                                        &mut session,
+                                        services,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            45 => {
+                                let _ = acceleration9502_delivery::move_forward(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
+                    if session.acceleration9507.is_some() {
+                        match packet.key.opcode {
+                            37 => {
+                                let _ = acceleration9507_delivery::first_load(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            42 => {
+                                if !acceleration9507_delivery::return_known_settled(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                    (now / 1000) as i64,
+                                )? {
+                                    let _ = acceleration9507_delivery::return_first(
+                                        &mut writer,
+                                        &mut session,
+                                        services,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            45 => {
+                                let _ = acceleration9507_delivery::move_forward(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if session.acceleration9501.is_some() {
                         match packet.key.opcode {
                             37 => {
@@ -13939,6 +14377,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.flower_default.retire();
                     session.jar_free_wood.retire();
                     panda_delivery::clear_selection(&mut session);
+                    session.returned9503 = None;
                     session.selected = None;
                     session.selected_resume_view = None;
                     session
@@ -13952,6 +14391,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(|_| io::Error::other("online session lock"))?
                         .retain(|_, owner| *owner != peer);
                     session.purify_ready_at.clear();
+                    session.returned9503 = None;
                     session.selected = None;
                     guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
@@ -16830,10 +17270,11 @@ fn publish_roster_snapshot(
     {
         session.owner_snapshot = Some(snapshot.clone());
     }
-    let body = roster_body(
+    let body = crate::roster::roster_for_channel(
         &snapshot.characters,
         services.config.roster_slots,
         (now / 1000) as i64,
+        session.anton_channel,
     )
     .map_err(db)?;
     send(writer, 0, 2, &body)?;

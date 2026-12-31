@@ -1,0 +1,249 @@
+name: Native natural ordinary map8 after two map7 rounds
+
+on:
+  push:
+    branches: ['hold/prd-natural-after-map7-map8-native-20261231']
+    paths:
+      - 'tools/csharp-natural-3145-map8-compare/**'
+      - 'apps/native-host/tests/natural_after_map9_map7.rs'
+      - 'apps/native-host/tests/natural_after_map7_map8.rs'
+      - '.github/workflows/rust-native-natural-after-map7-map8.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: natural-after-map7-map8-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  natural-after-map7-map8:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Compile the exact source and native fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Natural3145EarnedCoat.cs)" = 56a0dad32be82a08ba750b8d4cac9f9273201639
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git rev-parse HEAD:tools/csharp-main-bag-move-oracle/OrdinaryWearFixture.cs)" = 227716adf920b07a99b5cc2d72dd058eb5d2f0fa
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Adventure.cs')" = f4602c3235c095c9bfbf403729af6dbd4a286306
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Arad.cs')" = 96c9e0ae5405c8b5a98ca21570238711bb83ff84
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Arad.cs')" = a1e75fb7f14035a07b6191bb4791ac8dab9461d3
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Adventure.cs')" = 9bc57eae9132814e32496e8cdc7f33689de53f0b
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.cs')" = f1c046820fa2636ff7b05fd3f35d3ff942b53bd5
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Pvf.cs')" = 8fb2ec324676efcee74a6452eba0d940ac06eb2c
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Gear.Pvf.cs')" = b0b4c689b38460e768adb9a44ebd6d61e4f9a50a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureRules.cs')" = a77864b8ce95659759b058b833e16c32ec586e88
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-compare/Program.cs)" = 597c5824f4dcb188541d9e4106a5213f84c1527c
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary_gear_wear.rs)" = 1f0f19dc81d94adfa4bc6ec88c26b475ae1dfe35
+          test "$(git rev-parse HEAD:apps/native-host/src/story3145_combat.rs)" = 9369596d18bcaa0501df805428f0787a81ee01b5
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 158bca2199ef65f604748ba2bfd6e5fef8b3e8af
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_precondition.rs)" = c74e22448f73654fd25f9c947aaee113d3ed9cad
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_map6.rs)" = f067dd65e74e72fb17d2ea4da379debe2249af46
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_story.rs)" = 623bb78f9555d7a167ff03e468d0673bbe334544
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_hand_in.rs)" = 8fdb465b679fbcd7bd7540382fbca343f2f5607f
+          test "$(git rev-parse HEAD:apps/native-host/tests/support/story3145_ground.rs)" = 143c5999709d6bf2944e041e1a973a50e8b75dcd
+          test "$(git rev-parse HEAD:apps/native-host/tests/support/private_quest_isolation.rs)" = fbb3d5b979b95df1ad2a3aa20ffeb4a78d7d59c2
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map9-source/Program.cs)" = ad7fdefb48942260d3160ee2432695f29b13ace6
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map9-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary9-source-catalog.json)" = d6b2d058e0a75a6f761b6d5dbc7bddd42bd4e4f7
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary-source-directory.json)" = 0f2902cb038fa1eae6f351e4cbe19769519767b0
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map9-compare/Program.cs)" = c17e2f9903c75126bfa86b62920ac3dfad10a3e5
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map9-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_after_map6_map9.rs)" = 8e6c07ab2be807b9c3d40f31a6547aed53a77dcf
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map7-source/Program.cs)" = fcb54d1a89ae5da15a4666570b6edfa0a388641e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map7-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary7-source-catalog.json)" = a1ef7e3d0c21ba46aef81856d493d1dee755aefa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map7-compare/Program.cs)" = 6c6ade12f663d7fc945f58652e608916de787219
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map7-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_after_map9_map7.rs)" = 5360878e7b7b71bec789acf638a1fb9eff821998
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map8-source/Program.cs)" = ab4cd94d6e8c39d167d2a6afc49e3372cc28f341
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map8-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary8-source-catalog.json)" = fdea5a846f5edb8841ddb7a2d110b3d766d402a0
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map8-compare/Program.cs)" = 053adb04a79816099bb78cf988d0330d7c8da607
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map8-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_after_map7_map8.rs)" = 7f2344693a773c3ac5a7c516d8854a9110792fff
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/natural_after_map9_map7.rs apps/native-host/tests/natural_after_map7_map8.rs
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test natural_after_map9_map7 --test natural_after_map7_map8 --locked --offline -- -D warnings
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_entry.rs)" = df6e6bd349d8f0ebf33bf1b0200eee9875f9c6dc
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_combat.rs)" = 73cd69eb78a18d355942ee53caad4b7b6b03d4c2
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_room.rs)" = 786f6070eb56584db21d013399199aa692e45542
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary_catalog.rs)" = 3a621d4a986e5724a8ca19455ab34869621cf69d
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary6-source-catalog.json)" = 1cc88bac93de24c22974391f640232e753911454
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-source/Program.cs)" = a3f9193b5f2a598cfacbcf762ee41a59ae211905
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.cs')" = de4cea8fa043b27da61222537c6a95024a78d05a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.StoryEntry.cs')" = 2a2623ccf906c41b6c0c780b45a59b19658df356
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/StoryEntry.Pvf.cs')" = df76fc0d9c82dff7f16a06a0737f209ff1eca3b2
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/Packets.cs')" = dc9d839474025f6e1ba04986c0215c1ce7ea3185
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/DungeonRewards.cs')" = b15aaaeee8fc787d101646d43cafb6f6c8e6a5b6
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.DungeonRewards.cs')" = 86bc5317593c081ce3f77badf4e37f8ecf48e7e0
+          dotnet build tools/csharp-natural-3145-map8-compare/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+      - name: Actual isolated original and native ordinary map8 after two genuine map7 rounds
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          evidence=$(mktemp -d "$RUNNER_TEMP/natural-3145-coat.XXXXXXXX")
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-natural-coat-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          db_password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          owner="natural_$(openssl rand -hex 4)"
+          login_secret="$(openssl rand -hex 24)"
+          mac="$(openssl rand -hex 6)"
+          for value in "$root_password" "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            printf 'NATURAL_3145_RUN phase=%s exit=%d\n' "$phase" "$status"
+            if [[ -n "$cid" ]]; then
+              if [[ "$cid" =~ ^[0-9a-f]{64}$ && "$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$cid /$label $label" ]]; then
+                docker rm -fv "$cid" >/dev/null 2>&1 || status=1
+              else
+                status=1
+              fi
+            fi
+            rm -rf -- "$evidence" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          rust_db="dnf100_natural_rust_$suffix"
+          echo "::add-mask::$source_db"
+          echo "::add-mask::$rust_db"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >"$evidence/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+          export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
+          phase=source-natural-map8
+          source_status=0
+          dotnet tools/csharp-natural-3145-map8-compare/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --ordinary-job9-natural3145-map6-map9-map7-map8-compare >"$evidence/source.log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_NATURAL_3145_MAP8_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_MAP8_OBSERVED map7-rounds=[12] reached-level13=[01] stop=(level-not-reached|fatigue-exhausted|map7-entry-refused|map8-entry-refused) no-map8=true no-acceleration=true|CSHARP_NATURAL_3145_MAP8_PASS actual-handin=1 actual-map6=1 actual-map9=1 map7-rounds=2 actual-map8=1 rooms=7 enemies=61 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level15=0 no-acceleration=true' "$evidence/source.log" || true
+          test "$source_status" = 0
+          grep -qxE 'CSHARP_NATURAL_3145_MAP8_PASS actual-handin=1 actual-map6=1 actual-map9=1 map7-rounds=2 actual-map8=1 rooms=7 enemies=61 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level15=0 no-acceleration=true' "$evidence/source.log"
+          python3 - "$NATURAL_PREFLIGHT_SOURCE_JSON" <<'PY_CHECK'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              v=json.load(f)
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert v["InitialAccounts"]==1 and v["InitialCharacters"]==0
+          assert len(v["Cases"])==46 and len(v["StoryCases"])==46 and len(v["HandInCases"])==4
+          assert len(v["HandInFacts"])==4 and len(v["StoryReadiness"])==46 and v["HandInCaseCount"]==4 and v["ArchivePreserved"] is True
+          assert v["HandIn"]["HandIn"]==v["HandIn"]["DuplicateHandIn"]==v["HandIn"]["Reselect"]==1 and v["HandIn"]["NextAccepted"]==0
+          c=v["Map6"]
+          assert set(c)=={"ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualRooms","ActualKills","OneSettlement","RealFreeCard","SameOwnerReselect","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"}
+          assert all(c[k] is True for k in ("ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","OneSettlement","RealFreeCard","SameOwnerReselect"))
+          assert all(type(c[k]) is int for k in ("ActualRooms","ActualKills","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"))
+          assert c["ActualRooms"]==7 and c["ActualKills"]==63 and 5<=c["PriorLevel"]<=c["FinalLevel"]
+          assert c["PriorFatigue"]>0 and c["FinalFatigue"]==c["PriorFatigue"]-1
+          assert c["ExperienceDelta"]==c["FinalExp"]-c["PriorExp"] and 0<c["ClearExperience"]<=c["ExperienceDelta"]
+          n=v["Map9"]
+          assert set(n)=={"ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualRooms","ActualKills","OneSettlement","RealFreeCard","SameOwnerReselect","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta","GateMoveActual","ReachedNatural11","NoAcceleration"}
+          assert all(n[k] is True for k in ("ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","OneSettlement","RealFreeCard","SameOwnerReselect","GateMoveActual","ReachedNatural11","NoAcceleration"))
+          assert all(type(n[k]) is int for k in ("ActualRooms","ActualKills","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"))
+          assert n["ActualRooms"]==7 and n["ActualKills"]==55 and n["PriorLevel"]==c["FinalLevel"]==9 and n["FinalLevel"]==11
+          assert n["PriorExp"]==c["FinalExp"]==39163 and n["FinalExp"]==86925 and n["ClearExperience"]==11242
+          assert n["PriorFatigue"]==c["FinalFatigue"]==154 and n["FinalFatigue"]==153
+          assert n["ExperienceDelta"]==n["FinalExp"]-n["PriorExp"] and n["ExperienceDelta"]>n["ClearExperience"]
+          z=v["Map7"]
+          assert set(z)=={"ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualMap7","ActualRooms","ActualKills","OneSettlement","RealFreeCard","SameOwnerReselect","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta","GateMoveActual","ReachedNatural13","NoAcceleration"}
+          assert all(z[k] is True for k in ("ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualMap7","OneSettlement","RealFreeCard","SameOwnerReselect","GateMoveActual","NoAcceleration"))
+          assert z["ReachedNatural13"] is False
+          assert all(type(z[k]) is int for k in ("ActualRooms","ActualKills","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"))
+          assert z["ActualRooms"]==7 and z["ActualKills"]==52 and z["PriorLevel"]==n["FinalLevel"]==11 and z["FinalLevel"]==12
+          assert z["PriorExp"]==n["FinalExp"]==86925 and z["FinalExp"]==149896 and z["ClearExperience"]==18043
+          assert z["PriorFatigue"]==n["FinalFatigue"]==153 and z["FinalFatigue"]==152
+          assert z["ExperienceDelta"]==z["FinalExp"]-z["PriorExp"] and z["ExperienceDelta"]>z["ClearExperience"]
+          x=v["Map7Extra"]
+          assert set(x)==set(z)
+          assert all(x[k] is True for k in ("ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualMap7","OneSettlement","RealFreeCard","SameOwnerReselect","ReachedNatural13","NoAcceleration"))
+          assert type(x["GateMoveActual"]) is bool
+          assert all(type(x[k]) is int for k in ("ActualRooms","ActualKills","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"))
+          assert x["ActualRooms"]==7 and x["ActualKills"]==52 and x["PriorLevel"]==z["FinalLevel"]==12 and x["FinalLevel"]==13
+          assert x["PriorExp"]==z["FinalExp"]==149896 and x["FinalExp"]==209647
+          assert x["PriorFatigue"]==z["FinalFatigue"]==152 and x["FinalFatigue"]==151
+          assert x["ExperienceDelta"]==x["FinalExp"]-x["PriorExp"] and 0<x["ClearExperience"]<x["ExperienceDelta"]
+          q=v["Map8"]
+          assert set(q)=={"ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualMap7","Map7Rounds","ReachedNatural13","ActualMap8","ActualRooms","ActualKills","OneSettlement","RealFreeCard","SameOwnerReselect","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta","GateMoveActual","ReachedNatural15","NoAcceleration"}
+          assert all(q[k] is True for k in ("ActualNatural3145HandIn","NoAcceptedQuest","ActualMap6","ActualMap9","ActualMap7","ReachedNatural13","ActualMap8","OneSettlement","RealFreeCard","SameOwnerReselect","GateMoveActual","NoAcceleration"))
+          assert q["ReachedNatural15"] is False
+          assert all(type(q[k]) is int for k in ("Map7Rounds","ActualRooms","ActualKills","PriorLevel","FinalLevel","PriorExp","FinalExp","ClearExperience","PriorFatigue","FinalFatigue","ExperienceDelta"))
+          assert q["Map7Rounds"]==2 and q["ActualRooms"]==7 and q["ActualKills"]==61 and q["PriorLevel"]==x["FinalLevel"]==13 and q["FinalLevel"]==14
+          assert q["PriorExp"]==x["FinalExp"]==209647 and q["FinalExp"]==302814 and q["ClearExperience"]==27043
+          assert q["PriorFatigue"]==x["FinalFatigue"]==151 and q["FinalFatigue"]==150
+          assert q["ExperienceDelta"]==q["FinalExp"]-q["PriorExp"] and q["ExperienceDelta"]>q["ClearExperience"]
+          PY_CHECK
+          phase=native-natural-map8
+          rust_status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_after_map7_map8 actual_source_natural_after_map7_map8 -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
+          grep -Ex '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_3145_PREFLIGHT_PHASE (receipt|fixture|session|tutorial-wear|final|continuation)|NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|source-wear|native-wear)|NATURAL_3145_STORY_CASE [a-z0-9-]{1,80}|NATURAL_3145_STORY_CHECK [a-z0-9-]{1,80} (signals|reservation|conservation|ground|map|capture|location|projection|ready|receipt)|NATIVE_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+|NATURAL_3145_HAND_IN_CASE [a-z0-9-]{1,80}|NATURAL_3145_HAND_IN_CHECK [a-z0-9-]{1,80} (before|signals|after|conservation|location|revision|zero)|NATIVE_PRIVATE_QUEST_PREFIX_PASS cases=4 handin=1 duplicate=1 reselect=1 next-accepted=0|NATIVE_NATURAL_3145_MAP6_STAGE (prior|selector|entry|room-[0-7]|settlement|return)|NATIVE_NATURAL_3145_MAP6_PASS actual-handin=1 no-accepted-quest=1 actual-map6=1 rooms=7 enemies=63 one-settlement=1 real-free-card=1 same-owner-reselect=1 no-acceleration=true|NATIVE_NATURAL_3145_MAP9_STAGE (prior|selector|entry|room-[0-7]|settlement|return)|NATIVE_NATURAL_AFTER_MAP6_MAP9_PASS same-owner-map6=1 no-accepted-quest=1 actual-map9=1 rooms=7 enemies=55 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level11=1 no-acceleration=true|NATIVE_NATURAL_3145_MAP7_STAGE (prior|selector|entry|room-[0-7]|settlement|return)|NATIVE_NATURAL_AFTER_MAP9_MAP7_PASS same-owner-map9=1 no-accepted-quest=1 actual-map7=1 rooms=7 enemies=52 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=0 no-acceleration=true|NATIVE_NATURAL_MAP7_EXTRA_PASS same-owner-first-map7=1 no-accepted-quest=1 actual-map7=1 rooms=7 enemies=52 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=1 no-acceleration=true|NATIVE_NATURAL_3145_MAP8_STAGE (prior|selector|entry|room-[0-7]|settlement|return)|NATIVE_NATURAL_AFTER_MAP7_MAP8_PASS same-owner-map7-rounds=2 no-accepted-quest=1 actual-map8=1 rooms=7 enemies=61 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level15=0 no-acceleration=true|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 18 || true
+          test "$rust_status" = 0
+          grep -qxE '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_3145_MAP6_PASS actual-handin=1 no-accepted-quest=1 actual-map6=1 rooms=7 enemies=63 one-settlement=1 real-free-card=1 same-owner-reselect=1 no-acceleration=true' "$evidence/native.log"
+          grep -qxE '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_AFTER_MAP6_MAP9_PASS same-owner-map6=1 no-accepted-quest=1 actual-map9=1 rooms=7 enemies=55 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level11=1 no-acceleration=true' "$evidence/native.log"
+          grep -qxE '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_AFTER_MAP9_MAP7_PASS same-owner-map9=1 no-accepted-quest=1 actual-map7=1 rooms=7 enemies=52 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=0 no-acceleration=true' "$evidence/native.log"
+          grep -qxE '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_MAP7_EXTRA_PASS same-owner-first-map7=1 no-accepted-quest=1 actual-map7=1 rooms=7 enemies=52 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=1 no-acceleration=true' "$evidence/native.log"
+          grep -qxE '(test actual_source_natural_after_map7_map8 \.\.\. )?NATIVE_NATURAL_AFTER_MAP7_MAP8_PASS same-owner-map7-rounds=2 no-accepted-quest=1 actual-map8=1 rooms=7 enemies=61 one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level15=0 no-acceleration=true' "$evidence/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
+          phase=complete

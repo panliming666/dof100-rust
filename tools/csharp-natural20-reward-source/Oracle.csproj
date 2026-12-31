@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>CN100.FullFeatureRegression</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(CSharpSourceRoot)/FreshRoot.csproj" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled10100Story.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Observation.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Story.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Observation.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Story.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Observation.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Story.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/ControlledNameDecoration.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Natural3145HandIn.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Natural3146SceneEntry.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/Natural4873HandIn.cs" />
+    <Compile Include="../csharp-natural-3145-preflight/PrivateQuestIsolation.cs" />
+    <Compile Include="../csharp-main-bag-move-oracle/OrdinaryWearFixture.cs" />
+    <Compile Include="../csharp-natural-3145-earned-coat/Natural3145EarnedCoat.cs" />
+  </ItemGroup>
+</Project>

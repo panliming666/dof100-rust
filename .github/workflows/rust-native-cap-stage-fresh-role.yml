@@ -1,0 +1,190 @@
+name: Native isolated CAP initial role and realm consistency
+on:
+  push:
+    branches: ['hold/cap-stage-fresh-role-native']
+    paths:
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/store/stage_account_init.rs'
+      - 'apps/native-host/src/store/stage_account_init_tests.rs'
+      - 'apps/native-host/src/store/stage_launch_realm.rs'
+      - 'apps/native-host/src/stage_cap_new_account.rs'
+      - 'apps/native-host/src/stage_cap_account_view.rs'
+      - 'apps/native-host/src/stage_launch_config.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'crates/domain/src/stage_cap_progression.rs'
+      - 'crates/domain/src/stage_launch_policy.rs'
+      - 'crates/domain/src/native_stage_manifest.rs'
+      - '.github/workflows/rust-native-cap-stage-fresh-role.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cap-stage-fresh-role-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  native-cap-stage-fresh-role:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact scoped native source and test discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/cap-stage-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          # Review template: replace raw pins with final root-formatted exact blobs before activation.
+          while read -r expected file; do
+            test "$(git rev-parse "HEAD:$file")" = "$expected"
+          done <<'BLOBS'
+          fae16b955d9d2e5781f9e1f2b938d045ccadecc1 apps/native-host/src/stage_launch_config.rs
+          640494cfdcbfd1e7d307ee8912035583449afdaf apps/native-host/src/store/stage_account_init.rs
+          c7e4ffc445e827ca55c7ab4f8f8b1f11227b311d apps/native-host/src/stage_cap_new_account.rs
+          d4514a9bc303ed5e36b6c2515fea150f31e52f72 apps/native-host/src/store/stage_account_init_tests.rs
+          1193152f000db08ae78514057188e3e88590b8dc apps/native-host/src/main.rs
+          a4cceef972dbfd66779fb1c94622b80201184788 apps/native-host/src/store.rs
+          7213b792e65448a8b60aab7b588fa1ad579695d8 apps/native-host/tests/stage_launch_startup.rs
+          4ab2eec81d4664a491344db7712aee8d1ac944c0 apps/native-host/src/lib.rs
+          f33ef2f005f7e140eee8b325c4eb9187b1c72ff4 apps/native-host/src/stage_cap_account_view.rs
+          b762715e34baed52fff6e23b92e5b2e3853d6082 apps/native-host/src/game.rs
+          9c3adb0a133993c44e66bc9a6f9e4225cbef3479 crates/domain/src/stage_cap_progression.rs
+          80cb4dc7ec91809960695a1444af1cf74ee0e6e7 crates/domain/src/stage_launch_policy.rs
+          7de9bcdd2e418ee24aa1e75b1c4033d232956a37 crates/domain/src/native_stage_manifest.rs
+          58007cbef8e6cab6b3ba3fd5cec1b17bcf9d7b32 apps/native-host/src/store/stage_launch_realm.rs
+          BLOBS
+          git diff --check
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'CAP stage toolchain preparation failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/stage_launch_config.rs apps/native-host/src/store/stage_account_init.rs apps/native-host/src/stage_cap_new_account.rs apps/native-host/src/store/stage_account_init_tests.rs apps/native-host/src/store/stage_launch_realm.rs apps/native-host/src/main.rs apps/native-host/src/store.rs apps/native-host/tests/stage_launch_startup.rs apps/native-host/src/lib.rs apps/native-host/src/stage_cap_account_view.rs apps/native-host/src/game.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --bin dof100-native-host --test stage_launch_startup --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            echo 'CAP stage scoped strict preflight failed (private log withheld)'
+            exit 1
+          fi
+          for target in \
+          stage_launch_config::tests::only_genuinely_absent_or_valid_explicit_historical_mode_is_legacy \
+            stage_launch_config::tests::exact_86_or_90_release_and_explicit_future_requirements_remain_restrictive \
+            stage_launch_config::tests::malformed_rules_unknown_identities_duplicates_and_versions_fail_closed \
+            stage_launch_config::tests::every_existing_nonordinary_key_kind_maps_without_inventing_identity \
+            stage_launch_config::tests::valid_staged_configuration_is_not_yet_live_startup_ready \
+            stage_cap_account_view::new_account::tests::historical_unchanged_and_two_explicit_release_modes_initial86 \
+            stage_cap_account_view::new_account::tests::existing_missing_mismatched_or_nonadjacent_is_not_migration \
+            store::stage_launch_realm::tests::only_exact_read_absence_is_historical \
+            store::stage_launch_realm::tests::malformed_oversized_alias_or_ambiguous_read_does_not_fall_back; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact >"$private/pure.log" 2>&1; then
+              echo 'CAP stage exact pure prerequisite failed (private log withheld)'
+              exit 1
+            fi
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          done
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test stage_launch_startup --locked --offline explicit_staged_config_stops_before_live_runtime_or_database_settings -- --exact > "$private/startup.log" 2>&1; then
+            echo 'CAP explicit staged pre-listener guard test failed (private log withheld)'
+            exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/startup.log"
+          target='store::stage_account_init_tests::actual_stage_initial86_fresh_role_private'
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --list >"$private/list.log" 2>&1
+          test "$(grep -Fxc "$target: test" "$private/list.log")" = 1
+          grep -Eq '^1 test, 0 benchmarks$' "$private/list.log"
+          echo 'NATIVE_CAP_STAGE_FRESH_ROLE_PREFLIGHT_PASS exact_pure=9 startup_guard=1 actual_discovered=1'
+      - name: Actual isolated normal stage account and Lv1 role creation only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="cap-stage-fresh-role-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/cap-stage-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local found observed
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export CAP_STAGE_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export CAP_STAGE_SQL_PASSWORD="$(openssl rand -hex 24)"
+          export CAP_STAGE_OWNER1="cap_stage_$(openssl rand -hex 4)"
+          export CAP_STAGE_OWNER2="cap_stage_$(openssl rand -hex 4)"
+          export CAP_STAGE_PASSWORD1="$(openssl rand -hex 24)"
+          export CAP_STAGE_PASSWORD2="$(openssl rand -hex 24)"
+          export CAP_STAGE_MAC="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export CAP_STAGE_ROLE_POS_DATABASE="dnf100_cap_role_pos_$suffix"
+          export CAP_STAGE_ROLE_ABSENT_DATABASE="dnf100_cap_role_absent_$suffix"
+          for value in "$root_password" "$CAP_STAGE_SQL_USER" "$CAP_STAGE_SQL_PASSWORD" "$CAP_STAGE_OWNER1" "$CAP_STAGE_OWNER2" "$CAP_STAGE_PASSWORD1" "$CAP_STAGE_PASSWORD2" "$CAP_STAGE_MAC" "$CAP_STAGE_ROLE_POS_DATABASE" "$CAP_STAGE_ROLE_ABSENT_DATABASE"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$CAP_STAGE_SQL_USER" "$CAP_STAGE_SQL_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$CAP_STAGE_ROLE_POS_DATABASE" "$CAP_STAGE_ROLE_POS_DATABASE" "$CAP_STAGE_SQL_USER"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$CAP_STAGE_ROLE_ABSENT_DATABASE" "$CAP_STAGE_ROLE_ABSENT_DATABASE" "$CAP_STAGE_SQL_USER"
+          } | sql >"$private/setup.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          for database in "$CAP_STAGE_ROLE_POS_DATABASE" "$CAP_STAGE_ROLE_ABSENT_DATABASE"; do
+            docker exec -e "MYSQL_PWD=$CAP_STAGE_SQL_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$CAP_STAGE_SQL_USER" --database="$database" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          done
+          target='store::stage_account_init_tests::actual_stage_initial86_fresh_role_private'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact --ignored --nocapture --test-threads=1 >"$private/native.log" 2>&1; then
+            echo 'Actual CAP stage fresh role test failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_CAP_STAGE_FRESH_ROLE_PRIVATE_PASS actual_register=2 actual_login=2 actual_ordinary_lv1=2 initial86_doc_unchanged=2 disjoint_schema=1 no_game_start_or_c4_or_entry=true realm_read_checks=8 realm_zero_write=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+          unset CAP_STAGE_SQL_USER CAP_STAGE_SQL_PASSWORD CAP_STAGE_OWNER1 CAP_STAGE_OWNER2 CAP_STAGE_PASSWORD1 CAP_STAGE_PASSWORD2 CAP_STAGE_MAC
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="cap-stage-fresh-role-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi

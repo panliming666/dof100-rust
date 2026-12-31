@@ -25,6 +25,54 @@ pub(crate) struct Request {
 fn code(item: u32) -> i64 {
     if item == u32::MAX { 0 } else { i64::from(item) }
 }
+const EARNED_COAT: i64 = 400080187;
+const STARTER_COAT: i64 = 400080184;
+
+pub(crate) fn earned_coat_request(r: Request) -> bool {
+    r.first_list == 0
+        && r.second_list == 3
+        && r.first_code == EARNED_COAT as u32
+        && r.second == 14
+        && code(r.second_code) == STARTER_COAT
+        && r.first != u16::MAX
+        && r.count == 1
+}
+
+// This exact earned-item scope is separate from the shared armor, cargo,
+// shop and deletion catalogs. It is not proof of current ownership;
+// plan/execute still verify the actual selected physical snapshot and CAS.
+pub(crate) fn earned_coat_scope(row: &CharacterRecord, state: &Value) -> Result<bool, StoreError> {
+    if row.job != 9
+        || !(5..=100).contains(&row.level)
+        || state
+            .get("grow_type")
+            .is_some_and(|v| v.as_i64() != Some(0))
+        || state.get("completed_quests") != Some(&json!([3145]))
+        || state.get("accepted_quests") != Some(&json!([4873]))
+        || state.get("tutorial_finished").and_then(Value::as_bool) != Some(true)
+        || state.get("skill_switch_cn").is_some()
+    {
+        return Ok(false);
+    }
+    let catalog = crate::skill_switch_projection::SkillSwitchCatalog::pinned()?;
+    let reward = dof100_domain::native_posttutorial_rewards::job9_3145_equipment_metadata(
+        9,
+        0,
+        EARNED_COAT as u32,
+    );
+    Ok(reward.is_some_and(|m| {
+        m.template == EARNED_COAT as u32
+            && m.worn_slot.internal_slot() == 13
+            && m.worn_slot.actor_slot() == 14
+            && m.required_level == 5
+            && m.rarity == 1
+            && m.max_durability == 40
+    }) && catalog.known_equipment_rule(EARNED_COAT) == Some([13, 5, 9, 64, 0])
+        && catalog.known_equipment_rule(STARTER_COAT) == Some([13, 1, 9, 64, 0])
+        && crate::repair_catalog::max_durability(EARNED_COAT as u32)? == 40
+        && crate::period_inventory::classify(EARNED_COAT) == 0)
+}
+
 fn ordinary_or_empty(item: u32) -> bool {
     code(item) == 0 || ordinary_gear(code(item))
 }
@@ -43,9 +91,10 @@ pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     };
     // Leave all unknown/specialized equipment routes to their existing
     // independent guards. An auto destination has no client snapshot.
-    (ordinary_or_empty(r.first_code)
-        && (r.second == u16::MAX || ordinary_or_empty(r.second_code))
-        && (ordinary_gear(code(r.first_code)) || ordinary_gear(code(r.second_code))))
+    (earned_coat_request(r)
+        || (ordinary_or_empty(r.first_code)
+            && (r.second == u16::MAX || ordinary_or_empty(r.second_code))
+            && (ordinary_gear(code(r.first_code)) || ordinary_gear(code(r.second_code)))))
     .then_some(r)
 }
 pub(crate) struct Context<'a> {
@@ -359,9 +408,21 @@ fn plan(
     if code(request.first_code) != first || (!auto && code(request.second_code) != second) {
         return Ok(Plan::Reject(true));
     }
-    if ![incoming.1, outgoing].iter().all(|&i| {
-        i == 0 || ordinary_armor_catalog::lookup(i).is_some_and(|rule| rule.internal == internal)
-    }) || (incoming.1 > 0 && incoming.2 != 1)
+    let earned_coat = earned_coat_request(request);
+    let admitted = if earned_coat {
+        incoming.1 == EARNED_COAT
+            && outgoing == STARTER_COAT
+            && internal == 13
+            && (9..=end).contains(&position)
+            && earned_coat_scope(row, &state)?
+    } else {
+        [incoming.1, outgoing].iter().all(|&i| {
+            i == 0
+                || ordinary_armor_catalog::lookup(i).is_some_and(|rule| rule.internal == internal)
+        })
+    };
+    if !admitted
+        || (incoming.1 > 0 && incoming.2 != 1)
         || !exact_bag(&state, position, incoming.1)
         || (outgoing > 0 && crate::craft::growth_expired(&state, worn_key, outgoing, now))
     {
@@ -598,6 +659,58 @@ mod hero_suffix_scope_tests {
             job: 0,
             state_json: json!({"equipment": equipment}).to_string(),
             other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn earned_coat_exact_early_scope_not_catalog_expansion() {
+        let mut request = Request {
+            first_list: 0,
+            first: 9,
+            first_code: EARNED_COAT as u32,
+            second_list: 3,
+            second: 14,
+            second_code: STARTER_COAT as u32,
+            count: 1,
+        };
+        assert!(earned_coat_request(request));
+        request.second_code = 0;
+        assert!(!earned_coat_request(request));
+        request.second_code = 400080188;
+        assert!(!earned_coat_request(request));
+        request.second_code = STARTER_COAT as u32;
+        request.second = 15;
+        assert!(!earned_coat_request(request));
+        assert!(!ordinary_gear(EARNED_COAT));
+        assert!(!ordinary_gear(STARTER_COAT));
+
+        let mut role = row(json!([[13, STARTER_COAT]]));
+        role.job = 9;
+        role.level = 5;
+        let state = json!({
+            "grow_type": 0,
+            "completed_quests": [3145],
+            "accepted_quests": [4873],
+            "tutorial_finished": true,
+        });
+        assert!(earned_coat_scope(&role, &state).unwrap());
+        role.level = 4;
+        assert!(!earned_coat_scope(&role, &state).unwrap());
+        role.level = 5;
+        role.job = 2;
+        assert!(!earned_coat_scope(&role, &state).unwrap());
+        role.job = 9;
+        for (key, invalid) in [
+            ("grow_type", json!(1)),
+            ("completed_quests", json!([])),
+            ("completed_quests", json!([3145, 4873])),
+            ("accepted_quests", json!([])),
+            ("tutorial_finished", json!(false)),
+            ("skill_switch_cn", json!({})),
+        ] {
+            let mut changed = state.clone();
+            changed[key] = invalid;
+            assert!(!earned_coat_scope(&role, &changed).unwrap());
         }
     }
 

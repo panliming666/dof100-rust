@@ -263,6 +263,9 @@ mod battle_pass_catalog;
 // Independently verified native raid domain policy (no storage or wire).
 pub mod raid_admission;
 
+/// CAP-RAID-01 single-party objectives, separate from admission and payment.
+pub mod anton86;
+
 mod account_cargo;
 pub use account_cargo::{
     ACCOUNT_CARGO_FIRST_EXPANSION_GOLD, ACCOUNT_CARGO_FIRST_EXPANSION_SLOTS,
@@ -279,6 +282,7 @@ pub use roger_production::{
 };
 
 pub mod native_acceleration_9501_metadata;
+pub mod native_acceleration_9504_metadata;
 pub mod native_hunts;
 
 // Native charm bag projection only; no live C19 or persistence path.
@@ -609,3 +613,22 @@ pub mod native_stage_set_plan;
 pub mod native_stage_starter_product_spec;
 pub mod stage_cap_progression;
 pub mod stage_launch_policy;
+
+/// Pure observed waiting-lobby layout; no admission, network, or live room lifecycle.
+pub mod native_free_duel_lobby;
+
+/// Pure comparisons of already-observed ordinary party scenes; no live combat or admission.
+pub mod native_ordinary_party_scene_observation;
+
+/// Detached source-backed arithmetic/display components; no live state changes.
+pub mod native_opal_dungeon_experience;
+pub mod native_second_awakening_result_display;
+pub mod native_remodel_craft_fame_display;
+pub mod native_light_craft_fame_display;
+pub mod native_secondary_weapon_fame_display;
+pub mod native_joann_potion_range_metadata;
+
+pub mod native_modeled_worn_equipment_subtotal;
+pub mod native_blade_song_level_reward_observation;
+
+pub mod native_worn_fame_source_lookup;

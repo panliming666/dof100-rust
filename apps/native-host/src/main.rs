@@ -8,7 +8,7 @@ use dof100_native_host::{
     auth_http::{AuthHttpServer, HostClock, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
     journey_schedule::JourneySchedule,
-    stage_launch_config::load_local_launch_config,
+    stage_launch_config::{LaunchConfig, load_local_launch_config},
     store::{NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use std::{
@@ -372,17 +372,57 @@ fn local_network_check() -> Result<(), Box<dyn Error>> {
     if game.relay_port == 0 || game.roster_slots > 50 {
         return Err("native network check: invalid local configuration".into());
     }
+    use dof100_native_host::channel_inventory_preflight::{
+        ChannelInventoryAudit, ReviewedSourcePin, load_local_channel_inventory,
+    };
+    let source = env::var_os("DNF100_CHANNEL_SOURCE_INVENTORY").map(std::path::PathBuf::from);
+    let selection = env::var_os("DNF100_CHANNEL_SELECTION").map(std::path::PathBuf::from);
+    let revision = env::var_os("DNF100_CHANNEL_SOURCE_COMMIT");
+    let fingerprint = env::var_os("DNF100_CHANNEL_SOURCE_SHA256");
+    let invalid = "native network check: invalid or unavailable local channel inventory";
+    let pin = match (revision.as_deref(), fingerprint.as_deref()) {
+        (None, None) => None,
+        (Some(revision), Some(fingerprint)) => Some(ReviewedSourcePin {
+            source_commit: revision.to_str().ok_or(invalid)?,
+            artifact_sha256: fingerprint.to_str().ok_or(invalid)?,
+        }),
+        _ => return Err(invalid.into()),
+    };
+    let audit = load_local_channel_inventory(source.as_deref(), selection.as_deref(), pin)
+        .map_err(|_| invalid)?;
+    if let ChannelInventoryAudit::ExplicitDormant { selected_count } = audit {
+        println!(
+            "Native channel inventory: validated ({selected_count} selected; dormant; no service started)"
+        );
+    }
     println!("Native network configuration: ok (local loopback only; no service started)");
     Ok(())
 }
 
+fn local_stage_config_for_live_startup() -> Result<LaunchConfig, Box<dyn Error>> {
+    // Only the trusted local startup path chooses the policy. A failed
+    // explicit config is never historical. Validate before DB or listeners;
+    // valid staged mode is still intentionally not live-ready.
+    let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
+    let stage_config = load_local_launch_config(stage_path.as_deref())
+        .map_err(|_| "native stage launch configuration invalid or unavailable")?;
+    stage_config
+        .require_live_startup_ready()
+        .map_err(|_| "native staged launch runtime not yet ready")?;
+    Ok(stage_config)
+}
+
 fn local_preflight() -> Result<(), Box<dyn Error>> {
+    let stage_config = local_stage_config_for_live_startup()?;
     let database = local_database_config()
         .map_err(|_| "native preflight: invalid local database configuration")?;
-    let store = NativeMysqlStore::open(database).map_err(|error| match error {
-        StoreError::InvalidRecord => "native preflight: incompatible local database",
-        _ => "native preflight: local database unavailable",
-    })?;
+    let store =
+        NativeMysqlStore::open_with_launch_config(database, stage_config).map_err(|error| {
+            match error {
+                StoreError::InvalidRecord => "native preflight: incompatible local database",
+                _ => "native preflight: local database unavailable",
+            }
+        })?;
     let (auth_address, game_address, game_config) = local_game_config()
         .map_err(|_| "native preflight: invalid local listener configuration")?;
     NativeGameServer::preflight_local_startup(
@@ -422,7 +462,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|_| "use --help for native host configuration")
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let [command, dir] = args.as_slice()
+        && command == "--check-stage-resources"
+    {
+        use dof100_domain::content_stage::ContentStage;
+        let resources =
+            dof100_native_host::stage_resources::StageResources::load(std::path::Path::new(dir))?;
+        let (a, b) = resources.coverage(ContentStage::Level86);
+        let (c, d) = resources.coverage(ContentStage::Level90);
+        println!(
+            "stage86={a}/{b} stage90={c}/{d} epic85={} epic90={} hell_routes={} starter_nodes={}",
+            resources.hell.epic_count(85),
+            resources.hell.epic_count(90),
+            resources.hell.rooms().len(),
+            resources.starter.item_count()
+        );
+        return Ok(());
+    }
     if args == ["--help"] {
+        println!("Local read-only stage data check: --check-stage-resources <directory>");
         println!(
             "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal read-only factory operating profile (configured local database; no rule contents):\n  --read-operating-profile\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );
@@ -570,15 +628,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() && args != ["run"] && !managed_child {
         return Err("use --help for native host configuration".into());
     }
-    // Only the trusted local startup path chooses the policy. A failed
-    // explicit config is never historical. Validate before DB or listeners;
-    // valid staged mode is still intentionally not live-ready.
-    let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
-    let stage_config = load_local_launch_config(stage_path.as_deref())
-        .map_err(|_| "native stage launch configuration invalid or unavailable")?;
-    stage_config
-        .require_live_startup_ready()
-        .map_err(|_| "native staged launch runtime not yet ready")?;
+    let stage_config = local_stage_config_for_live_startup()?;
     #[cfg(not(target_os = "linux"))]
     if managed_child {
         return Err("native managed runtime: unsupported platform".into());
@@ -599,6 +649,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         config,
         stage_config,
     )?);
+    store
+        .check_launch_realm_consistency()
+        .map_err(|_| "native stage launch realm inconsistent or unavailable")?;
     let (auth_address, game_address, game_config) = local_game_config()?;
     let pending = Arc::new(PendingLogins::default());
     let auth_listener = TcpListener::bind(auth_address)?;

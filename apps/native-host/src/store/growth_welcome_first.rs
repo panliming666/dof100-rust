@@ -146,7 +146,7 @@ fn own_role(
         || row.slot != slot
         || row.name != name
         || row.job != 2
-        || !crate::growth_roster_designation::supported_designation_role(&row)
+        || !crate::growth_welcome_first::welcome_role(&row)
         || state.get("grow_type").and_then(serde_json::Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
@@ -287,7 +287,10 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let (account_ordinal, row, role_digest) = own_role(&mut tx, owner, role, false)?;
-        let own_registration = expected_registration(owner, role, row.level, registered, revision)
+        let own_registration =
+            crate::growth_welcome_first::admission::expected_registration_for_row(
+                &row, registered, revision,
+            )
             .ok_or(StoreError::RevisionConflict)?;
         registration_matches(
             &mut tx,
@@ -296,8 +299,13 @@ impl NativeMysqlStore {
             &world_digest,
             &own_registration,
         )?;
-        let (document, document_digest) =
-            document_read(&mut tx, owner, role, revision, registered, now)?;
+        let (document, document_digest) = if let Some(tier) =
+            crate::growth_welcome_first::level20_archive::Tier::from_observed_role(&row, revision)
+        {
+            reward_archive::document_read_rewarded(&mut tx, &row, tier, registered, now)?
+        } else {
+            document_read(&mut tx, owner, role, revision, registered, now)?
+        };
         // Exact actual same-transaction RosterRead for pending first only,
         // with private prior raw digests and default/absent document guard.
         let pending_roster_read = if revision == 1 {
@@ -810,4 +818,13 @@ impl KnownNaturalLv2Confirmation {
 
 #[path = "acceleration9501_paid.rs"]
 mod acceleration9501_paid;
-pub(crate) use acceleration9501_paid::{Verified9501Settled, VerifiedAcceleration9501Entry};
+pub(crate) use acceleration9501_paid::{
+    Verified9501Settled, Verified9502Paid, Verified9502Settled, Verified9503Paid,
+    Verified9503Settled, Verified9507Paid, Verified9507Settled, VerifiedAcceleration9501Entry,
+    VerifiedLevel10Claim,
+};
+
+pub(crate) use acceleration9501_paid::Verified9503Reward;
+
+#[path = "growth_welcome_level20_archive.rs"]
+mod reward_archive;

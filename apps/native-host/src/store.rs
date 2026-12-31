@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 
 mod adventure_name;
 mod airship_first_fleet;
+pub(crate) mod anton86;
 pub(crate) use airship_first_fleet::formation_evidence::{
     FormationEvidence, KnownFormation, KnownNavigation, KnownRumor, KnownTrade,
 };
@@ -25,7 +26,9 @@ pub(crate) use growth_roster_designation::{
     KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
 pub(crate) use growth_welcome_first::{
-    KnownWelcomeFirst, Verified9501Settled, VerifiedAcceleration9501Entry,
+    KnownWelcomeFirst, Verified9501Settled, Verified9502Paid, Verified9502Settled,
+    Verified9503Paid, Verified9503Settled, Verified9507Paid, Verified9507Settled,
+    VerifiedAcceleration9501Entry, VerifiedLevel10Claim,
 };
 mod honey_first;
 mod jar_free_wood;
@@ -57,9 +60,14 @@ mod roles;
 mod selection;
 mod session;
 mod stage_account_init;
+mod stage_initial_role_audit;
+mod stage_launch_realm;
+mod stage_realm_bootstrap;
 pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
 #[cfg(test)]
 mod stage_account_init_tests;
+#[cfg(test)]
+mod stage_migration_audit;
 mod validation;
 mod weekly_mission_login;
 mod world_tree_closed_refusal;
@@ -229,6 +237,25 @@ impl NativeMysqlStore {
     }
     /// Explicit initialization is separate from open and accepts an empty selected schema only.
     pub fn initialize_empty(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        Self::initialize_empty_inner(config, None)
+    }
+
+    /// Explicit operator-only initialization candidate for a genuinely empty
+    /// selected schema. No command, registration, or startup caller.
+    pub fn initialize_empty_with_staged_realm(
+        config: NativeMysqlConfig,
+        launch: crate::stage_launch_config::LaunchConfig,
+    ) -> Result<Self, StoreError> {
+        // Reject historical mode before connecting or creating any objects.
+        crate::stage_launch_config::continuity::expected_new_realm(&launch)
+            .map_err(|_| StoreError::InvalidConfig)?;
+        Self::initialize_empty_inner(config, Some(launch))
+    }
+
+    fn initialize_empty_inner(
+        config: NativeMysqlConfig,
+        launch: Option<crate::stage_launch_config::LaunchConfig>,
+    ) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
         // Tables includes views; also refuse any visible routine or event in
         // this exact selected schema. Do not inspect other schemas or contents.
@@ -254,8 +281,14 @@ impl NativeMysqlStore {
             .map_err(|_| StoreError::Unavailable)?;
         tx.query_drop("INSERT INTO cn100_world VALUES (1,0,'{}')")
             .map_err(|_| StoreError::Unavailable)?;
+        if let Some(launch) = launch.as_ref() {
+            stage_realm_bootstrap::insert_new_realm_pair(&mut tx, launch)?;
+        }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
-        Self::open(config)
+        match launch {
+            Some(launch) => Self::open_with_launch_config(config, launch),
+            None => Self::open(config),
+        }
     }
     pub fn world_revision(&self) -> Result<i64, StoreError> {
         let mut connection = Self::connection(&self.config)?;
@@ -498,3 +531,5 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE cn100_characters(character_id INT NOT NULL PRIMARY KEY,account_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,slot_value INT NOT NULL,character_name VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,ordinal_value INT NOT NULL,snapshot_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,UNIQUE KEY account_slot(account_id,slot_value),CONSTRAINT cn100_character_owner FOREIGN KEY(account_id) REFERENCES cn100_accounts(account_id),CHECK(character_id BETWEEN 1 AND 65535),CHECK(JSON_VALID(snapshot_json))) ENGINE=InnoDB",
     "CREATE TABLE cn100_documents(document_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,revision BIGINT NOT NULL,payload LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(JSON_VALID(payload))) ENGINE=InnoDB",
 ];
+
+pub(crate) use growth_welcome_first::Verified9503Reward;

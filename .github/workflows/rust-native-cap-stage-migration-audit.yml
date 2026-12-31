@@ -1,0 +1,162 @@
+name: Native isolated CAP migration aggregate
+on:
+  push:
+    branches: ['hold/cap-stage-migration-audit-native']
+    paths:
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/stage_account_init_tests.rs'
+      - 'apps/native-host/src/store/stage_migration_audit.rs'
+      - 'apps/native-host/src/store/stage_migration_audit_tests.rs'
+      - '.github/workflows/rust-native-cap-stage-migration-audit.yml'
+permissions:
+  contents: read
+concurrency:
+  group: cap-stage-migration-audit-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+jobs:
+  native-cap-stage-migration-audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact scoped aggregate and test discovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/cap-stage-migration-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          # Review template: replace four candidate pins with final root-formatted exact hashes.
+          while read -r expected file; do
+            test "$(git rev-parse "HEAD:$file")" = "$expected"
+          done <<'BLOBS'
+          63936a02e8f5451caa88a78c72db766c1bc28186 apps/native-host/src/store.rs
+          460c7eb92084b3565e02eb3458872a3d412e2532 apps/native-host/src/store/stage_account_init_tests.rs
+          5179907df67c46861c1fc55650e57e928eb6ec52 apps/native-host/src/store/stage_migration_audit.rs
+          a15b0155e71d0f362bd102c14e24d35356308d5c apps/native-host/src/store/stage_migration_audit_tests.rs
+          fae16b955d9d2e5781f9e1f2b938d045ccadecc1 apps/native-host/src/stage_launch_config.rs
+          640494cfdcbfd1e7d307ee8912035583449afdaf apps/native-host/src/store/stage_account_init.rs
+          BLOBS
+          git diff --check
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'CAP migration toolchain preparation failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/store.rs apps/native-host/src/store/stage_account_init_tests.rs apps/native-host/src/store/stage_migration_audit.rs apps/native-host/src/store/stage_migration_audit_tests.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            echo 'CAP migration strict preflight failed (private log withheld)'
+            exit 1
+          fi
+          pure='store::stage_migration_audit::tests::initial_migration_aggregate_classification'
+          actual='store::stage_account_init_tests::migration_audit::actual_stage_migration_audit_private'
+          for target in "$pure" "$actual"; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --list > "$private/list.log" 2>&1; then
+              echo 'CAP migration target discovery failed (private log withheld)'
+              exit 1
+            fi
+            test "$(grep -Fxc "$target: test" "$private/list.log")" = 1
+            grep -Eq '^1 test, 0 benchmarks$' "$private/list.log"
+          done
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$pure" -- --exact > "$private/pure.log" 2>&1; then
+            echo 'CAP migration pure aggregate test failed (private log withheld)'
+            exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          echo 'NATIVE_CAP_STAGE_MIGRATION_AUDIT_PREFLIGHT_PASS exact_pure=1 actual_discovered=1'
+      - name: Actual generated isolated migration aggregate only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="cap-stage-migration-audit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/cap-stage-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local found observed
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export CAP_STAGE_SQL_USER="cn100_audit_$(openssl rand -hex 6)"
+          export CAP_STAGE_SQL_PASSWORD="$(openssl rand -hex 24)"
+          export CAP_STAGE_OWNER1="cap_stage_$(openssl rand -hex 4)"
+          export CAP_STAGE_PASSWORD1="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export CAP_STAGE_MIGRATION_POS_DATABASE="dnf100_cap_mig_pos_$suffix"
+          export CAP_STAGE_MIGRATION_HIST_DATABASE="dnf100_cap_mig_hist_$suffix"
+          export CAP_STAGE_MIGRATION_OLD_DATABASE="dnf100_cap_mig_old_$suffix"
+          for value in "$root_password" "$CAP_STAGE_SQL_USER" "$CAP_STAGE_SQL_PASSWORD" "$CAP_STAGE_OWNER1" "$CAP_STAGE_PASSWORD1" "$CAP_STAGE_MIGRATION_POS_DATABASE" "$CAP_STAGE_MIGRATION_HIST_DATABASE" "$CAP_STAGE_MIGRATION_OLD_DATABASE"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$CAP_STAGE_SQL_USER" "$CAP_STAGE_SQL_PASSWORD"
+            for database in "$CAP_STAGE_MIGRATION_POS_DATABASE" "$CAP_STAGE_MIGRATION_HIST_DATABASE" "$CAP_STAGE_MIGRATION_OLD_DATABASE"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$CAP_STAGE_SQL_USER"
+            done
+          } | sql >"$private/setup.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          for database in "$CAP_STAGE_MIGRATION_POS_DATABASE" "$CAP_STAGE_MIGRATION_HIST_DATABASE" "$CAP_STAGE_MIGRATION_OLD_DATABASE"; do
+            docker exec -e "MYSQL_PWD=$CAP_STAGE_SQL_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$CAP_STAGE_SQL_USER" --database="$database" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          done
+          target='store::stage_account_init_tests::migration_audit::actual_stage_migration_audit_private'
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact --ignored --nocapture --test-threads=1 >"$private/native.log" 2>&1; then
+            echo 'Actual CAP stage migration audit failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_CAP_STAGE_MIGRATION_AUDIT_PASS actual_normal_register=3 initial_empty_and_current=2 historical_clean=2 unmigrated=1 orphan_or_unsupported=2 owner_shape_negative=7 aggregate_read_only=true no_migration_or_stage_startup=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+          unset CAP_STAGE_SQL_USER CAP_STAGE_SQL_PASSWORD CAP_STAGE_OWNER1 CAP_STAGE_PASSWORD1
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="cap-stage-migration-audit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi

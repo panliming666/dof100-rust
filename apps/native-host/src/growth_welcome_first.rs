@@ -24,6 +24,7 @@ const EXPIRE_SECONDS: i64 = 30 * 86400;
 pub(crate) enum ArchiveKind {
     Pending,
     Retained,
+    Rewarded(level20_archive::Tier),
 }
 
 /// Immutable comparison only. This is intentionally not a writer proof.
@@ -90,6 +91,42 @@ fn canonical_confirmed_lv2(owner: &str, role: u16, registered: i64) -> Value {
     value
 }
 
+/// InitialLevel is immutable. A settled acceleration character can only
+/// resume the existing confirmed registration, never designate or earn it again.
+pub(crate) fn progressed(row: &CharacterRecord) -> bool {
+    if row.job != 2 || !matches!(row.level, 5 | 10 | 17 | 20) {
+        return false;
+    }
+    let Ok(state) = row.state() else {
+        return false;
+    };
+    let Some(exp) = state["exp"].as_u64() else {
+        return false;
+    };
+    state["level"] == row.level
+        && state["grow_type"] == 1
+        && state["tutorial_finished"] == true
+        && dof100_domain::native_level_progression::level_for_experience(exp) == row.level
+        && ["accepted_quests", "completed_quests"].iter().all(|k| {
+            state
+                .get(*k)
+                .is_none_or(|q| q.as_array().is_some_and(Vec::is_empty))
+        })
+        && state.get("blade_song").is_none()
+}
+
+pub(crate) fn welcome_role(row: &CharacterRecord) -> bool {
+    crate::growth_roster_designation::supported_designation_role(row) || progressed(row)
+}
+
+pub(crate) fn registration_level(row: &CharacterRecord, revision: i64) -> u8 {
+    if revision == 4 && progressed(row) {
+        2
+    } else {
+        row.level
+    }
+}
+
 fn known_owner(view: &OwnView<'_>, now: i64) -> Result<Option<i64>, StoreError> {
     if !view.current_owner_verified
         || view.owner.is_empty()
@@ -98,7 +135,7 @@ fn known_owner(view: &OwnView<'_>, now: i64) -> Result<Option<i64>, StoreError> 
         || view.row.id == 0
         || view.row.account_id != view.owner
         || view.row.slot != 0
-        || !crate::growth_roster_designation::supported_designation_role(view.row)
+        || !welcome_role(view.row)
         || view.row.job != 2
         || now <= 0
     {
@@ -152,18 +189,27 @@ fn expected_document(owner: &str, role: u16, created: i64, expires: i64) -> Valu
 
 /// Only exact source pending/default or exact retained one source first
 /// welcome, including the exact natural Lv2 confirmed retained image. No
-/// partial recovery, later gifts, claimed mail, foreign rows or progression.
+/// partial recovery, later gifts, claimed mail or foreign rows. Settled roles
+/// must retain the original confirmed registration and consistent experience.
 pub(crate) fn classify(view: &OwnView<'_>, now: i64) -> Result<Option<ArchiveKind>, StoreError> {
     let Some(registered) = known_owner(view, now)? else {
         return Ok(None);
     };
+    if let Some(tier) = level20_archive::recognize(view, now)? {
+        return Ok(Some(ArchiveKind::Rewarded(tier)));
+    }
+    if progressed(view.row)
+        && *view.registration != canonical_confirmed_lv2(view.owner, view.row.id, registered)
+    {
+        return Ok(None);
+    }
     if *view.registration == canonical_pending(view.owner, view.row.id, view.row.level, registered)
     {
         return Ok(exact_empty_document(view.document).then_some(ArchiveKind::Pending));
     }
     let exact_unconfirmed = *view.registration
         == canonical_sent(view.owner, view.row.id, view.row.level, registered, false);
-    let exact_confirmed_lv2 = view.row.level == 2
+    let exact_confirmed_lv2 = (view.row.level == 2 || progressed(view.row))
         && *view.registration == canonical_confirmed_lv2(view.owner, view.row.id, registered);
     if (!exact_unconfirmed && !exact_confirmed_lv2) || view.document.revision <= 0 {
         return Ok(None);
@@ -351,6 +397,42 @@ mod tests {
         }
     }
     #[test]
+    fn settled_character_requires_original_confirmed_registration() {
+        let mut r = row();
+        r.level = 20;
+        let mut state = json!({"level":20,"tutorial_finished":true,"exp":1219958,"grow_type":1});
+        r.state_json = state.to_string();
+        let registration = canonical_confirmed_lv2(&r.account_id, r.id, NOW - 10);
+        let doc = JourneyDocument {
+            revision: 1,
+            document: Some(expected_document(
+                &r.account_id,
+                r.id,
+                NOW - 5,
+                NOW - 5 + EXPIRE_SECONDS,
+            )),
+        };
+        assert_eq!(
+            classify(&view(&r, &registration, &doc), NOW).unwrap(),
+            Some(ArchiveKind::Retained)
+        );
+        assert!(!crate::growth_roster_designation::supported_designation_role(&r));
+        for key in [
+            "InitialLevel",
+            "Revision",
+            "AccelerationConfirmed",
+            "CharId",
+        ] {
+            let mut bad = registration.clone();
+            bad[key] = json!(0);
+            assert_eq!(classify(&view(&r, &bad, &doc), NOW).unwrap(), None);
+        }
+        state["exp"] = json!(1000);
+        r.state_json = state.to_string();
+        assert!(!progressed(&r));
+    }
+
+    #[test]
     fn exact_original_first_only_two_flags_one_mail_receipt() {
         let row = row();
         let pending = canonical_pending(&row.account_id, row.id, row.level, NOW - 10);
@@ -481,3 +563,6 @@ mod tests {
         }
     }
 }
+
+#[path = "growth_welcome_level20_archive.rs"]
+pub(crate) mod level20_archive;

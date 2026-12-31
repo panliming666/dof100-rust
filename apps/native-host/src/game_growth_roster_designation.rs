@@ -117,7 +117,7 @@ fn own_roster_row<'a>(session: &'a Session, account: &str) -> Option<&'a Charact
         || row.account_id != account
         || row.id == 0
         || row.slot != 0
-        || !crate::growth_roster_designation::supported_designation_role(row)
+        || !crate::growth_welcome_first::welcome_role(row)
         || row.job != 2
     {
         return None;
@@ -229,12 +229,13 @@ pub(super) fn capture_retained_return(
         .and_then(Value::as_i64);
     let retained = revision == Some(3)
         || (revision == Some(4)
-            && read.row.level == 2
+            && (read.row.level == 2 || crate::growth_welcome_first::progressed(&read.row))
             && read
                 .own_registration
                 .get("AccelerationConfirmed")
                 .and_then(Value::as_bool)
-                == Some(true));
+                == Some(true))
+        || (!profile.is_closed() && read.observed_reward_archive(now).ok() == Some(true));
     if !retained
         || snapshot.revision != read.world_revision
         || snapshot.characters.as_slice() != std::slice::from_ref(&read.row)
@@ -290,8 +291,8 @@ impl State {
 
     /// Only after the actual explicit ordinary C8 dispatcher returns
     /// from successful roster publication; never on an operator edit or
-    /// a requested index. The source actual first login is closed.
-    pub(super) fn observe_actual_closed_roster(&mut self, session: &Session, services: &Services) {
+    /// a requested index. Only settled roles may resume with the event open.
+    pub(super) fn observe_actual_roster(&mut self, session: &Session, services: &Services) {
         self.roster = None;
         let Some(login) = self.login.as_ref() else {
             return;
@@ -300,7 +301,7 @@ impl State {
             self.retire();
             return;
         }
-        let Some(profile) = capture_profile(services).filter(Observation::is_closed) else {
+        let Some(profile) = capture_profile(services) else {
             return;
         };
         let Some(row) = own_roster_row(session, &login.account) else {
@@ -309,7 +310,16 @@ impl State {
         let Some(day) = now_day(services) else {
             return;
         };
+        // A confirmed character can return while the event remains open.
+        // This path never produces a first-designation witness.
+        let resumed = crate::growth_welcome_first::progressed(row);
+        if !profile.is_closed() && !resumed {
+            return;
+        }
         let prior_zero = (|| {
+            if resumed {
+                return None;
+            }
             let now = i64::try_from(services.clock.unix_millis().ok()? / 1000).ok()?;
             if service_day(now).ok()? != day {
                 return None;
@@ -469,6 +479,8 @@ impl State {
                 known,
                 actual_first_response_published: true,
             }
+        } else if crate::growth_welcome_first::progressed(&read.row) {
+            SelectionOrigin::ProgressedRoster
         } else {
             SelectionOrigin::ActualFreshClosedRoster
         };
