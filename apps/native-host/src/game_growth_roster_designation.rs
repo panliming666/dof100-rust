@@ -1175,7 +1175,9 @@ pub(super) fn try_request(
                 if known.current() {
                     let initial_level = u16::from(known.saved().view.row.level);
                     publish_prior_zero_reply(writer, true, initial_level)?;
-                    if initial_level == 1 {
+                    if crate::growth_roster_designation::supported_designation_role(
+                        &known.saved().view.row,
+                    ) {
                         state.welcome_receipt = Some(known);
                     }
                 }

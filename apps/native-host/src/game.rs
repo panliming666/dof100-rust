@@ -3281,6 +3281,14 @@ fn try_staged_selection(
                 )?;
                 if packet.class == 0
                     && packet.opcode == 1605
+                    && let Some(body) = growth_welcome
+                        .as_ref()
+                        .and_then(|growth| growth.natural_lv2_unconfirmed_prompt())
+                {
+                    packet.body = body;
+                }
+                if packet.class == 0
+                    && packet.opcode == 1605
                     && services.journey_schedule.current().weekly_enabled
                 {
                     let outcome =
