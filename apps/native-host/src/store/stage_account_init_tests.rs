@@ -498,28 +498,40 @@ fn actual_stage_initial86_fresh_role_private() {
 #[test]
 #[ignore = "generated isolated private DB; existing registration/ordinary role creation only"]
 fn actual_stage_initial86_shared_account_roles_private() {
-    shared_account_roles_fixture(false, false, false);
+    shared_account_roles_fixture(false, false, false, false);
 }
 
 #[test]
 #[ignore = "generated isolated private DB; stored-role offline codec only, without game selection"]
 fn actual_stage_initial86_stored_roles_codec_private() {
-    shared_account_roles_fixture(true, false, false);
+    shared_account_roles_fixture(true, false, false, false);
 }
 
 #[test]
 #[ignore = "generated isolated private DB; transaction-local stored stage audit only"]
 fn actual_stage_initial86_locked_record_audit_private() {
-    shared_account_roles_fixture(false, true, false);
+    shared_account_roles_fixture(false, true, false, false);
 }
 
 #[test]
 #[ignore = "generated isolated new staged realm; transaction-bound restrictive cap only"]
 fn actual_stage_initial86_locked_cap_restriction_private() {
-    shared_account_roles_fixture(false, false, true);
+    shared_account_roles_fixture(false, false, true, false);
 }
 
-fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling: bool) {
+#[test]
+#[ignore = "generated isolated new release90 realm; verified initial86 restrictive cap only"]
+fn actual_stage_initial86_under_release90_locked_cap_private() {
+    shared_account_roles_fixture(false, false, true, true);
+}
+
+fn shared_account_roles_fixture(
+    observe_codec: bool,
+    audit_locked: bool,
+    ceiling: bool,
+    release90: bool,
+) {
+    assert!(!release90 || ceiling);
     use dof100_domain::native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     };
@@ -543,7 +555,8 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling
             && pass1 != pass2
     );
     const REALM86: &str = r#"{"schema_version":1,"rule_version":1,"release_highest":86}"#;
-    let config = parse_local_launch_config(Some(STAGED86)).unwrap();
+    let config =
+        parse_local_launch_config(Some(if release90 { STAGED90 } else { STAGED86 })).unwrap();
     assert!(config.require_live_startup_ready().is_err());
     let audit_config = config.clone();
     let (store, mut sql, start) = if ceiling {
@@ -576,6 +589,13 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling
                 && start.role_count == 0
                 && start.documents.len() == 2
         );
+        if release90 {
+            assert!(
+                start
+                    .documents
+                    .contains(&(REALM_KEY.to_owned(), 1, REALM90.to_owned()))
+            );
+        }
         (store, sql, start)
     } else {
         let (store, mut sql) = new_schema(&database, &user, &sql_password);
@@ -747,6 +767,16 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling
     assert!(capture(&mut sql) == prior && exact_roles(&mut sql) == expected_roles);
     if ceiling {
         use stage_initial_role_audit::restrict_initial86;
+        if release90 {
+            assert!(store.launch_config().require_live_startup_ready().is_err());
+            assert_eq!(store.check_staged_realm_manifest_continuity(), Ok(()));
+            assert!(
+                prior
+                    .documents
+                    .contains(&(REALM_KEY.to_owned(), 1, REALM90.to_owned()))
+            );
+            assert!(start.documents.iter().all(|d| prior.documents.contains(d)));
+        }
         let before = capture(&mut sql);
         let indexed = exact_roles(&mut sql);
         let mut tx = sql.start_transaction(TxOpts::default()).unwrap();
@@ -782,7 +812,7 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling
             Err(StoreError::RevisionConflict)
         ));
         for bad in [
-            parse_local_launch_config(Some(STAGED90)).unwrap(),
+            parse_local_launch_config(Some(if release90 { STAGED86 } else { STAGED90 })).unwrap(),
             parse_local_launch_config(None).unwrap(),
         ] {
             assert!(
@@ -831,9 +861,15 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling
         ));
         tx.rollback().unwrap();
         assert!(capture(&mut sql) == before && exact_roles(&mut sql) == indexed);
-        println!(
-            "NATIVE_CAP_STAGE_INITIAL86_CEILING_PASS actual_new_realm_pair=1 actual_stored_roles=3 initial86_restriction=3 wrong_owner_rejected=1 stale_world_rejected=1 wrong_release_rejected=1 historical_reinterpretation_rejected=1 missing_companion_rollback=1 unsupported_revision_rollback=1 whole_physical_zero_write=true no_game_selection_or_xp=true"
-        );
+        if release90 {
+            println!(
+                "NATIVE_CAP_STAGE_RELEASE90_INITIAL86_PASS actual_new_release90_realm_pair=1 actual_stored_roles=3 initial86_restriction=3 wrong_owner_rejected=1 stale_world_rejected=1 wrong_release_rejected=1 historical_reinterpretation_rejected=1 missing_companion_rollback=1 unsupported_revision_rollback=1 whole_physical_zero_write=true no_game_selection_or_xp=true"
+            );
+        } else {
+            println!(
+                "NATIVE_CAP_STAGE_INITIAL86_CEILING_PASS actual_new_realm_pair=1 actual_stored_roles=3 initial86_restriction=3 wrong_owner_rejected=1 stale_world_rejected=1 wrong_release_rejected=1 historical_reinterpretation_rejected=1 missing_companion_rollback=1 unsupported_revision_rollback=1 whole_physical_zero_write=true no_game_selection_or_xp=true"
+            );
+        }
     }
     if audit_locked {
         use stage_initial_role_audit::audit_initial_stage_record;
