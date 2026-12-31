@@ -13,7 +13,9 @@ mod clear;
 mod clear_role;
 #[path = "acceleration9501_role.rs"]
 mod role;
-pub(crate) use clear::{Verified9501Settled, Verified9507Paid, Verified9507Settled};
+pub(crate) use clear::{
+    Verified9501Settled, Verified9507Paid, Verified9507Settled, VerifiedLevel10Claim,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct VerifiedAcceleration9501Entry {

@@ -7,6 +7,10 @@ use dof100_domain::native_acceleration_9501_metadata::{
 };
 use std::collections::BTreeSet;
 use std::io;
+#[path = "game_acceleration9507_reward.rs"]
+mod earned_level10;
+pub(crate) use earned_level10::{Returned9507, RewardCurrent};
+pub(in crate::game) use earned_level10::{exact_reward_request, try_level10_reward};
 
 const ROUTE: SourceAccelerationRoute = SourceAccelerationRoute {
     dungeon: 9507,
@@ -1056,6 +1060,7 @@ pub(super) fn return_known_settled(
     if plan.character != *row {
         return Err(db(crate::store::StoreError::InvalidRecord));
     }
+    let entry_ticks = s.room_runtime.dungeon_entered_at_ticks;
     s.room_runtime.apply_exit(plan.runtime);
     s.room_runtime.map_id = 0;
     s.room_runtime.room = 0;
@@ -1094,5 +1099,6 @@ pub(super) fn return_known_settled(
             packet.compressed,
         )?;
     }
+    s.returned9507 = Returned9507::after_actual_return(run, entry_ticks, s, v)?;
     Ok(true)
 }
