@@ -479,12 +479,12 @@ pub mod native_weapon_grade_legacy;
 pub mod native_job0_free_skill_metadata;
 pub mod native_weapon_grade_mid_id;
 
+pub mod native_dazzlement_depth_display;
+pub mod native_grave_tower_floor_display;
+pub mod native_grief_tower_floor_display;
 pub mod native_lost_land_route_metadata;
 pub mod native_mermaid_cage_observation;
-pub mod native_grief_tower_floor_display;
-pub mod native_dazzlement_depth_display;
 pub mod native_ruby_floor_display;
-pub mod native_grave_tower_floor_display;
 pub mod native_soul_rush_observation;
 
 pub mod native_job8_free_skill_metadata;
@@ -523,11 +523,11 @@ pub mod native_palace_177_route_metadata;
 pub mod native_regular_potion_metadata;
 pub mod native_weapon_grade_109;
 
-pub mod native_dark_courtyard_route_metadata;
-pub mod native_dark_board_display;
-pub mod native_neo_dimension_display;
 pub mod native_aeterna_hard_display;
+pub mod native_dark_board_display;
+pub mod native_dark_courtyard_route_metadata;
 pub mod native_emblem_supplemental_colors;
+pub mod native_neo_dimension_display;
 pub mod native_weapon_grade_114_116;
 pub mod native_worn_quality_display;
 
@@ -630,16 +630,21 @@ pub mod native_free_duel_lobby;
 /// Pure comparisons of already-observed ordinary party scenes; no live combat or admission.
 pub mod native_ordinary_party_scene_observation;
 
+pub mod native_joann_potion_range_metadata;
+pub mod native_light_craft_fame_display;
 /// Detached source-backed arithmetic/display components; no live state changes.
 pub mod native_opal_dungeon_experience;
-pub mod native_second_awakening_result_display;
 pub mod native_remodel_craft_fame_display;
-pub mod native_light_craft_fame_display;
+pub mod native_second_awakening_result_display;
 pub mod native_secondary_weapon_fame_display;
-pub mod native_joann_potion_range_metadata;
 
-pub mod native_modeled_worn_equipment_subtotal;
 pub mod native_blade_song_level_reward_observation;
 pub mod native_blade_song_shop_source_catalog;
+pub mod native_modeled_worn_equipment_subtotal;
 
+pub mod native_abaddon_clear_display;
+pub mod native_altar_clear_display;
+pub mod native_gathering_result_counts;
+pub mod native_grave_roster_best_display;
+pub mod native_miang_odd_grade_display;
 pub mod native_worn_fame_source_lookup;
