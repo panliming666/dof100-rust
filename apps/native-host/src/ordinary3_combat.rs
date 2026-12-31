@@ -1479,6 +1479,12 @@ fn entry_packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+// The source-tested normal death form is distinct from a passive-object
+// report. This shape check provides no owner, actor or terminal authority.
+fn story3146_terminal_report_shape(body: &[u8]) -> bool {
+    body.len() == 38 && body.last() == Some(&0)
+}
+
 fn confirmed_death_replay(actor: u16) -> EntryPacket {
     let mut replay = actor.to_le_bytes().to_vec();
     replay.extend([0, 0, 0, 0, 255, 0, 0]);
@@ -1593,10 +1599,22 @@ fn plan39_core(
         // separate zero-loot replay; normal combat scope remains unchanged.
         if matches!(
             route,
-            CombatRoute::Story3147 | CombatRoute::Story3148 | CombatRoute::Story3149
+            CombatRoute::Story3146
+                | CombatRoute::Story3147
+                | CombatRoute::Story3148
+                | CombatRoute::Story3149
         ) {
             let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
             let replay = match route {
+                CombatRoute::Story3146 if story3146_terminal_report_shape(body) => {
+                    crate::story3146_combat::terminal_replay_supported(
+                        snapshot,
+                        row,
+                        runtime,
+                        context.current_owner,
+                        actor,
+                    )?
+                }
                 CombatRoute::Story3147 => crate::story3147_combat::terminal_replay_supported(
                     snapshot,
                     row,
@@ -2203,6 +2221,18 @@ mod story3145_catalog_tests {
 #[cfg(test)]
 mod story3146_catalog_tests {
     use super::*;
+
+    #[test]
+    fn terminal_replay_shape_matches_only_observed_normal_form() {
+        assert!(story3146_terminal_report_shape(&[0; 38]));
+        assert!(!story3146_terminal_report_shape(&[0; 4]));
+        assert!(!story3146_terminal_report_shape(&[0; 37]));
+        assert!(!story3146_terminal_report_shape(&[0; 39]));
+        assert!(!story3146_terminal_report_shape(&[0; 70]));
+        let mut other = [0; 38];
+        other[37] = 1;
+        assert!(!story3146_terminal_report_shape(&other));
+    }
 
     #[test]
     fn actual_fixed_source_catalog_matches_original_story_placement_scope() {
