@@ -20,6 +20,22 @@ pub fn observe_upgrade_target<'a>(
     targets.next().is_none().then_some(first)
 }
 
+/// Fixed original RuneWorkshop material description for a uniquely mapped
+/// upgrade. This is not a quote of a character's available materials,
+/// qualification, or an instruction to perform the upgrade.
+pub fn observed_upgrade_materials(
+    source: &[u32; 8],
+    entries: &[[u32; 8]],
+) -> Option<[(u32, u32); 2]> {
+    observe_upgrade_target(source, entries)?;
+    let residue = match (source[1], source[2]) {
+        (1, 3) => 200,
+        (0, 2) => 100,
+        _ => return None,
+    };
+    Some([(10317419, residue), (10312876, 50)])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -48,5 +64,33 @@ mod tests {
         let mut unsupported = source;
         unsupported[2] = 3;
         assert_eq!(observe_upgrade_target(&unsupported, &[target]), None);
+    }
+
+    #[test]
+    fn source_workshop_costs_require_the_unique_matching_descriptor() {
+        let talisman = [1, 1, 3, 3, 1, 7, 95, 2];
+        let talisman_target = [2, 2, 3, 3, 1, 7, 100, 2];
+        let rune = [3, 0, 2, 3, 1, 7, 95, 2];
+        let rune_target = [4, 0, 3, 3, 1, 7, 100, 2];
+        let entries = [talisman_target, rune_target];
+        assert_eq!(
+            observed_upgrade_materials(&talisman, &entries),
+            Some([(10317419, 200), (10312876, 50)])
+        );
+        assert_eq!(
+            observed_upgrade_materials(&rune, &entries),
+            Some([(10317419, 100), (10312876, 50)])
+        );
+        assert_eq!(observed_upgrade_materials(&talisman, &[]), None);
+        assert_eq!(observed_upgrade_materials(&rune, &[talisman_target]), None);
+        let mut ambiguous = rune_target;
+        ambiguous[0] = 5;
+        assert_eq!(
+            observed_upgrade_materials(&rune, &[rune_target, ambiguous]),
+            None
+        );
+        let mut unsupported = talisman;
+        unsupported[1] = 2;
+        assert_eq!(observed_upgrade_materials(&unsupported, &entries), None);
     }
 }
