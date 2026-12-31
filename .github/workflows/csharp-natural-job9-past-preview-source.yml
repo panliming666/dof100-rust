@@ -2,7 +2,7 @@ name: CSharp natural ordinary level18 and past-quest preview
 
 on:
   push:
-    branches: ['hold/prd-natural-job9-past-preview-source-20261231']
+    branches: ['prd-natural-job9-past-preview-source-20261231']
     paths:
       - 'tools/csharp-natural-job9-past-preview-source/**'
       - '.github/workflows/csharp-natural-job9-past-preview-source.yml'
