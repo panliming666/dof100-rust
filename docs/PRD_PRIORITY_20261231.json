@@ -2674,37 +2674,49 @@
       "id": "D-037",
       "title": "安图恩／资格、入口与运行创建",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-038",
       "title": "安图恩／房间、机制与进度推进",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-039",
       "title": "安图恩／结算、退出与恢复",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-040",
       "title": "卢克普通模式与续关／资格、入口与运行创建",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-041",
       "title": "卢克普通模式与续关／房间、机制与进度推进",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-042",
       "title": "卢克普通模式与续关／结算、退出与恢复",
       "priority": "P0",
-      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长"
+      "group": "86/90首发：普通教程主线、完整安图恩/卢克与角色成长",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "D-043",
@@ -3784,7 +3796,9 @@
       "group": "RAID",
       "priority": "P0",
       "status": "planned_server",
-      "release_scope": "86/90首发必需；95/100规则只保留配置与资格，不默认开放"
+      "release_scope": "86/90首发必需；95/100规则只保留配置与资格，不默认开放",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "CAP-RAID-02",
@@ -3792,7 +3806,9 @@
       "group": "RAID",
       "priority": "P0",
       "status": "planned_server",
-      "release_scope": "86/90首发必需；95/100规则只保留配置与资格，不默认开放"
+      "release_scope": "86/90首发必需；95/100规则只保留配置与资格，不默认开放",
+      "implementation_status": "user_confirmed_implemented_pending_independent_acceptance",
+      "execution_assignment": "external_raid_handoff"
     },
     {
       "id": "CAP-SHOP-01",
@@ -4010,5 +4026,27 @@
     "actual_scope_evidence": 316,
     "baseline_dev": "71705a3d07ce26d00f8c8464f56eea7d314d1e1e"
   },
-  "extension_spec": "PRD_STAGE_86_100.md"
+  "extension_spec": "PRD_STAGE_86_100.md",
+  "current_execution_assignment": {
+    "updated": "2026-12-31 22:58 Asia/Shanghai",
+    "original_actual_scope_evidence": 318,
+    "original_p0_total": 201,
+    "original_p0_actual": 164,
+    "original_p0_missing_actual": 37,
+    "external_original_p0_missing_actual": [
+      "D-037",
+      "D-038",
+      "D-039",
+      "D-040",
+      "D-041",
+      "D-042"
+    ],
+    "current_team_original_p0_missing_actual": 31,
+    "external_extension_items": [
+      "CAP-RAID-01",
+      "CAP-RAID-02"
+    ],
+    "implementation_confirmation": "user-confirmed 86/90 raid implementation; independent full-flow acceptance pending; component or user reports do not count as actual evidence",
+    "priority_scope": "non-raid P0 only; no new P1 items for now"
+  }
 }
