@@ -2,7 +2,7 @@ name: CSharp F042 ordinary map6 manual card post-publication
 
 on:
   push:
-    branches: ['prd-f042-ordinary-map6-source-20261231']
+    branches: ['hold/prd-f042-ordinary-map6-source-20261231']
     paths:
       - 'tools/csharp-f042-ordinary-map6-source/**'
       - '.github/workflows/csharp-f042-ordinary-map6-source.yml'
