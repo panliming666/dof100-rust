@@ -8,10 +8,14 @@ pub(crate) struct KnownNavigation {
     opcode: u16,
     section: Vec<u8>,
     ack: Vec<u8>,
+    extra_sections: Vec<(u16, Vec<u8>)>,
 }
 impl KnownNavigation {
     pub(crate) fn current(&self) -> &FormationEvidence {
         &self.current
+    }
+    pub(crate) fn extra_sections(&self) -> &[(u16, Vec<u8>)] {
+        &self.extra_sections
     }
     pub(crate) fn packets(&self) -> (u16, &[u8], &[u8]) {
         (self.opcode, &self.section, &self.ack)
@@ -123,25 +127,48 @@ impl NativeMysqlStore {
     ) -> Result<KnownNavigation, StoreError> {
         let prior = opaque.prior().clone();
         let now = opaque.seconds();
-        let plan = if opaque.arriving() {
-            crate::airship_first_fleet::navigation::expected_natural_arrival(
-                opaque.row(),
-                prior.document(),
-                now,
-            )?
-        } else {
-            crate::airship_first_fleet::navigation::expected_navigation(
+        let (next_document, opcode, section, extra_sections, ack) = if opaque.fighting() {
+            let plan = crate::airship_first_fleet::battle::expected_battle_write(
                 opaque.row(),
                 prior.document(),
                 now,
                 opaque.request(),
             )?
-        };
-        let Some(plan) = plan else {
-            return Err(StoreError::RevisionConflict);
+            .ok_or(StoreError::RevisionConflict)?;
+            let next = plan.next_document.ok_or(StoreError::RevisionConflict)?;
+            let mut sections = plan.sections.into_iter();
+            let (opcode, section) = sections.next().ok_or(StoreError::InvalidRecord)?;
+            let extra_sections = sections.collect::<Vec<_>>();
+            if opcode != 2076 || !matches!(extra_sections.as_slice(), [(2074, _)]) {
+                return Err(StoreError::InvalidRecord);
+            }
+            (next, opcode, section, extra_sections, plan.ack_body)
+        } else {
+            let plan = if opaque.arriving() {
+                crate::airship_first_fleet::navigation::expected_natural_arrival(
+                    opaque.row(),
+                    prior.document(),
+                    now,
+                )?
+            } else {
+                crate::airship_first_fleet::navigation::expected_navigation(
+                    opaque.row(),
+                    prior.document(),
+                    now,
+                    opaque.request(),
+                )?
+            }
+            .ok_or(StoreError::RevisionConflict)?;
+            (
+                plan.next_document,
+                plan.section_opcode,
+                plan.section_body,
+                Vec::new(),
+                plan.ack_body,
+            )
         };
         let revision = prior.document.revision;
-        let (next, next_document) = plan.next_document;
+        let (next, next_document) = next_document;
         if revision.checked_add(1) != Some(next) || revision <= 0 {
             return Err(StoreError::InvalidRecord);
         }
@@ -183,6 +210,22 @@ impl NativeMysqlStore {
         if account != Some(1) || role != Some(1) || !opaque.still_current() {
             return Err(StoreError::RevisionConflict);
         }
+        if opaque.fighting() {
+            const SOURCE_RATE: u32 = 1000;
+            let draw = match source_first_battle_roll() {
+                Ok(draw) => draw,
+                Err(error) => {
+                    tx.rollback()
+                        .map_err(|_| StoreError::CommitOutcomeUnknown)?;
+                    return Err(error);
+                }
+            };
+            if draw >= SOURCE_RATE || !opaque.still_current() {
+                tx.rollback()
+                    .map_err(|_| StoreError::CommitOutcomeUnknown)?;
+                return Err(StoreError::RevisionConflict);
+            }
+        }
         if tx.exec_drop(
             "UPDATE cn100_documents SET revision=revision+1,payload=:payload WHERE document_key='auction-mailbox' AND revision=:revision AND OCTET_LENGTH(payload)<=33554432 AND LOWER(SHA2(CAST(payload AS BINARY),256))=BINARY :digest",
             params!{"payload"=>&payload,"revision"=>revision,"digest"=>&prior.document_digest},
@@ -215,11 +258,26 @@ impl NativeMysqlStore {
         current.document_digest = next_digest;
         let known = KnownNavigation {
             current,
-            opcode: plan.section_opcode,
-            section: plan.section_body,
-            ack: plan.ack_body,
+            opcode,
+            section,
+            ack,
+            extra_sections,
         };
         opaque.adopt_known_cache(&known);
         Ok(known)
     }
+}
+
+fn source_first_battle_roll() -> Result<u32, StoreError> {
+    let span = 1u64 << 32;
+    let limit = span - span % 1000;
+    for _ in 0..16 {
+        let mut draw = [0u8; 4];
+        getrandom::fill(&mut draw).map_err(|_| StoreError::Unavailable)?;
+        let n = u64::from(u32::from_le_bytes(draw));
+        if n < limit {
+            return Ok((n % 1000) as u32);
+        }
+    }
+    Err(StoreError::Unavailable)
 }
