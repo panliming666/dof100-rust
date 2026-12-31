@@ -60,6 +60,7 @@ mod roles;
 mod selection;
 mod session;
 mod stage_account_init;
+mod stage_initial_role_audit;
 mod stage_launch_realm;
 mod stage_realm_bootstrap;
 pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
