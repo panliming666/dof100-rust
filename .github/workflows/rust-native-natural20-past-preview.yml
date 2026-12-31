@@ -1,7 +1,7 @@
 name: Native isolated natural Lv20 read-only past preview
 on:
   push:
-    branches: ['hold/prd-natural20-past-preview-20261231']
+    branches: ['prd-natural20-past-preview-20261231']
     paths:
       - 'apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs'
       - '.github/workflows/rust-native-natural20-past-preview.yml'
