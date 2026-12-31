@@ -386,3 +386,6 @@ pub mod ordinary_stage_clear_plan;
 
 #[cfg(test)]
 mod weekly_mission_cycle;
+
+/// Fixed public stage template basis observations only.
+pub mod stage_public_nonweapon_fame_basis;
