@@ -25,8 +25,8 @@ pub(crate) use growth_roster_designation::{
     KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
 pub(crate) use growth_welcome_first::{
-    KnownWelcomeFirst, Verified9501Settled, Verified9507Paid, Verified9507Settled,
-    VerifiedAcceleration9501Entry, VerifiedLevel10Claim,
+    KnownWelcomeFirst, Verified9501Settled, Verified9502Paid, Verified9502Settled,
+    Verified9507Paid, Verified9507Settled, VerifiedAcceleration9501Entry, VerifiedLevel10Claim,
 };
 mod honey_first;
 mod jar_free_wood;

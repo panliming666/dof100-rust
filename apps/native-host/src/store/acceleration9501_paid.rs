@@ -14,7 +14,8 @@ mod clear_role;
 #[path = "acceleration9501_role.rs"]
 mod role;
 pub(crate) use clear::{
-    Verified9501Settled, Verified9507Paid, Verified9507Settled, VerifiedLevel10Claim,
+    Verified9501Settled, Verified9502Paid, Verified9502Settled, Verified9507Paid,
+    Verified9507Settled, VerifiedLevel10Claim,
 };
 
 #[derive(Clone, Debug, PartialEq)]
