@@ -1,7 +1,7 @@
 name: Original ordinary job2 natural20 past map10 clear source only
 on:
   push:
-    branches: ['hold/prd-ordinary-job2-natural20-map10-source-20261231']
+    branches: ['prd-ordinary-job2-natural20-map10-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-natural20-map10-source.yml'
