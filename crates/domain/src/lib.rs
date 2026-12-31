@@ -618,3 +618,11 @@ pub mod native_free_duel_lobby;
 
 /// Pure comparisons of already-observed ordinary party scenes; no live combat or admission.
 pub mod native_ordinary_party_scene_observation;
+
+/// Detached source-backed arithmetic/display components; no live state changes.
+pub mod native_opal_dungeon_experience;
+pub mod native_second_awakening_result_display;
+pub mod native_remodel_craft_fame_display;
+pub mod native_light_craft_fame_display;
+pub mod native_secondary_weapon_fame_display;
+pub mod native_joann_potion_range_metadata;
