@@ -501,6 +501,11 @@ pub(super) fn publish_selection(
         )? {
             return Ok(());
         }
+        if navigation_delivery::publish_battle_won_readonly(
+            writer, session, services, &identity, &initial, &selected,
+        )? {
+            return Ok(());
+        }
         if navigation_delivery::publish_returned_readonly(
             writer, session, services, &identity, &initial,
         )? {
@@ -869,6 +874,13 @@ pub(super) fn try_navigation(
             .is_some_and(|p| p.accepts(request))
     {
         return Ok(false);
+    }
+    if let Some(published) = state.navigation_published.as_ref()
+        && navigation_delivery::replay_won_battle(
+            writer, session, services, state, published, request,
+        )?
+    {
+        return Ok(true);
     }
     let Some(published) = state.navigation_published.take() else {
         return Ok(false);
