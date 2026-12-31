@@ -3,7 +3,7 @@ name: Pure free-duel waiting-lobby checks
 on:
   push:
     branches:
-      - 'hold/prd-f104-f108-free-duel-lobby-domain'
+      - 'prd-f104-f108-free-duel-lobby-domain'
     paths:
       - '.github/workflows/rust-free-duel-lobby-domain.yml'
       - 'crates/domain/src/lib.rs'
