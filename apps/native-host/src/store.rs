@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 mod adventure_name;
 mod airship_first_fleet;
 pub(crate) use airship_first_fleet::formation_evidence::{
-    FormationEvidence, KnownFormation, KnownNavigation, KnownTrade,
+    FormationEvidence, KnownFormation, KnownNavigation, KnownRumor, KnownTrade,
 };
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;

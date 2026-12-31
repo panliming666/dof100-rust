@@ -7,6 +7,8 @@
 pub(crate) mod formation;
 #[path = "airship_first_navigation.rs"]
 pub(crate) mod navigation;
+#[path = "airship_first_rumor.rs"]
+pub(crate) mod rumor;
 #[path = "airship_first_trade.rs"]
 pub(crate) mod trade;
 

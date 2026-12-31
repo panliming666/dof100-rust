@@ -5,7 +5,8 @@
 mod formation_proposal;
 use formation_proposal::navigation_preview as navigation_delivery;
 use formation_proposal::purchase_delivery as trade_delivery;
-pub(crate) use formation_proposal::{FormationWrite, NavigationWrite, TradeWrite};
+use formation_proposal::rumor_delivery;
+pub(crate) use formation_proposal::{FormationWrite, NavigationWrite, RumorWrite, TradeWrite};
 
 use super::{Services, Session, db};
 use crate::{
@@ -114,6 +115,8 @@ pub(super) struct State {
     active_seen: bool,
     formation_published: Option<formation_proposal::FormationPublished>,
     formation_ready: Option<formation_proposal::FormationReady>,
+    rumor_published: Option<rumor_delivery::RumorPublished>,
+    rumor_ready: Option<rumor_delivery::RumorReady>,
     navigation_published: Option<navigation_delivery::NavigationPublished>,
     trade_auth_seen: bool,
     trade_fresh_account: Option<String>,
@@ -183,6 +186,20 @@ impl State {
             .is_some_and(|proof| !proof.matches_observed(profile))
         {
             self.formation_ready = None;
+        }
+        if self
+            .rumor_published
+            .as_ref()
+            .is_some_and(|p| !p.matches_observed(profile))
+        {
+            self.rumor_published = None;
+        }
+        if self
+            .rumor_ready
+            .as_ref()
+            .is_some_and(|p| !p.matches_observed(profile))
+        {
+            self.rumor_ready = None;
         }
         if self
             .navigation_published
@@ -479,6 +496,11 @@ pub(super) fn publish_selection(
         // remains mandatory. Separate exact formed-only same-day read.
         drop(headers);
         drop(shared);
+        if rumor_delivery::publish_paid_readonly(
+            writer, session, services, &identity, &initial, &selected,
+        )? {
+            return Ok(());
+        }
         if navigation_delivery::publish_returned_readonly(
             writer, session, services, &identity, &initial,
         )? {
@@ -585,6 +607,10 @@ pub(super) fn publish_selection(
     state.formation_published = formation_proposal::capture_actual_publication(
         session, services, state, &initial, &identity, &plan.body,
     );
+    state.rumor_published = state
+        .formation_published
+        .as_ref()
+        .map(rumor_delivery::capture_rumor);
     Ok(())
 }
 
@@ -636,6 +662,10 @@ pub(super) fn publish_ready(
         // never from a requested action or a configuration observation.
         state.formation_ready =
             formation_proposal::observe_actual_ready(session, services, state, published);
+    }
+    if actual_auto_ready && let Some(published) = state.rumor_published.take() {
+        state.rumor_ready =
+            rumor_delivery::observe_rumor_ready(session, services, state, published);
     }
     if trade_exact_ready && let Some(pending) = state.trade_pending_sale.take() {
         state.trade_published =
@@ -781,6 +811,8 @@ pub(super) fn try_formation(
     };
     match services.store.commit_first_formation_current(opaque) {
         Ok(known) => {
+            state.rumor_published = None;
+            state.rumor_ready = None;
             if let Some((dock, ack)) = formation_proposal::verify_known_formation(
                 session, services, state, &context, &known,
             ) {
@@ -851,6 +883,8 @@ pub(super) fn try_navigation(
     };
     match services.store.commit_navigation_current(opaque) {
         Ok(known) => {
+            state.rumor_published = None;
+            state.rumor_ready = None;
             state.trade_published = None;
             state.trade_pending_sale = None;
             state.navigation_published = navigation_delivery::publish_known_navigation(
@@ -863,6 +897,44 @@ pub(super) fn try_navigation(
     }
 }
 
+pub(super) fn rumor_exact_request(request: &[u8]) -> bool {
+    rumor_delivery::exact_request(request)
+}
+pub(super) fn try_first_rumor(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &mut State,
+    request: &[u8],
+) -> io::Result<bool> {
+    if !rumor_exact_request(request) || state.rumor_ready.is_none() {
+        return Ok(false);
+    }
+    let Some(ready) = state.rumor_ready.take() else {
+        return Ok(false);
+    };
+    let Some((opaque, context)) =
+        rumor_delivery::seal_rumor(session, services, state, ready, request)
+    else {
+        return Ok(true);
+    };
+    match services.store.commit_first_rumor_current(opaque) {
+        Ok(known) => {
+            state.formation_published = None;
+            state.formation_ready = None;
+            state.navigation_published = None;
+            state.trade_pending_sale = None;
+            state.trade_published = None;
+            state.rumor_published = None;
+            rumor_delivery::publish_known_rumor(
+                writer, session, services, state, &context, &known,
+            )?;
+            Ok(true)
+        }
+        Err(StoreError::CommitOutcomeUnknown) => Err(db(StoreError::CommitOutcomeUnknown)),
+        Err(_) => Ok(true),
+    }
+}
 pub(super) fn trade_exact_request(request: &[u8]) -> bool {
     trade_delivery::trade_request(request)
 }
@@ -897,6 +969,8 @@ pub(super) fn try_first_trade(
     };
     match services.store.commit_first_trade_current(opaque) {
         Ok(known) => {
+            state.rumor_published = None;
+            state.rumor_ready = None;
             state.navigation_published = None;
             state.trade_published = trade_delivery::publish_known_trade(
                 writer, session, services, state, &context, &known,
