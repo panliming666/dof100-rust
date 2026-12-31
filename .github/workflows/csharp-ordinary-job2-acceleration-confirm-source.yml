@@ -62,7 +62,7 @@ jobs:
           39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
           6529bc5b77aa19c3635e92aca2d4919cf9ca2553 CharStore.BladeSong.cs
           BLOBS
-          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 86980b39855db0ec26ed15764e08fbb258579d77
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = d169b51ee62e9f1a60cf975a8b4f3eb3d7506bd3
           git diff --check
       - name: Full build and actual original ordinary job2 natural tutorial only
         shell: bash
