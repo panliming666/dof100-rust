@@ -4028,7 +4028,7 @@
   },
   "extension_spec": "PRD_STAGE_86_100.md",
   "current_execution_assignment": {
-    "updated": "2027-01-01 02:27 Asia/Shanghai",
+    "updated": "2027-01-01 02:50 Asia/Shanghai",
     "original_actual_scope_evidence": 319,
     "original_p0_total": 201,
     "original_p0_actual": 165,
@@ -4051,6 +4051,6 @@
     "original_p0_component_missing_actual": 21,
     "original_p0_open_missing_actual": 15,
     "latest_component_evidence": "1964e11b16780eecc768fe21f1d9f13468e5cad2",
-    "latest_actual_evidence": "88f2a837712a7c010fd05844744cdd1d27928e81"
+    "latest_actual_evidence": "537780d8d2dcecb0ca2b779411405667fef7a353"
   }
 }
