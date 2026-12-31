@@ -1,7 +1,7 @@
 name: Native isolated own exact growth prior-zero designation
 on:
   push:
-    branches: ['draft/prd-a032-prior-zero-native-20261230']
+    branches: ['hold/prd-a032-prior-zero-native-20261230']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_roster_designation.rs'
