@@ -684,12 +684,18 @@ fn check_actual_gold_journey(
             .cloned()
             .unwrap_or_default()
     );
+    let mut expected_counts = old_ledger["Counts"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
     for (key, goal) in [("58", 1_000_000i64), ("59", 3_000_000), ("60", 5_000_000)] {
         let previous = old_ledger["Counts"][key].as_i64().unwrap_or(0);
         let expected = previous + i64::from(actual_count);
         assert!(expected < goal);
         assert_eq!(new_ledger["Counts"][key], expected);
+        expected_counts.insert(key.to_owned(), json!(expected));
     }
+    assert_eq!(new_ledger["Counts"], json!(expected_counts));
     let mut prior_without = prior;
     prior_without["ChallengeState"] = after_account["ChallengeState"].clone();
     assert!(prior_without == after_account);
