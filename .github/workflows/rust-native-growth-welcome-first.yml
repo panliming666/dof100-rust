@@ -148,11 +148,11 @@ jobs:
           # Real fixture name constructor only at preflight.
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_welcome_first_tcp --locked --offline actual_growth_welcome_fixture_name_encoding -- --exact > "$private/name.log" 2>&1; then
             grep -oE 'error\[E[0-9]{4}\]|growth_roster_prior_zero_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
-            echo 'phase=growth-prior-zero-name-preflight pass=0 fail=1'; exit 1
+            echo 'phase=growth-welcome-name-preflight pass=0 fail=1'; exit 1
           fi
-          grep -Fxq 'test actual_fixture_name_encoding ... ok' "$private/name.log"
+          grep -Fxq 'test actual_growth_welcome_fixture_name_encoding ... ok' "$private/name.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
-          echo 'A032_PRIOR_ZERO_PREREQUISITE_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_designation=true'
+          echo 'A030_WELCOME_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_designation=true'
       - name: Actual native current own first welcome and retained same-day selection
         shell: bash
         run: |
