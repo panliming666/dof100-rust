@@ -1,6 +1,6 @@
-//! Same-run fixed-source comparison of the ordinary natural map6 continuation.
-//! The original natural 3145 predecessor is played by the existing fixture,
-//! not copied from a previous database. No source card identity is granted.
+// Same-run fixed-source comparison of the ordinary natural map6 continuation.
+// The original natural 3145 predecessor is played by the existing fixture,
+// not copied from a previous database. No source card identity is granted.
 include!("natural_3145_hand_in.rs");
 
 fn map6_notice(frames: &[Vec<u8>], code: u16) -> Vec<u8> {
