@@ -491,3 +491,6 @@ fn actual_stage_initial86_fresh_role_private() {
         "NATIVE_CAP_STAGE_FRESH_ROLE_PRIVATE_PASS actual_register=2 actual_login=2 actual_ordinary_lv1=2 initial86_doc_unchanged=2 disjoint_schema=1 no_game_start_or_c4_or_entry=true realm_read_checks=8 realm_zero_write=true"
     );
 }
+
+#[path = "stage_migration_audit_tests.rs"]
+mod migration_audit;
