@@ -28,7 +28,7 @@ use std::{
 
 const CONFIG_LIMIT: u64 = 1_048_576;
 
-fn capture_profile(services: &Services) -> Option<Observation> {
+pub(super) fn capture_profile(services: &Services) -> Option<Observation> {
     let live = services.journey_schedule.refresh().ok()?;
     if live.rejected {
         return None;
@@ -156,10 +156,110 @@ struct Roster {
     prior_zero: Option<PriorZeroRead>,
 }
 
+pub(super) struct ReturnedWelcome {
+    account: String,
+    peer: u32,
+    endpoint: Arc<PeerEndpoint>,
+    read: crate::growth_welcome_first::admission::OwnRead,
+    profile: Observation,
+    day: i32,
+}
+impl ReturnedWelcome {
+    fn roster_current(&self, s: &Session, v: &Services) -> bool {
+        current_account(s, v) == Some(self.account.as_str())
+            && s.peer == self.peer
+            && Arc::ptr_eq(&s.endpoint, &self.endpoint)
+            && own_roster_row(s, &self.account) == Some(&self.read.row)
+            && now_day(v) == Some(self.day)
+            && capture_profile(v).as_ref() == Some(&self.profile)
+            && s.owner_snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.revision == self.read.world_revision
+                    && snapshot
+                        .globals
+                        .get("BladeSong")
+                        .and_then(|b| b.get(&self.account))
+                        == Some(&self.read.own_registration)
+            })
+    }
+}
+pub(super) fn capture_retained_return(
+    s: &Session,
+    v: &Services,
+    exact: bool,
+) -> Option<ReturnedWelcome> {
+    if !exact || s.verified_mac.is_none() || s.entry_quest_pending {
+        return None;
+    }
+    let snapshot = s.owner_snapshot.as_ref()?;
+    let selected = s.selected.as_ref()?;
+    let room = &s.room_runtime;
+    if room.phase != "Town"
+        || room.town != 38
+        || room.area != 1
+        || !room.backpack_init_sent
+        || room.player_dead
+        || room.room_load
+        || room.pending_room.is_some()
+        || room.active_dungeon_route.is_some()
+        || room.dungeon_id != 0
+    {
+        return None;
+    }
+    let binding = super::sole_ordinary_hero_owner(s, v, Some(snapshot))?;
+    if v.town_presence
+        .lock()
+        .ok()?
+        .current_party(&binding)
+        .is_some()
+    {
+        return None;
+    }
+    let day = now_day(v)?;
+    let now = i64::try_from(v.clock.unix_millis().ok()? / 1000).ok()?;
+    let profile = capture_profile(v)?;
+    let read = v
+        .store
+        .growth_welcome_current_read(&binding.account, binding.character, now)
+        .ok()?;
+    if read
+        .own_registration
+        .get("Revision")
+        .and_then(Value::as_i64)
+        != Some(3)
+        || snapshot.revision != read.world_revision
+        || snapshot.characters.as_slice() != std::slice::from_ref(&read.row)
+        || snapshot
+            .globals
+            .get("BladeSong")
+            .and_then(|b| b.get(&binding.account))
+            != Some(&read.own_registration)
+        || selected.id != read.row.id
+        || selected.account_id != read.row.account_id
+        || v.store
+            .growth_welcome_current_read(&binding.account, binding.character, now)
+            .ok()
+            .as_ref()
+            != Some(&read)
+        || super::sole_ordinary_hero_owner(s, v, Some(snapshot)).as_ref() != Some(&binding)
+        || capture_profile(v).as_ref() != Some(&profile)
+    {
+        return None;
+    }
+    Some(ReturnedWelcome {
+        account: binding.account,
+        peer: s.peer,
+        endpoint: s.endpoint.clone(),
+        read,
+        profile,
+        day,
+    })
+}
 #[derive(Default)]
 pub(super) struct State {
     login: Option<Login>,
     roster: Option<Roster>,
+    welcome_receipt: Option<Box<KnownRosterDesignation>>,
+    returned: Option<ReturnedWelcome>,
 }
 
 impl State {
@@ -255,6 +355,128 @@ impl State {
         }
     }
 
+    pub(super) fn finish_retained_return(
+        &mut self,
+        s: &Session,
+        v: &Services,
+        marker: ReturnedWelcome,
+    ) {
+        if !marker.roster_current(s, v) {
+            return;
+        }
+        let Some(now) = v
+            .clock
+            .unix_millis()
+            .ok()
+            .and_then(|n| i64::try_from(n / 1000).ok())
+        else {
+            return;
+        };
+        if v.store
+            .growth_welcome_current_read(&marker.account, marker.read.row.id, now)
+            .ok()
+            .as_ref()
+            == Some(&marker.read)
+            && marker.roster_current(s, v)
+        {
+            self.returned = Some(marker);
+        }
+    }
+    pub(super) fn capture_welcome_selection(
+        &mut self,
+        session: &Session,
+        services: &Services,
+        body: &[u8],
+    ) -> Option<crate::growth_welcome_first::admission::Admission> {
+        use crate::growth_welcome_first::admission::{Admission, SelectionOrigin};
+        if body != [0, 0] {
+            return None;
+        }
+        if let Some(marker) = self.returned.take() {
+            if !marker.roster_current(session, services) {
+                return None;
+            }
+            let profile = capture_profile(services)?;
+            let now = i64::try_from(services.clock.unix_millis().ok()? / 1000).ok()?;
+            let read = services
+                .store
+                .growth_welcome_current_read(&marker.account, marker.read.row.id, now)
+                .ok()?;
+            if read != marker.read
+                || services
+                    .store
+                    .growth_welcome_current_read(&marker.account, marker.read.row.id, now)
+                    .ok()
+                    .as_ref()
+                    != Some(&read)
+                || !marker.roster_current(session, services)
+            {
+                return None;
+            }
+            return Admission::compare_before_c4(
+                body,
+                &marker.account,
+                &session.roster,
+                session.selected.is_none(),
+                (SelectionOrigin::ActualOwnedRetainedReturn, &profile),
+                &read,
+                now,
+            )
+            .ok()
+            .flatten();
+        }
+        let login = self.login.as_ref()?;
+        let roster = self.roster.as_ref()?;
+        if !login.matches(session, services)
+            || session.selected.is_some()
+            || own_roster_row(session, &login.account) != Some(&roster.row)
+            || now_day(services) != Some(roster.day)
+        {
+            return None;
+        }
+        let owner = login.account.clone();
+        let role = roster.row.id;
+        let profile = capture_profile(services)?;
+        let now = i64::try_from(services.clock.unix_millis().ok()? / 1000).ok()?;
+        let read = services
+            .store
+            .growth_welcome_current_read(&owner, role, now)
+            .ok()?;
+        if services
+            .store
+            .growth_welcome_current_read(&owner, role, now)
+            .ok()
+            .as_ref()
+            != Some(&read)
+            || capture_profile(services).as_ref() != Some(&profile)
+            || current_account(session, services) != Some(owner.as_str())
+        {
+            return None;
+        }
+        let receipt = self.take_welcome_receipt();
+        let origin = if let Some(known) = receipt.as_ref() {
+            SelectionOrigin::KnownFirstDesignation {
+                known,
+                actual_first_response_published: true,
+            }
+        } else {
+            SelectionOrigin::ActualFreshClosedRoster
+        };
+        Admission::compare_before_c4(
+            body,
+            &owner,
+            &session.roster,
+            session.selected.is_none(),
+            (origin, &profile),
+            &read,
+            now,
+        )
+        .ok()
+        .flatten()
+    }
+    pub(super) fn take_welcome_receipt(&mut self) -> Option<Box<KnownRosterDesignation>> {
+        self.welcome_receipt.take()
+    }
     pub(super) fn retire(&mut self) {
         *self = Self::default();
     }
@@ -940,6 +1162,7 @@ pub(super) fn try_request(
             Ok(RosterWriteOutcome::Committed(known)) => {
                 if known.current() {
                     publish_reply(writer, true)?;
+                    state.welcome_receipt = Some(known);
                 }
             }
             Ok(RosterWriteOutcome::DefiniteRollback) => publish_reply(writer, false)?,

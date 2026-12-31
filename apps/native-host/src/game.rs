@@ -71,6 +71,8 @@ mod growth_equip_ticket_delivery;
 mod growth_gate_denial_delivery;
 #[path = "game_growth_roster_designation.rs"]
 pub(crate) mod growth_roster_designation_delivery;
+#[path = "game_growth_welcome_first.rs"]
+pub(crate) mod growth_welcome_delivery;
 pub(crate) use growth_roster_designation_delivery::VerifiedPriorZeroDesignation;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
@@ -636,6 +638,8 @@ struct Session {
     flower_default: flower_default_delivery::State,
     jar_free_wood: jar_free_wood_delivery::State,
     growth_roster_designation: growth_roster_designation_delivery::State,
+    growth_welcome_pending: Option<crate::growth_welcome_first::admission::Admission>,
+    growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2990,6 +2994,7 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<forest_first_display_delivery::Profile>,
     &'a Option<fruit_welfare_first_delivery::Profile>,
     &'a Option<battlepass_first_page_delivery::Profile>,
+    Option<crate::growth_welcome_first::admission::Admission>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -3019,6 +3024,7 @@ fn try_staged_selection(
         forest_display_profile,
         fruit_profile,
         battlepass_profile,
+        growth_welcome,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3162,7 +3168,9 @@ fn try_staged_selection(
                 .get("BattlePass")
                 .and_then(|book| book.get(&state.snapshot.account.id))
                 .is_some_and(|value| !value.is_null());
-    let account_admission = if retained_closed_pass {
+    let account_admission = if let Some(ref growth) = growth_welcome {
+        growth.validate_snapshot(&state.snapshot, &row, (now / 1000) as i64)
+    } else if retained_closed_pass {
         crate::town_entry::retained_closed_pass_account(&state.snapshot)
     } else {
         crate::town_entry::pristine_account(&state.snapshot)
@@ -3363,7 +3371,17 @@ fn try_staged_selection(
             }
             Ok(())
         };
-    let result = if retained_closed_pass {
+    let result = if let Some(ref growth) = growth_welcome {
+        crate::selection_session::execute_growth_welcome_requested(
+            &services.store,
+            state,
+            &context,
+            &requested,
+            (entropy.as_ref(), growth),
+            || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+            publisher,
+        )
+    } else if retained_closed_pass {
         crate::selection_session::execute_retained_closed_pass_requested(
             &services.store,
             state,
@@ -3401,6 +3419,7 @@ fn try_staged_selection(
             .map_or(StoreError::Unavailable, |failure| failure.error)));
     }
     if result.completed {
+        session.growth_welcome_pending = growth_welcome;
         panda_delivery::clear_selection(session);
         session.assault_attachment.clear();
         session.channel_reconnect = false;
@@ -5747,6 +5766,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         flower_default: Default::default(),
         jar_free_wood: Default::default(),
         growth_roster_designation: Default::default(),
+        growth_welcome_pending: None,
+        growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5837,7 +5858,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 )?;
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
+                if post.opcode == 7
+                    && let Some(marker) = session.growth_welcome_return_pending.take()
+                {
+                    let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                    growth.finish_retained_return(&session, services, marker);
+                    session.growth_roster_designation = growth;
+                }
                 if post.opcode == 4 {
+                    if let Some(growth) = session.growth_welcome_pending.take() {
+                        growth_welcome_delivery::publish_actual(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            growth,
+                        )?;
+                    }
                     let mut honey = std::mem::take(&mut session.honey_first);
                     honey_first_delivery::publish_selection(&session, services, &mut honey);
                     session.honey_first = honey;
@@ -6038,7 +6074,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             // A032 requires the actual explicit C1/C8 CharacterList lifecycle.
             // A character selection/roster mutation/retirement cannot carry
             // the old closed-origin witness into a new context.
+            let mut growth_welcome_c4 =
+                if packet.key.class == 1 && packet.key.opcode == 4 && packet.body == [0, 0] {
+                    let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                    let captured =
+                        growth.capture_welcome_selection(&session, services, &packet.body);
+                    session.growth_roster_designation = growth;
+                    captured
+                } else {
+                    None
+                };
             if matches!(packet.key.opcode, 1..=7) {
+                session.growth_welcome_pending = None;
+                session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
                 let mut growth = std::mem::take(&mut session.growth_roster_designation);
@@ -10452,6 +10500,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &forest_display_profile,
                             &fruit_profile,
                             &battlepass_profile,
+                            growth_welcome_c4.take(),
                         ),
                     )? {
                         continue;
@@ -13669,6 +13718,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     result?;
                 }
                 7 if session.account.is_some() => {
+                    let growth_retained_return =
+                        growth_roster_designation_delivery::capture_retained_return(
+                            &session,
+                            services,
+                            packet.key.class == 1 && packet.body.is_empty(),
+                        );
                     session.assault_attachment.clear();
                     remember_public_town(&mut session, services, now)?;
                     journey_time(&mut session, services, now, true, true)?;
@@ -13727,6 +13782,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                    session.growth_welcome_return_pending = growth_retained_return;
                 }
                 1724 => {
                     select_roster_image(&mut writer, &session, services, &packet.body, now)?;
