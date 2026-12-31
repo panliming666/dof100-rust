@@ -377,3 +377,6 @@ mod stage_fame_observation;
 pub use stage_fame_observation::{ExistingNaturalCoatFame, observe_existing_natural_coat_fame};
 pub mod stage_launch_config;
 pub mod stage_resources;
+
+/// Local operator channel inventory validation only; no activation or authority.
+pub mod channel_inventory_preflight;
