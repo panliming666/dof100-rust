@@ -2,7 +2,7 @@ name: CAP-STG02 actual natural earned-coat fame observation
 
 on:
   push:
-    branches: ['hold/prd-cap-stg02-natural-coat-fame']
+    branches: ['prd-cap-stg02-natural-coat-fame']
     paths:
       - 'tools/csharp-natural-3145-earned-coat-compare/**'
       - 'apps/native-host/tests/natural_3145_earned_coat.rs'
