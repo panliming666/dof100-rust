@@ -2,7 +2,7 @@ name: Native Sky Castle base combat and pickup source content
 
 on:
   push:
-    branches: ['hold/prd-sky-castle-base-combat-content-20261231']
+    branches: ['prd-sky-castle-base-combat-content-20261231']
     paths:
       - 'apps/native-host/src/ordinary3_combat.rs'
       - 'apps/native-host/src/ordinary3_pickup.rs'
