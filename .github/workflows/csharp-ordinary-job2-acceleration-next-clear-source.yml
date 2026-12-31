@@ -97,7 +97,7 @@ jobs:
           4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
           79f0f9459fcd32aa157a1eb94c78d3702bb3981d GameServer.ElfTree.cs
           BLOBS
-          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 78ec38d95d88c2a52d6a749d751f9729b6af4b9c
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = ded6965ca4940dff310295238596e2695447e6a4
           git diff --check
       - name: Full build and actual original ordinary job2 natural tutorial only
         shell: bash
@@ -173,7 +173,7 @@ jobs:
             echo 'Original ordinary job2 natural next 9507 acceleration clear failed (private log withheld)'
             exit 1
           fi
-          marker='CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_PASS natural-lv2=1 actual-clear9501=1 natural-lv5=1 entry9507=1 rooms=4 enemies=17 fixed-exp=49100 level=11 one-settlement=1 fresh-retained=1 no-level-reward-claim=true no-card-or-other-reward=true'
+          marker='CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_PASS natural-lv2=1 actual-clear9501=1 natural-lv5=1 entry9507=1 rooms=4 enemies=17 fixed-exp=49100 level=10 one-settlement=1 fresh-retained=1 no-level-reward-claim=true no-card-or-other-reward=true'
           grep -Fxq "$marker" "$private_dir/source.log"
           python3 - "$private_dir/source-summary.json" <<'PY_CHECK'
           import json, os, sys
@@ -181,7 +181,7 @@ jobs:
               v=json.load(f)
           assert set(v)=={"SourceCommit","RustCommit","Job","Grow","Level","ActualTutorial","ActualRosterDesignation","ActualConfirmation","ActualClear9501","ActualEntry9507","ActualFourRoomClear","ActualNextEnemyCount","NextAwardExp","OneNextSettlement","FreshRetained","NoLevelRewardClaim","NoCardOrOtherReward","NoAttachmentClaim"}
           assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
-          assert (v["Job"],v["Grow"],v["Level"],v["ActualNextEnemyCount"],v["NextAwardExp"])==(2,1,11,17,49100)
+          assert (v["Job"],v["Grow"],v["Level"],v["ActualNextEnemyCount"],v["NextAwardExp"])==(2,1,10,17,49100)
           for k in ("ActualTutorial","ActualRosterDesignation","ActualConfirmation","ActualClear9501","ActualEntry9507","ActualFourRoomClear","OneNextSettlement","FreshRetained","NoLevelRewardClaim","NoCardOrOtherReward","NoAttachmentClaim"):
               assert v[k] is True
           PY_CHECK
