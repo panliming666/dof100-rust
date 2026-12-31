@@ -133,7 +133,7 @@ const DAILY_RENTAL_OR_TRIAL_ITEMS: &[i64] = &[
     408040082, 408040083, 409000080, 409000081, 409010081, 409010082, 409030055, 409030056,
     409040098, 409040099, 414000088, 414000089, 414010084, 414010085, 414020068, 414020069,
     414030058, 414030059, 416000051, 416000052, 416010049, 416010050, 416020049, 416020050,
-    416030049, 416030050, 490018656,
+    416030049, 416030050,
 ];
 
 /// The original daily hook checks the saved, normalized literal GrowthUntil
@@ -398,4 +398,41 @@ where
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod rental_source_classification_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn original_daily_rental_refresh_excludes_the_rental_box_itself() {
+        // The fixed original IsRental/EpicTrialGear union contains 170
+        // equipment IDs, not the 490018656 gift box. This detached numeric
+        // display comparison does not create, consume or expire an item.
+        assert_eq!(DAILY_RENTAL_OR_TRIAL_ITEMS.len(), 170);
+        let at = 1_000;
+        let row = |item, lease| CharacterRecord {
+            id: 1,
+            account_id: "detached-display".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 1,
+            job: 2,
+            state_json: json!({
+                "equipment_craft":{"9":{"Item":item,"GrowthUntil":at,"PrivilegeLease":lease}}
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: std::collections::BTreeMap::new(),
+        };
+        assert!(!rental_refresh_required(&row(490018656, 0), at).unwrap());
+        // Original trial, boxed rental and standalone rental.
+        for item in [101000770, 401000097, 401000096] {
+            assert!(rental_refresh_required(&row(item, 0), at).unwrap());
+            assert!(!rental_refresh_required(&row(item, 0), at - 1).unwrap());
+        }
+        // The separate original instance flag remains independent of IDs.
+        assert!(rental_refresh_required(&row(490018656, 1), at).unwrap());
+    }
 }
