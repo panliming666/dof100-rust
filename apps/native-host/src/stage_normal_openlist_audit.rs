@@ -312,6 +312,39 @@ pub(crate) fn validate_open_list(raw: &[u8]) -> Checked<ValidatedOpenList> {
     Ok(ValidatedOpenList(d))
 }
 
+/// Independently reviewed operator pin. No client representation or permission.
+#[derive(Clone, Copy)]
+pub(crate) struct OpenListPin<'a> {
+    pub(crate) artifact_sha256: &'a str,
+    pub(crate) upstream_sha256: &'a str,
+    pub(crate) schema_version: u32,
+    pub(crate) catalog_version: u8,
+}
+
+/// Verify exact artifact bytes and the independently pinned upstream declaration.
+/// Catalog pairing is a trusted operator assertion, not an inferred route map.
+/// The result is still opaque offline metadata, not a StageManifest or authority.
+pub(crate) fn validate_pinned_open_list(
+    raw: &[u8],
+    pin: &OpenListPin<'_>,
+) -> Checked<ValidatedOpenList> {
+    use sha2::{Digest, Sha256};
+
+    need(raw.len() <= MAX_BYTES)?;
+    need(
+        pin.schema_version == 1
+            && pin.catalog_version
+                == dof100_domain::native_stage_ordinary_catalog::CLASSIFICATION_VERSION,
+    )?;
+    need(format!("{:x}", Sha256::digest(raw)) == pin.artifact_sha256)?;
+    let approved = validate_open_list(raw)?;
+    need(
+        approved.0.schema_version == pin.schema_version
+            && approved.0.source_sha256 == pin.upstream_sha256,
+    )?;
+    Ok(approved)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -446,6 +479,102 @@ mod tests {
                 .as_bytes()
             )
             .is_err()
+        );
+    }
+
+    #[test]
+    fn independently_pinned_artifact_source_and_catalog() {
+        use sha2::{Digest, Sha256};
+
+        let v = sample();
+        let raw = serde_json::to_vec(&v).unwrap();
+        let hash = format!("{:x}", Sha256::digest(&raw));
+        let source = "0".repeat(64);
+        let pin = OpenListPin {
+            artifact_sha256: &hash,
+            upstream_sha256: &source,
+            schema_version: 1,
+            catalog_version: dof100_domain::native_stage_ordinary_catalog::CLASSIFICATION_VERSION,
+        };
+        assert_eq!(
+            validate_pinned_open_list(&raw, &pin).unwrap().counts(),
+            OpenListCounts {
+                stage86: 1,
+                stage90: 2,
+                added90: 1,
+            }
+        );
+        assert!(validate_pinned_open_list(&serde_json::to_vec_pretty(&v).unwrap(), &pin).is_err());
+        let wrong_source = "1".repeat(64);
+        assert!(
+            validate_pinned_open_list(
+                &raw,
+                &OpenListPin {
+                    upstream_sha256: &wrong_source,
+                    ..pin
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_pinned_open_list(
+                &raw,
+                &OpenListPin {
+                    schema_version: 2,
+                    ..pin
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            validate_pinned_open_list(
+                &raw,
+                &OpenListPin {
+                    catalog_version: 0,
+                    ..pin
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "explicit private inputs and independent operator pins only; no policy or runtime"]
+    fn actual_private_pinned_open_list_counts() {
+        use std::io::Read;
+
+        let path = std::env::var_os("DNF100_PRIVATE_OPEN_LIST_AUDIT_PATH")
+            .expect("explicit private audit file required");
+        let artifact = std::env::var("DNF100_PRIVATE_OPEN_LIST_ARTIFACT_SHA256")
+            .expect("explicit artifact pin required");
+        let upstream = std::env::var("DNF100_PRIVATE_OPEN_LIST_UPSTREAM_SHA256")
+            .expect("explicit upstream pin required");
+        let schema_version = std::env::var("DNF100_PRIVATE_OPEN_LIST_SCHEMA_VERSION")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .expect("explicit schema pin required");
+        let catalog_version = std::env::var("DNF100_PRIVATE_OPEN_LIST_CATALOG_VERSION")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .expect("explicit catalog pin required");
+        let pin = OpenListPin {
+            artifact_sha256: &artifact,
+            upstream_sha256: &upstream,
+            schema_version,
+            catalog_version,
+        };
+        let input = std::fs::File::open(path).expect("private audit file unreadable");
+        let mut raw = Vec::new();
+        input
+            .take(MAX_BYTES as u64 + 1)
+            .read_to_end(&mut raw)
+            .expect("private audit file unreadable");
+        let counts = validate_pinned_open_list(&raw, &pin)
+            .expect("private metadata pin audit failed")
+            .counts();
+        println!(
+            "NATIVE_ORDINARY_OPEN_LIST_PIN_AUDIT_PASS stage86={} stage90={} new90={}",
+            counts.stage86, counts.stage90, counts.added90
         );
     }
 

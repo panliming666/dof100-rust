@@ -3,12 +3,16 @@
 mod stage_dungeon_metadata;
 #[path = "../src/stage_nonraid_projection_audit.rs"]
 mod stage_nonraid_projection_audit;
+#[path = "../src/stage_nonraid_set_consistency.rs"]
+mod stage_nonraid_set_consistency;
 #[path = "../src/stage_normal_openlist_audit.rs"]
 mod stage_normal_openlist_audit;
 #[path = "../src/stage_starter_header.rs"]
 mod stage_starter_header;
 #[path = "../src/stage_worldmap_preconditions.rs"]
 mod stage_worldmap_preconditions;
+#[path = "../src/starter_coupon_catalog_consistency.rs"]
+mod starter_coupon_catalog_consistency;
 #[path = "../src/starter_coupon_manifest_audit.rs"]
 mod starter_coupon_manifest_audit;
 
