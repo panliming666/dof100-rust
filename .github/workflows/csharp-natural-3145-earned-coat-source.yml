@@ -2,7 +2,7 @@ name: CSharp natural 3145 earned coat source
 
 on:
   push:
-    branches: ['prd-natural-3145-earned-coat']
+    branches: ['hold/prd-natural-3145-earned-coat']
     paths:
       - 'tools/csharp-natural-3145-earned-coat/**'
       - '.github/workflows/csharp-natural-3145-earned-coat-source.yml'
