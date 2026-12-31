@@ -1,0 +1,109 @@
+name: Native exclusive awakening scene source content
+
+on:
+  push:
+    branches: ['hold/prd-d109-d111-exclusive-scene-content']
+    paths:
+      - 'apps/native-host/src/awakening_scene_room.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'tools/csharp-awakening-scene-room-source/Program.cs'
+      - 'tools/csharp-awakening-scene-room-source/Oracle.csproj'
+      - '.github/workflows/rust-native-exclusive-scene-content.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-exclusive-scene-content-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fixed-source-content:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Verify exact source content and private static fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          preflight_fail() { printf '%s\n' "EXCLUSIVE_SCENE_CONTENT_FAIL stage=$1"; exit 1; }
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA" || preflight_fail native-head
+          readonly src="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = fd72e69992bcdf9cf46257469944832420df8a28 || preflight_fail source-head
+          check_blob() { test "$(git hash-object -- "$2")" = "$1" || preflight_fail "$3"; }
+          check_blob dc9d839474025f6e1ba04986c0215c1ce7ea3185 "$src/Packets.cs" source-packets
+          check_blob d499f43c000c5d13c95f9083f28553d12b333321 "$src/Packets.ExtendedRooms.cs" source-extended-packets
+          check_blob de67cb08cd4f68f42e7a93cd0f76a79c65c0b76d "$src/GameServer.AwakeningTrial.cs" source-awaken-trial
+          check_blob bce4f281919126ad817aebe4b5f2b5ee839b7340 "$src/GameServer.EnlightenmentScene.cs" source-enlightenment
+          check_blob cbdf11a915b911fea922af7688554620ee3f4e8f "$src/FreshRoot.csproj" source-project
+          check_blob ef88fe9c5934bb51c71570a9a0d9ea24b54fa531 "$src/epic-quest-rooms.json.gz" source-epic-rooms
+          check_blob 304a7bcd1aeab55d93a287a1dd484249ff85e083 "$src/extended-quest-rooms.json" source-extended-rooms
+          check_blob 47baf98f3f07e3ec41dd74565934833dc8449956 "$src/TutorialCatalog.cs" source-tutorial
+          check_blob 93c0eb3817f5f869735995366e4571eb5ab53e64 apps/native-host/src/awakening_scene_room.rs native-provider-pin
+          check_blob cf24812dc1ecc669cae94bf906a117270a0a9bfa tools/csharp-awakening-scene-room-source/Program.cs source-program-pin
+          check_blob e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d tools/csharp-awakening-scene-room-source/Oracle.csproj source-oracle-pin
+          test "$(grep -Fxc 'pub mod awakening_scene_room;' apps/native-host/src/lib.rs)" = 1 || preflight_fail content-declaration
+          temp_root="$(realpath -e -- "$RUNNER_TEMP")" || preflight_fail temp-root
+          readonly temp_root
+          private="$(mktemp -d -- "$temp_root/exclusive-scene-content.XXXXXXXX")" || preflight_fail temp-create
+          readonly private
+          readonly log="$private/check.log"
+          readonly fixture="$private/source.json"
+          readonly sdk_pin="$private/global.json"
+          cleanup() {
+            rm -f -- "$log" "$fixture" "$sdk_pin"
+            rmdir -- "$private"
+          }
+          trap cleanup EXIT
+          # SDK installation alone does not select an SDK on a runner that
+          # already has newer SDKs. Use one private exact resolver pin.
+          printf '%s\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' >"$sdk_pin"
+          test "$(cd -- "$private" && dotnet --version)" = 10.0.405 || preflight_fail dotnet-sdk-selection
+          readonly oracle="$GITHUB_WORKSPACE/tools/csharp-awakening-scene-room-source/Oracle.csproj"
+          failed() {
+            printf '%s\n' "EXCLUSIVE_SCENE_CONTENT_FAIL stage=$1"
+            grep -oE 'error\[E[0-9]+\]|error [A-Z]+[0-9]+|test result: FAILED' "$log" | sort -u | head -20 || true
+            exit 1
+          }
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy >"$log" 2>&1; then
+            failed rust-toolchain
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/awakening_scene_room.rs >"$log" 2>&1; then
+            failed rust-format
+          fi
+          if ! (cd -- "$private" && dotnet build "$oracle" -c Release "-p:CSharpSourceRoot=$src") >"$log" 2>&1; then
+            failed source-build
+          fi
+          if ! (cd -- "$private" && dotnet run --project "$oracle" -c Release --no-build "-p:CSharpSourceRoot=$src" -- "$fixture") >"$log" 2>&1; then
+            failed source-export
+          fi
+          grep -Fx 'CSHARP_EXCLUSIVE_SCENE_CONTENT_PASS rooms=4 comparisons=9 static_only=true no_entry=true' "$log" || failed source-marker
+          test -f "$fixture" && test ! -L "$fixture" && test -s "$fixture" || preflight_fail fixture-shape
+          test "$(stat -c %s -- "$fixture")" -le 4096 || preflight_fail fixture-bound
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --lib -- -D warnings >"$log" 2>&1; then
+            failed rust-lib-clippy
+          fi
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib awakening_scene_room::tests::exclusive_scene_content_scope_and_indices -- --exact >"$log" 2>&1; then
+            failed rust-scope
+          fi
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$log" || failed rust-scope-marker
+          if ! EXCLUSIVE_SCENE_SOURCE_JSON="$fixture" cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib awakening_scene_room::tests::exclusive_scene_content_exact_source_bodies -- --ignored --exact --nocapture >"$log" 2>&1; then
+            failed rust-source-content
+          fi
+          grep -Fx 'NATIVE_EXCLUSIVE_SCENE_CONTENT_PASS rooms=4 comparisons=9 static_only=true no_entry=true' "$log" || failed rust-source-marker
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$log" || failed rust-source-result
