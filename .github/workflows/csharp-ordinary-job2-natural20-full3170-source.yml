@@ -160,7 +160,7 @@ jobs:
           abf06410c9613802664f4ee8b87ec746cfe04e1b QuestObjectives.cs
           87065e5867906eb12d6e4a7b93bafabe7e0fb6f0 LevelStory.Pvf.cs
           BLOBS
-          test "$(git rev-parse HEAD:tools/csharp-natural20-full3170-source/Oracle.csproj)" = 46835dcec2dd134964b6d712375aeb9a40cf4421
+          test "$(git rev-parse HEAD:tools/csharp-natural20-full3170-source/Oracle.csproj)" = 235956ee1db5c4e8ae0a0680748c5c48480ec488
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
           test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
@@ -185,7 +185,21 @@ jobs:
           test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
           test "$(git -C .story3170-tested rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
-          test "$(find tools/csharp-natural-3145-preflight -maxdepth 1 -name '*.cs' ! -name Program.cs -type f | wc -l)" -eq 12
+          # Count the exact linked historical helper sources, not unrelated newer sibling test files.
+          oracle='tools/csharp-natural20-full3170-source/Oracle.csproj'
+          test "$(grep -Fc '<Compile Include=' "$oracle")" -eq 12
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled10100Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3147Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3148Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Observation.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Controlled3149Story.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/ControlledNameDecoration.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3145HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural3146SceneEntry.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/Natural4873HandIn.cs" />' "$oracle")" -eq 1
+          test "$(grep -Fxc '    <Compile Include="../csharp-natural-3145-preflight/PrivateQuestIsolation.cs" />' "$oracle")" -eq 1
           test "$(git rev-parse HEAD:tools/csharp-natural20-full3170-source/Program.cs)" = 88de83b5608d5d70a9897fc3e98705b97cb7d151
           git diff --check
       - name: Full build and actual original ordinary natural 3170 scene
