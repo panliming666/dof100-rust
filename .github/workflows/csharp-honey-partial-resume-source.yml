@@ -1,7 +1,7 @@
 name: Original A042 natural HoneyTime partial online/offline resume
 on:
   push:
-    branches: ['draft/prd-a042-honey-partial-resume-source-20261230']
+    branches: ['hold/prd-a042-honey-partial-resume-source-20261230']
     paths:
       - 'tools/csharp-honey-partial-resume-oracle/**'
       - '.github/workflows/csharp-honey-partial-resume-source.yml'
@@ -126,7 +126,8 @@ jobs:
           export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
           echo "::add-mask::$CN100_MYSQL_CONNECTION"
           if ! dotnet run --project tools/csharp-honey-partial-resume-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" > "$private_dir/source.log" 2>&1; then
-            grep -Ex 'CSHARP_A042_PARTIAL_RESUME_STAGE:(closed-auth|closed-entry|operator-enable|first-segment|offline|fresh-partial-auth|fresh-partial-entry|second-segment|operator-close)' "$private_dir/source.log" | tail -8 || true
+            grep -Ex 'CSHARP_A042_PARTIAL_RESUME_STAGE:(closed-auth|closed-entry|operator-enable|first-segment|offline|offline-capture|offline-conserved|fresh-partial-auth|fresh-partial-entry|second-segment|operator-close)' "$private_dir/source.log" | tail -8 || true
+            grep -Ex 'CSHARP_A042_OFFLINE_BOOL owner=[01] mono=[01] wall=[01]|CSHARP_A042_OFFLINE_PHYSICAL revision=[01] globals=[01] accounts=[01] characters=[01] documents=[01]' "$private_dir/source.log" | tail -2 || true
             grep -oE 'error CS[0-9]{4}|Program.cs:[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
             echo 'Original A042 partial resume failed (private log withheld)'
             exit 1

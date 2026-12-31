@@ -205,8 +205,21 @@ try{
         Console.WriteLine("CSHARP_A042_PARTIAL_RESUME_STAGE:offline");
         long offlineMono=Environment.TickCount64,offlineWall=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await Task.Delay(20000);
-        Need(online.Count==0&&Environment.TickCount64-offlineMono>=20000&&DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-offlineWall>=20000,"real offline");
-        Same(retired,Capture());
+        bool offlineOwner=online.Count==0;
+        bool offlineMonotonic=Environment.TickCount64-offlineMono>=20000;
+        bool offlineWallElapsed=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-offlineWall>=20000;
+        Console.WriteLine($"CSHARP_A042_OFFLINE_BOOL owner={Convert.ToInt32(offlineOwner)} mono={Convert.ToInt32(offlineMonotonic)} wall={Convert.ToInt32(offlineWallElapsed)}");
+        Need(offlineOwner&&offlineMonotonic&&offlineWallElapsed,"real offline");
+        Console.WriteLine("CSHARP_A042_PARTIAL_RESUME_STAGE:offline-capture");
+        var offlineImage=Capture();
+        bool sameWorldRevision=JsonNode.DeepEquals(retired["Revision"],offlineImage["Revision"]);
+        bool sameGlobals=JsonNode.DeepEquals(retired["Globals"],offlineImage["Globals"]);
+        bool sameAccounts=JsonNode.DeepEquals(retired["Accounts"],offlineImage["Accounts"]);
+        bool sameCharacters=JsonNode.DeepEquals(retired["Characters"],offlineImage["Characters"]);
+        bool sameDocuments=JsonNode.DeepEquals(retired["Documents"],offlineImage["Documents"]);
+        Console.WriteLine($"CSHARP_A042_OFFLINE_PHYSICAL revision={Convert.ToInt32(sameWorldRevision)} globals={Convert.ToInt32(sameGlobals)} accounts={Convert.ToInt32(sameAccounts)} characters={Convert.ToInt32(sameCharacters)} documents={Convert.ToInt32(sameDocuments)}");
+        Same(retired,offlineImage);
+        Console.WriteLine("CSHARP_A042_PARTIAL_RESUME_STAGE:offline-conserved");
         long resumeMono=Environment.TickCount64,resumeWall=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         long Budget()=>Math.Min(Environment.TickCount64-resumeMono,DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()-resumeWall);
         using(var fresh=await Authenticate("fresh-partial-auth")){
