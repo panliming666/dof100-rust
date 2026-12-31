@@ -1,7 +1,7 @@
 name: Native isolated CAP migration aggregate
 on:
   push:
-    branches: ['hold/cap-stage-migration-audit-native']
+    branches: ['cap-stage-migration-audit-native']
     paths:
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
