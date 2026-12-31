@@ -2,7 +2,7 @@ name: CSharp ordinary natural level8 growth prerequisite
 
 on:
   push:
-    branches: ['prd-natural-job9-growth-prerequisite-source-20261231']
+    branches: ['hold/prd-natural-job9-growth-prerequisite-source-20261231']
     paths:
       - 'tools/csharp-natural-job9-growth-prerequisite-source/**'
       - '.github/workflows/csharp-natural-job9-growth-prerequisite-source.yml'
