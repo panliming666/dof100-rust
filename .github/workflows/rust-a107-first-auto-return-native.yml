@@ -1,7 +1,7 @@
 name: Native isolated own first natural automatic airship return
 on:
   push:
-    branches: ['draft/prd-a107-native-auto-return']
+    branches: ['hold/prd-a107-native-auto-return-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_airship_first_fleet.rs'
