@@ -364,3 +364,6 @@ pub mod myth_light_fd72;
 
 pub mod awakening_ticket;
 pub mod growth_equip_ticket;
+
+pub mod ordinary_stage_projection;
+pub mod stage_cap_account_view;
