@@ -1,0 +1,180 @@
+name: CSharp F042 ordinary map6 manual card post-publication
+
+on:
+  push:
+    branches: ['hold/prd-f042-ordinary-map6-source-20261231']
+    paths:
+      - 'tools/csharp-f042-ordinary-map6-source/**'
+      - '.github/workflows/csharp-f042-ordinary-map6-source.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: f042-ordinary-map6-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  f042-ordinary-map6-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Compile the exact source fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/Program.cs)" = 2f22d0709d9894bc63f0a502f89f7f0dd89e9b10
+          test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/NaturalMap6CardPublication.cs)" = 63f1a96bf97daa091000e1e5f113d2ec5a135935
+          # Actual original #827: run52979190289/job164033871493, one genuine map6 round Lv6 to Lv9.
+          test "$(git rev-parse HEAD:tools/csharp-natural-job9-growth-prerequisite-source/Program.cs)" = a9b9cb3515ddd9501ddbfa585950246fbc20507a
+          test "$(git rev-parse HEAD:tools/csharp-natural-job9-growth-prerequisite-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:.github/workflows/csharp-natural-job9-growth-prerequisite-source.yml)" = da7b5f0b260c67ebc39f0f84dc2c77d08e7727c3
+          # Actual original #823: run52976670108/job164025511703, first genuine normal map6 and reselect.
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-source/Program.cs)" = a3f9193b5f2a598cfacbcf762ee41a59ae211905
+          test "$(git rev-parse HEAD:.github/workflows/csharp-natural-3145-map6-source.yml)" = 68cb4547b66f194409c90c102c0dbaaca8993d1c
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Natural3145EarnedCoat.cs)" = 56a0dad32be82a08ba750b8d4cac9f9273201639
+          test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git rev-parse HEAD:tools/csharp-main-bag-move-oracle/OrdinaryWearFixture.cs)" = 227716adf920b07a99b5cc2d72dd058eb5d2f0fa
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Adventure.cs')" = f4602c3235c095c9bfbf403729af6dbd4a286306
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Arad.cs')" = 96c9e0ae5405c8b5a98ca21570238711bb83ff84
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Arad.cs')" = a1e75fb7f14035a07b6191bb4791ac8dab9461d3
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Adventure.cs')" = 9bc57eae9132814e32496e8cdc7f33689de53f0b
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.cs')" = f1c046820fa2636ff7b05fd3f35d3ff942b53bd5
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Pvf.cs')" = 8fb2ec324676efcee74a6452eba0d940ac06eb2c
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Gear.Pvf.cs')" = b0b4c689b38460e768adb9a44ebd6d61e4f9a50a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureRules.cs')" = a77864b8ce95659759b058b833e16c32ec586e88
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.cs')" = de4cea8fa043b27da61222537c6a95024a78d05a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.StoryEntry.cs')" = 2a2623ccf906c41b6c0c780b45a59b19658df356
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/StoryEntry.Pvf.cs')" = df76fc0d9c82dff7f16a06a0737f209ff1eca3b2
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/Packets.cs')" = dc9d839474025f6e1ba04986c0215c1ce7ea3185
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/DungeonRewards.cs')" = b15aaaeee8fc787d101646d43cafb6f6c8e6a5b6
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.DungeonRewards.cs')" = 86bc5317593c081ce3f77badf4e37f8ecf48e7e0
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.RubyTransition.cs')" = b4631c8591bbc8e6cb34d9a064dd14b5c520c192
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.OrdinaryParty.cs')" = 09a4bfd8a720e29d84db6d45b0d6c10237a33e11
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.StorySettlement.cs')" = e6d43ae1b26e020cb5b0e312c74bdda2bc0ca4b4
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureChallenges.cs')" = 118321e3da55402c7cbf10a419cae9db6460ea29
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureChallenges.Pvf.cs')" = f78e8c2eacd7e884808f3bdbf6a767449da03c70
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.ChallengeEvents.cs')" = c42ca9aac98eda36959d472df3f41f56c43da3d8
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/BattlePassLedger.cs')" = deb45cc0c50c6e8ff811ece60b62cc2666ee8e8c
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.AutomaticCards.cs')" = 9e1a61fee03572fe1111353fe679c2215c3c4fe2
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Bag.cs')" = b4ca7e527c8e0766fa1117c7499dab8945ea894f
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.TalismanBoxes.cs')" = 9c14de9117d8d45ec25cec44deb78736e4cf057d
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/EquipmentMetadata.cs')" = 8e7b6bd04b4fb751b7eb116276b9d17953d064cc
+          dotnet build tools/csharp-f042-ordinary-map6-source/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+      - name: Actual original ordinary map6 manual free card and retained post-publication
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          evidence=$(mktemp -d "$RUNNER_TEMP/f042-ordinary-map6.XXXXXXXX")
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-f042-ordinary-map6-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          db_password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          owner="natural_$(openssl rand -hex 4)"
+          login_secret="$(openssl rand -hex 24)"
+          mac="$(openssl rand -hex 6)"
+          for value in "$root_password" "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            printf 'F042_ORDINARY_MAP6_RUN phase=%s exit=%d\n' "$phase" "$status"
+            if [[ -z "$cid" ]]; then
+              cid="$(docker inspect --format '{{.Id}}' "$label" 2>/dev/null || true)"
+            fi
+            if [[ -n "$cid" ]]; then
+              if [[ "$cid" =~ ^[0-9a-f]{64}$ && "$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$cid /$label $label" ]]; then
+                docker rm -fv "$cid" >/dev/null 2>&1 || status=1
+              else
+                status=1
+              fi
+            fi
+            rm -rf -- "$evidence" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          echo "::add-mask::$source_db"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
+            for database in "$source_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >"$evidence/sql.log" 2>&1
+          docker exec -e MYSQL_PWD="$db_password" "$cid" mysql -u "$db_user" "$source_db" -e 'SELECT 1;' >"$evidence/user-check.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+          export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+          export NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source-summary.json"
+          phase=source-f042-ordinary-map6
+          source_status=0
+          dotnet tools/csharp-f042-ordinary-map6-source/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --f042-ordinary-job9-map6-manual-source >"$evidence/source.log" 2>&1 || source_status=$?
+          marker='CSHARP_F042_ORDINARY_MAP6_POST_PUBLICATION_PASS actual-map6=1 real-manual-layout=1 real-manual-free-card=1 viewer-post-publication=1 duplicate-zero=1 return-reselect-retained=1 pre-ack-ordering-observed=false full-f042=false no-acceleration=true'
+          grep -Ex "CSHARP_NATURAL_MAP6_GROWTH_FAIL phase=[a-z0-9-]{1,80}|$marker" "$evidence/source.log" || true
+          test "$source_status" = 0
+          test "$(grep -Fxc "$marker" "$evidence/source.log")" = 1
+          python3 - "$NATURAL_PREFLIGHT_SOURCE_JSON" <<'PY_CHECK'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              v=json.load(f)
+          flags={"ReachedNatural8","ActualManualLayout","ActualManualFreeCard","ActualViewerPostPublication","ActualDuplicateNoWrite","SameOwnerReselect","NoAcceleration","NoAcceptedQuest"}
+          nums={"CompletedRounds","PriorLevel","ActualFinalLevel","ExperienceDelta"}
+          assert set(v)==flags|nums|{"SourceCommit","RustCommit","StopReason","PreAckOrderingObserved","FullF042Proved"}
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert all(v[k] is True for k in flags)
+          assert v["PreAckOrderingObserved"] is False and v["FullF042Proved"] is False
+          assert all(type(v[k]) is int for k in nums)
+          assert v["CompletedRounds"]==1 and 5<=v["PriorLevel"]<=v["ActualFinalLevel"] and v["ActualFinalLevel"]>=8
+          assert v["ExperienceDelta"]>0 and v["StopReason"]=="level-observed"
+          PY_CHECK
