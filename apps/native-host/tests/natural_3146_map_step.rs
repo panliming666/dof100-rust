@@ -9,7 +9,9 @@ fn actual_3146_map_step_after_toby(
     clock: &SystemHostClock,
     source: &Value,
 ) {
+    println!("NATURAL_3146_MAP_DIAG stage=prefix-begin");
     actual_toby_after_pending(client, sql, clock, source);
+    println!("NATURAL_3146_MAP_DIAG stage=prefix-pass");
     let summary = &source["MapStep"];
     assert!(
         summary["Rooms"] == 5
@@ -20,6 +22,7 @@ fn actual_3146_map_step_after_toby(
             && summary["NoParentComplete"] == true
             && summary["NoSettlementPublish"] == true
     );
+    println!("NATURAL_3146_MAP_DIAG stage=summary-pass");
     let source_wear = summary["WearChangedByEnemy"].as_array().unwrap();
     let source_global = summary["GlobalKeysChangedByEnemy"].as_array().unwrap();
     assert_eq!(source_wear.len(), 34);
@@ -42,6 +45,10 @@ fn actual_3146_map_step_after_toby(
             expected.push((format!("toby-combat-load-{}", index + 2), 37, true));
         }
     }
+    println!(
+        "NATURAL_3146_MAP_DIAG stage=source-cases expected-count=44 actual-count={}",
+        cases.len()
+    );
     assert_eq!(cases.len(), 44);
     assert_eq!(cases.len(), expected.len());
     let original = story_role(&snapshot(sql));
@@ -64,26 +71,47 @@ fn actual_3146_map_step_after_toby(
             .cloned()
             .collect::<Vec<_>>()
     };
-    for (step, (label, opcode, zero)) in cases.iter().zip(expected) {
+    for (index, (step, (label, opcode, zero))) in cases.iter().zip(expected).enumerate() {
+        let case = index + 1;
+        let kind = if label.starts_with("toby-combat-kill-") {
+            "kill"
+        } else if label.starts_with("toby-combat-repeat-") {
+            "repeat"
+        } else if label.starts_with("toby-combat-door-") {
+            "door"
+        } else {
+            "load"
+        };
+        println!("NATURAL_3146_MAP_DIAG case={case} kind={kind} stage=begin");
         assert!(step["Name"] == label && step["Opcode"] == opcode && step["Zero"] == zero);
         let before = snapshot(sql);
         let old = story_role(&before);
         let now = (clock.unix_millis().unwrap() / 1000) as i64;
         let before_view = progress(&before, now);
         assert!(old.id == id && old.account_id == own);
+        println!("NATURAL_3146_MAP_DIAG case={case} stage=before-projection");
         story_projection(&before_view, &step["Before"], true);
         let body = decode(&step["Body"]);
         let frames = client.exchange(opcode, &body);
+        let signals = hand_in_signals(&frames);
+        println!(
+            "NATURAL_3146_MAP_DIAG case={case} stage=signals expected-count={} actual-count={}",
+            step["Signals"].as_array().map_or(0, Vec::len),
+            signals.len()
+        );
         assert!(
-            step["Signals"] == json!(hand_in_signals(&frames)),
+            step["Signals"] == json!(signals),
             "actual source combat notice order"
         );
+        println!("NATURAL_3146_MAP_DIAG case={case} stage=map-view");
         verify_map(&frames, step);
         let after = snapshot(sql);
         let row = story_role(&after);
         let after_view = progress(&after, (clock.unix_millis().unwrap() / 1000) as i64);
         assert!(row.id == id && row.account_id == own);
+        println!("NATURAL_3146_MAP_DIAG case={case} stage=after-projection");
         story_projection(&after_view, &step["After"], true);
+        println!("NATURAL_3146_MAP_DIAG case={case} stage=archive-assets");
         archive.check_native(&row.state().unwrap());
         for key in ["Gold", "Cera", "Fatigue", "Inventory", "Equipment"] {
             assert!(
@@ -111,8 +139,16 @@ fn actual_3146_map_step_after_toby(
                     .iter()
                     .any(|f| f.len() > 16 && f[0] == 0 && op(f) == 37)
             );
+            println!("NATURAL_3146_MAP_DIAG case={case} stage=wear-view");
             let native_wear = story_wear(&old, &row, first, limits) > 0;
             let source_wear = source_wear[kills].as_bool().unwrap();
+            println!(
+                "NATURAL_3146_MAP_DIAG case={case} stage=commit-delta expected-count={} actual-count={}",
+                step["AfterRevision"].as_i64().unwrap()
+                    - step["BeforeRevision"].as_i64().unwrap()
+                    - (if source_wear { 1 } else { 0 }),
+                delta(&before, &after, "Revision") - (if native_wear { 1 } else { 0 })
+            );
             assert!(
                 delta(&before, &after, "Revision") - (if native_wear { 1 } else { 0 })
                     == step["AfterRevision"].as_i64().unwrap()
@@ -120,10 +156,13 @@ fn actual_3146_map_step_after_toby(
                         - (if source_wear { 1 } else { 0 }),
                 "exact deterministic commit boundaries excluding independent genuine random wear"
             );
-            assert_eq!(
-                json!(changed_globals(&before, &after)),
-                source_global[kills]
+            let global_keys = changed_globals(&before, &after);
+            println!(
+                "NATURAL_3146_MAP_DIAG case={case} stage=global-change expected-count={} actual-count={}",
+                source_global[kills].as_array().map_or(0, Vec::len),
+                global_keys.len()
             );
+            assert_eq!(json!(global_keys), source_global[kills]);
             assert!(delta(&before_view, &after_view, "Exp") > 0);
             first = false;
             kills += 1;
@@ -134,6 +173,7 @@ fn actual_3146_map_step_after_toby(
                 .collect();
             clears += notices.iter().filter(|&&o| o == 31).count();
             if kills == 34 {
+                println!("NATURAL_3146_MAP_DIAG case={case} stage=terminal-order");
                 let done = notices.iter().position(|&o| o == 342).unwrap();
                 let available = notices.iter().position(|&o| o == 21).unwrap();
                 let active = notices.iter().position(|&o| o == 561).unwrap();
@@ -158,6 +198,7 @@ fn actual_3146_map_step_after_toby(
                 assert!(state["completed_quests"] == json!([3145, 4873, 3157]));
             }
         } else {
+            println!("NATURAL_3146_MAP_DIAG case={case} stage=zero-write");
             assert!(zero && before == after && step["AfterRevision"] == step["BeforeRevision"]);
             if label.starts_with("toby-combat-repeat-") {
                 repeats += 1;
@@ -181,7 +222,9 @@ fn actual_3146_map_step_after_toby(
                 );
             }
         }
+        println!("NATURAL_3146_MAP_DIAG case={case} stage=case-pass");
     }
+    println!("NATURAL_3146_MAP_DIAG stage=terminal-counts expected-count=34 actual-count={kills}");
     let final_row = story_role(&snapshot(sql));
     let final_state = final_row.state().unwrap();
     assert!(kills == 34 && clears == 1 && completed == 1 && repeats == 2);
@@ -196,9 +239,45 @@ fn actual_3146_map_step_after_toby(
 #[test]
 #[ignore = "actual fixed source and native same genuine current 3146 visit only"]
 fn actual_source_natural_3146_map_step() {
-    run_precondition_with_pin(
-        false,
-        Some(actual_3146_map_step_after_toby),
-        "fd72e69992bcdf9cf46257469944832420df8a28",
-    );
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|info| {
+        if let Some(loc) = info.location() {
+            let file = if loc.file().ends_with("natural_3146_map_step.rs") {
+                "map-step"
+            } else if loc.file().ends_with("natural_3146_toby.rs") {
+                "toby"
+            } else if loc.file().ends_with("natural_3146_entry.rs") {
+                "entry"
+            } else if loc.file().ends_with("natural_3145_hand_in.rs") {
+                "hand-in"
+            } else if loc.file().ends_with("natural_3145_story.rs") {
+                "story"
+            } else if loc.file().ends_with("natural_3145_precondition.rs") {
+                "precondition"
+            } else if loc.file().ends_with("story3145_ground.rs") {
+                "ground-helper"
+            } else if loc.file().ends_with("private_quest_isolation.rs") {
+                "isolation-helper"
+            } else {
+                "other"
+            };
+            eprintln!(
+                "NATURAL_3146_MAP_DIAG_PANIC file={file} line={}",
+                loc.line()
+            );
+        } else {
+            eprintln!("NATURAL_3146_MAP_DIAG_PANIC file=unknown line=0");
+        }
+    }));
+    let result = std::panic::catch_unwind(|| {
+        run_precondition_with_pin(
+            false,
+            Some(actual_3146_map_step_after_toby),
+            "fd72e69992bcdf9cf46257469944832420df8a28",
+        )
+    });
+    std::panic::set_hook(previous);
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
 }
