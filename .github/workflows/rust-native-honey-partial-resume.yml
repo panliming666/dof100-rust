@@ -1,7 +1,7 @@
 name: Native A042 genuine partial HoneyTime online/offline resume
 on:
   push:
-    branches: ['draft/prd-a042-honey-partial-resume-native-20261231']
+    branches: ['hold/prd-a042-honey-partial-native-20261230']
     paths:
       - 'apps/native-host/src/honey_first_claim.rs'
       - 'apps/native-host/src/game_honey_first.rs'
