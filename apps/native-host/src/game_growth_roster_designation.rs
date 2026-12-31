@@ -117,7 +117,7 @@ fn own_roster_row<'a>(session: &'a Session, account: &str) -> Option<&'a Charact
         || row.account_id != account
         || row.id == 0
         || row.slot != 0
-        || row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(row)
         || row.job != 2
     {
         return None;
@@ -1129,6 +1129,18 @@ fn current_plan(
     )
 }
 
+fn publish_prior_zero_reply(
+    writer: &mut SharedWriter,
+    success: bool,
+    initial_level: u16,
+) -> io::Result<()> {
+    for packet in crate::growth_roster_designation::reply_for_initial_level(success, initial_level)
+    {
+        send(writer, packet.class, packet.opcode, &packet.body)?;
+    }
+    Ok(())
+}
+
 fn publish_reply(writer: &mut SharedWriter, success: bool) -> io::Result<()> {
     for packet in reply(success) {
         send(writer, packet.class, packet.opcode, &packet.body)?;
@@ -1161,8 +1173,11 @@ pub(super) fn try_request(
         match services.store.commit_growth_roster_existing_zero(opaque) {
             Ok(RosterWriteOutcome::Committed(known)) => {
                 if known.current() {
-                    publish_reply(writer, true)?;
-                    state.welcome_receipt = Some(known);
+                    let initial_level = u16::from(known.saved().view.row.level);
+                    publish_prior_zero_reply(writer, true, initial_level)?;
+                    if initial_level == 1 {
+                        state.welcome_receipt = Some(known);
+                    }
                 }
             }
             Ok(RosterWriteOutcome::DefiniteRollback) => publish_reply(writer, false)?,
