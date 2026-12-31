@@ -1,7 +1,7 @@
 name: Native isolated CAP initial86 stored ceiling restriction
 on:
   push:
-    branches: ['cap-stage-initial86-ceiling-native']
+    branches: ['hold/cap-stage-initial86-ceiling-native']
     paths:
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
