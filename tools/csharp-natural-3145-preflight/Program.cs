@@ -14,7 +14,8 @@ const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
 bool journeyGold=args.Length==2&&args[1]=="--a008-natural-journey-gold-source";
 bool accelerationLevelReward=args.Length==2&&args[1]=="--ordinary-job2-acceleration-first-level-reward-source";
-bool natural20Map10=args.Length==2&&args[1]=="--ordinary-job2-natural20-map10-source";
+bool natural20Story3170=args.Length==2&&args[1]=="--ordinary-job2-natural20-story3170-source";
+bool natural20Map10=natural20Story3170||args.Length==2&&args[1]=="--ordinary-job2-natural20-map10-source";
 bool natural20Past=natural20Map10||args.Length==2&&args[1]=="--ordinary-job2-natural20-past-source";
 bool accelerationFourth=natural20Past||args.Length==2&&args[1]=="--ordinary-job2-acceleration-fourth-clear-source";
 bool accelerationThird=accelerationFourth||args.Length==2&&args[1]=="--ordinary-job2-acceleration-third-clear-source";
@@ -638,6 +639,99 @@ try
 // Insert only after actual natural 9503 and actual OrdinaryPastNatural20 success.
 // Existing fixture supplies Need, Capture, Role, Current, account, game,
 // NativeClient, Opcode/Has/Reply. No persistent or runtime fields assigned.
+// Source-only next ordinary quest, after actual complete map10 in the same current actor.
+long story3170RestBefore=0,story3170RestAfter=0;
+Physical Verify3170RestLeave(Physical prior,long startedBefore,long startedAfter,long exitBefore,long exitAfter)
+{
+    var saved=Capture();
+    var old=Role(prior)??throw new InvalidDataException();var row=Role(saved)??throw new InvalidDataException();
+    int remaining=CharStore.RestSeconds(old),after=CharStore.RestSeconds(row);
+    Need(remaining>0&&after>0&&startedBefore<=startedAfter&&startedAfter<=exitBefore&&exitBefore<=exitAfter&&exitAfter-startedBefore<30000);
+    // Real source TownRest.Current is ceil remaining milliseconds.
+    // The actual reset and unregister operations occur inside observed
+    // monotonic intervals; no clock substitution or synthetic duration.
+    int lower=Math.Max(0,remaining-(int)((exitAfter-startedBefore)/1000));
+    int upper=Math.Max(0,remaining-(int)((exitBefore-startedAfter)/1000));
+    Need(after>=lower&&after<=upper);
+    var expected=JsonNode.Parse(old.StateJson)!.AsObject();expected["town_rest_seconds"]=after;
+    Need(saved.Revision==prior.Revision+(remaining==after?0:1)&&saved.Globals==prior.Globals&&saved.Accounts.SequenceEqual(prior.Accounts)&&saved.Documents.SequenceEqual(prior.Documents)&&saved.Characters.Length==1&&
+         JsonNode.DeepEquals(JsonSerializer.SerializeToNode(old with{StateJson=expected.ToJsonString()}),JsonSerializer.SerializeToNode(row)));
+    if(remaining==after)Same(prior,saved);
+    return saved;
+}
+async Task<Physical> Ordinary3170AfterMap10(NativeClient peer,Physical before)
+{
+    const uint quest=3170,dungeon=13,map=57912;
+    phase="natural20-3170-eligible";
+    Same(before,Capture());
+    var row=Role(before)??throw new InvalidDataException();
+    var actor=Current(before)??throw new InvalidDataException();
+    Need(row.Id==actual.Id&&row.AccountId==account&&row.Job==2&&CharStore.GetGrowType(row)==1&&row.Level>=20&&
+         CharStore.GetCompletedQuests(row).Contains(3169u)&&CharStore.GetCompletedQuests(row).Contains(3167u)&&
+         !CharStore.GetCompletedQuests(row).Contains(quest)&&CharStore.GetAcceptedQuests(row).Count==0&&
+         actor.Phase=="Town"&&actor.Town==40&&actor.Area==7&&actor.SpecialRunKind==0&&actor.PartyId==0&&
+         actor.BackpackInitSent&&!actor.EntryQuestSyncPending&&CharStore.GetFatigue(row)==143&&
+         PastQuests.CanAcceptKnownQuest(row,quest)&&QuestCatalog.CharacterEligible(row,quest)&&QuestCatalog.CanAccept(row,quest,game.Activities));
+    var layout=SirocoQuestChain.ForQuest(quest);
+    Need(layout!=null&&layout.Dungeon==dungeon&&layout.First==map&&layout.Boss==57918&&layout.Target==57918&&
+         layout.Rooms.Select(q=>q.Id).SequenceEqual(new uint[]{57912,57913,57914,57915,57916,57917,57918}));
+    phase="natural20-3170-accept";
+    byte[] request=new byte[4];request[0]=31;BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(2),(ushort)quest);
+    var accepted=await peer.Exchange(31,request);
+    Need(Reply(accepted,31)&&Has(accepted,561)&&Has(accepted,342)&&Has(accepted,21));
+    var acceptedPhysical=Capture();var acceptedRow=Role(acceptedPhysical)??throw new InvalidDataException();
+    var expectedState=JsonNode.Parse(row.StateJson)!.AsObject();expectedState["accepted_quests"]=new JsonArray(JsonValue.Create(quest));
+    var expectedRow=row with{StateJson=expectedState.ToJsonString()};
+    Need(acceptedPhysical.Revision==before.Revision+1&&acceptedPhysical.Globals==before.Globals&&acceptedPhysical.Accounts.SequenceEqual(before.Accounts)&&
+         acceptedPhysical.Documents.SequenceEqual(before.Documents)&&acceptedPhysical.Characters.Length==1&&
+         JsonNode.DeepEquals(JsonSerializer.SerializeToNode(expectedRow),JsonSerializer.SerializeToNode(acceptedRow))&&
+         CharStore.GetAcceptedQuests(acceptedRow).SequenceEqual(new[]{quest})&&SirocoQuestChain.ForDungeon(dungeon,CharStore.GetAcceptedQuests(acceptedRow),acceptedRow)?.Quest==quest);
+    var repeat=await peer.Exchange(31,request);Need(Reply(repeat,31));Same(acceptedPhysical,Capture());
+    phase="natural20-3170-select";
+    var select=await peer.Exchange(15,[]);Need(Reply(select,15)&&Has(select,27));phase="natural20-3170-select-physical";Same(acceptedPhysical,Capture());
+    phase="natural20-3170-enter-exchange";
+    byte[] entry=new byte[5];BinaryPrimitives.WriteUInt32LittleEndian(entry,dungeon);
+    var entered=await peer.Exchange(16,entry);var enteredPhysical=Capture();var enteredRow=Role(enteredPhysical)??throw new InvalidDataException();actor=Current(enteredPhysical)??throw new InvalidDataException();
+    phase="natural20-3170-enter-ack";Need(Reply(entered,16)&&Has(entered,29));
+    phase="natural20-3170-enter-map";Need(actor.Phase=="DungeonSelect"&&actor.DungeonId==dungeon&&actor.MapId==map);
+    phase="natural20-3170-enter-route";Need(actor.SirocoChainQuest==quest&&actor.ActiveDungeonRoute?.Quest==quest&&actor.SpecialRunKind==0&&actor.Kills==0&&actor.DungeonEnteredAt!=default);
+    var paidState=JsonNode.Parse(acceptedRow.StateJson)!.AsObject();paidState["fatigue"]=142;var paidRow=acceptedRow with{StateJson=paidState.ToJsonString()};
+    phase="natural20-3170-enter-physical";Need(enteredPhysical.Revision==acceptedPhysical.Revision+1&&enteredPhysical.Globals==acceptedPhysical.Globals&&enteredPhysical.Accounts.SequenceEqual(acceptedPhysical.Accounts)&&enteredPhysical.Documents.SequenceEqual(acceptedPhysical.Documents)&&enteredPhysical.Characters.Length==1);
+    phase="natural20-3170-enter-role";Need(JsonNode.DeepEquals(JsonSerializer.SerializeToNode(paidRow),JsonSerializer.SerializeToNode(enteredRow)));
+    phase="natural20-3170-enter-panel";var room=entered.Single(f=>Key(f,0,29));byte[] panel=room[15]==1?Wire.ZlibDecompress(room[16..]):room[16..];
+    Need(panel.Length==111&&panel[0]==3&&panel[1]==1&&panel[13]==1&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(14))==map&&panel[18]==4&&panel.AsSpan(107).SequenceEqual(new byte[]{0,0,0,255}));
+    // ExtendedRooms applies the later explicit room override over the gzip
+    // catalog: APC440 is a visible friendly placement, never a hostile actor.
+    phase="natural20-3170-enter-actors";
+    uint[] expectedIds=[402,403,404,440],expectedCodes=[77,65488,77,2012],expectedPlacement=[0,1,2,0],expectedTeams=[100,0,100,0];
+    byte[] types=[0,0,0,5],friends=[0,1,0,1];
+    var original=Packets.BaseRoomMonsters(map);
+    Need(original.Length==4&&original.Where(m=>!Packets.IsExtendedFriend(map,m.Item1)).Select(m=>(uint)m.Item1).SequenceEqual(new uint[]{402,404}));
+    for(int i=0;i<4;i++){
+        int off=19+22*i;
+        Need(BinaryPrimitives.ReadUInt16LittleEndian(panel.AsSpan(off))==0&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(off+2))==expectedPlacement[i]&&
+             BinaryPrimitives.ReadUInt16LittleEndian(panel.AsSpan(off+6))==expectedIds[i]&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(off+8))==expectedCodes[i]&&
+             panel[off+12]==22&&panel[off+13]==types[i]&&panel[off+14]==0&&panel[off+15]==0&&panel[off+16]==255&&
+             BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(off+17))==expectedTeams[i]&&panel[off+21]==friends[i]);
+    }
+    phase="natural20-3170-enter-load";var loaded=await peer.Exchange(37,[]);actor=Current(Capture())??throw new InvalidDataException();
+    Need(Reply(loaded,37)&&Has(loaded,30)&&actor.Phase=="Dungeon"&&actor.MapId==map&&actor.ActiveDungeonRoute?.Quest==quest&&actor.Kills==0&&!actor.SettlementStarted&&!actor.SettlementPublished);
+    phase="natural20-3170-enter-load-physical";Same(enteredPhysical,Capture());
+    phase="natural20-3170-retreat";
+    Need(CharStore.RestSeconds(enteredRow)==0&&!CharStore.PcRestProtected(enteredRow,DateTimeOffset.UtcNow));
+    story3170RestBefore=Environment.TickCount64;
+    var returned=await peer.Exchange(42,[]);story3170RestAfter=Environment.TickCount64;
+    var retreated=Capture();actor=Current(retreated)??throw new InvalidDataException();
+    Need(Reply(returned,42)&&Has(returned,23)&&!Has(returned,34)&&!Has(returned,35)&&actor.Phase=="Town"&&actor.Town==40&&actor.Area==7&&
+        actor.MapId==map&&actor.DungeonId==dungeon&&actor.SirocoChainQuest==quest&&actor.ActiveDungeonRoute?.Quest==quest&&actor.Kills==0&&!actor.SettlementStarted&&!actor.SettlementPublished);
+    phase="natural20-3170-retreat-rest";
+    var retreatedRow=Role(retreated)??throw new InvalidDataException();
+    var restState=JsonNode.Parse(enteredRow.StateJson)!.AsObject();restState["town_rest_seconds"]=600;
+    Need(CharStore.RestSeconds(retreatedRow)==600&&retreated.Revision==enteredPhysical.Revision+1&&retreated.Globals==enteredPhysical.Globals&&retreated.Accounts.SequenceEqual(enteredPhysical.Accounts)&&retreated.Documents.SequenceEqual(enteredPhysical.Documents)&&retreated.Characters.Length==1&&
+         JsonNode.DeepEquals(JsonSerializer.SerializeToNode(enteredRow with{StateJson=restState.ToJsonString()}),JsonSerializer.SerializeToNode(retreatedRow)));
+    return retreated;
+}
+
 async Task<Physical> OrdinaryMap10AfterPast(NativeClient peer,Physical past)
 {
     void ExactPhysical(Physical a,Physical b)=>Need(a.Revision==b.Revision&&a.Globals==b.Globals&&a.Accounts.SequenceEqual(b.Accounts)&&a.Characters.SequenceEqual(b.Characters)&&a.Documents.SequenceEqual(b.Documents));
@@ -1175,7 +1269,21 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
             if(natural20Past){terminalPhysical=await OrdinaryPastNatural20(fxFresh,terminalPhysical);Need(Day()==accDay&&Environment.TickCount64-accMono<240000);}
             Configure(false);
              if(natural20Map10){terminalPhysical=await OrdinaryMap10AfterPast(fxFresh,terminalPhysical);Need(Day()==accDay&&Environment.TickCount64-accMono<480000);}
-             await Exit(fxFresh);Same(terminalPhysical,Capture());
+             if(natural20Story3170){terminalPhysical=await Ordinary3170AfterMap10(fxFresh,terminalPhysical);Need(Day()==accDay&&Environment.TickCount64-accMono<480000);}
+             if(natural20Story3170){long closingBefore=Environment.TickCount64;await Exit(fxFresh);terminalPhysical=Verify3170RestLeave(terminalPhysical,story3170RestBefore,story3170RestAfter,closingBefore,Environment.TickCount64);}
+             else{await Exit(fxFresh);Same(terminalPhysical,Capture());}
+        }
+        if(natural20Story3170){
+            phase="natural20-3170-fresh";
+            using(var storyFresh=new NativeClient()){
+                long freshStartBefore=Environment.TickCount64;
+                await ConnectNormal(storyFresh);Same(terminalPhysical,Capture());var frames=await storyFresh.Exchange(4,[0,0]);Need(Reply(frames,4));Same(terminalPhysical,Capture());await Ready(storyFresh);
+                long freshStartAfter=Environment.TickCount64;
+                var row=Role(terminalPhysical)??throw new InvalidDataException();Need(row.Id==actual.Id&&row.AccountId==account&&row.Level>=20&&CharStore.GetAcceptedQuests(row).SequenceEqual(new uint[]{3170})&&!CharStore.GetCompletedQuests(row).Contains(3170u)&&CharStore.GetCompletedQuests(row).Contains(3169u)&&TownResume.Read(row) is {Town:40,Area:7}&&CharStore.GetFatigue(row)==142&&Day()==accDay);
+                long freshExitBefore=Environment.TickCount64;await Exit(storyFresh);terminalPhysical=Verify3170RestLeave(terminalPhysical,freshStartBefore,freshStartAfter,freshExitBefore,Environment.TickCount64);
+            }
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,ActualNatural20=true,ActualMap10=true,ActualQuest3170Accept=true,DuplicateAcceptNoWrite=true,ActualDungeon=13,ActualFirstMap=57912,ActualFirstActors=4,ActualFirstHostiles=2,FinalFatigue=142,ActualLoad=true,ActualRetreat=true,ActualRest600=true,ActualRestLeaveBounded=true,FreshRetained=true,NoQuestCompletion=true,NoSettlement=true,NoExtraReward=true}));
+            Console.WriteLine("CSHARP_ORDINARY_JOB2_NATURAL20_STORY3170_PASS natural-level20=1 actual-map10=1 quest3170-accepted=1 duplicate-no-write=1 dungeon=13 first-map=57912 actors=4 hostiles=2 fatigue=142 load=1 retreat=1 rest600=1 rest-leave-bounded=1 fresh-retained=1 no-quest-completion=true no-settlement=true no-extra-reward=true");return;
         }
         if(natural20Map10){
             phase="natural20-map10-fresh";
@@ -1566,7 +1674,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((natural20Map10?"CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_FAIL phase=":natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((natural20Story3170?"CSHARP_ORDINARY_JOB2_NATURAL20_STORY3170_FAIL phase=":natural20Map10?"CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_FAIL phase=":natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
