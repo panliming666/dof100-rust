@@ -4029,10 +4029,10 @@
   "extension_spec": "PRD_STAGE_86_100.md",
   "current_execution_assignment": {
     "updated": "2026-12-31 22:58 Asia/Shanghai",
-    "original_actual_scope_evidence": 318,
+    "original_actual_scope_evidence": 319,
     "original_p0_total": 201,
-    "original_p0_actual": 164,
-    "original_p0_missing_actual": 37,
+    "original_p0_actual": 165,
+    "original_p0_missing_actual": 36,
     "external_original_p0_missing_actual": [
       "D-037",
       "D-038",
@@ -4041,15 +4041,16 @@
       "D-041",
       "D-042"
     ],
-    "current_team_original_p0_missing_actual": 31,
+    "current_team_original_p0_missing_actual": 30,
     "external_extension_items": [
       "CAP-RAID-01",
       "CAP-RAID-02"
     ],
     "implementation_confirmation": "user-confirmed 86/90 raid implementation; independent full-flow acceptance pending; component or user reports do not count as actual evidence",
     "priority_scope": "non-raid P0 only; no new P1 items for now",
-    "original_p0_component_missing_actual": 17,
+    "original_p0_component_missing_actual": 16,
     "original_p0_open_missing_actual": 20,
-    "latest_component_evidence": "a480389691037add21344e99309bc40b959457eb"
+    "latest_component_evidence": "a480389691037add21344e99309bc40b959457eb",
+    "latest_actual_evidence": "88f2a837712a7c010fd05844744cdd1d27928e81"
   }
 }
