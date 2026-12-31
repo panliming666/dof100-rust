@@ -49,7 +49,8 @@ try
     bool controlled10100=args.Length==2&&args[1]=="--controlled-10100";
     bool nameDecoration=args.Length==2&&args[1]=="--controlled-name-decoration";
     bool nextEntryCompare=args.Length==2&&args[1]=="--story-next-entry-compare";
-    bool earnedCoatCompare=args.Length==2&&args[1]=="--natural-3145-earned-coat-compare";
+    bool earnedCoatFameCompare=args.Length==2&&args[1]=="--natural-3145-earned-coat-fame-compare";
+    bool earnedCoatCompare=earnedCoatFameCompare||args.Length==2&&args[1]=="--natural-3145-earned-coat-compare";
     bool storyHandInCompare=earnedCoatCompare||privateQuestCompare||nextEntryCompare||args.Length==2&&args[1]=="--story-hand-in-compare";
     bool storyReturnObserve=args.Length==2&&args[1]=="--story-return-observe";
     bool storyCompare=storyReturnObserve||storyHandInCompare||args.Length==2&&args[1]=="--story-compare";
@@ -154,6 +155,29 @@ try
     // source entry ticks and its sampled card remain local to this run.
     var handInFacts=new List<object>();
     var coatReplies=new List<object>();
+    var coatFame=new List<object>();
+    void ObserveCoatFame(Physical physical,bool equipped){
+        // Read only a real selected role that the prior ordinary flow earned.
+        // No score, inventory, level, or stage qualification is written.
+        var row=Role(physical)??throw new InvalidOperationException();
+        var current=Current(physical)??throw new InvalidOperationException();
+        Need(current.Selected?.Id==row.Id&&current.Account==row.AccountId&&current.Phase=="Town"&&
+             row.Job==9&&row.Level>=5&&CharStore.GetGrowType(row)==0);
+        (int Slot,uint Item)[] known=[(11,101010912),(12,400180181),(13,equipped?400080187u:400080184u),
+            (14,400230179),(15,400130181),(16,400280186)];
+        Need(CharStore.GetEquipment(row).OrderBy(x=>x.EquipSlot).SequenceEqual(known)&&
+            CharStore.GetCraftState(row).Count==0&&CharStore.GetChangeAbility(row).Count==0&&
+            CharStore.GetWornAvatars(row).Count==0&&PetInventory.Read(row).Count==0&&
+            CharStore.GetWornTalismans(row).Count==0&&CharStore.GetTalismanItems(row).Count==0&&
+            JadeInventory.Read(row).Count==0);
+        var collect=store.CollectBoxes(row)??throw new InvalidOperationException();
+        Need(collect.Items.Count==0&&collect.Current.Fame==0);
+        int equipment=AradRoster.GrowthFame(row,out bool equipmentMissing);
+        int total=store.EquippedFame(row,out bool missing);
+        Need(!equipmentMissing&&!missing&&equipment==(equipped?38:16)&&total==equipment&&
+            total<9500&&total<10600&&JsonSerializer.Serialize(physical)==JsonSerializer.Serialize(Capture()));
+        coatFame.Add(new{Equipped=equipped,Equipment=equipment,Collection=collect.Current.Fame,Total=total,Missing=missing,NoWrite=true});
+    }
     object HandInPhysical(Physical physical){
         var row=Role(physical)??throw new InvalidOperationException();
         var state=JsonNode.Parse(row.StateJson)!.AsObject();
@@ -245,6 +269,7 @@ try
         bool settlementDiagnostic=storyOnly&&name=="story-settlement";
         if(settlementDiagnostic)phase="story-settlement-before-capture";
         var now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();var before=Capture();
+        if(earnedCoatFameCompare&&name=="earned-coat-current-move"){phase="earned-coat-fame-before";ObserveCoatFame(before,false);phase=name;}
         bool compareHandIn=CompareHandInStep(name);
         bool compareNextEntry=CompareNextEntryStep(name);
         object? handInBefore=compareHandIn||compareNextEntry?HandInPhysical(before):null;
@@ -269,6 +294,7 @@ try
         }
         if(settlementDiagnostic)phase="story-settlement-after-capture";
         var after=Capture();
+        if(earnedCoatFameCompare&&name=="earned-coat-current-move"){phase="earned-coat-fame-after";ObserveCoatFame(after,true);phase=name;}
         if(zero)Need(JsonSerializer.Serialize(before)==JsonSerializer.Serialize(after));
         if(compareHandIn)handInFacts.Add(new{Name=name,Before=handInBefore,After=HandInPhysical(after)});
         if(compareNextEntry){
@@ -1214,7 +1240,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                         Need(handInStart==92&&coatStart==106&&storyReadiness.Count==46&&handInFacts.Count==14&&coatReplies.Count==2);
                         // Same-run private ordinary prior and actual current coat evidence;
                         // no account credential, raw full world, or external artifact.
-                        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                        var privateReceipt=new{
                             SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
                             InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
                             StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
@@ -1224,12 +1250,19 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                                 .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
                             HandIn=handIn,HandInCaseCount=14,HandInCases=cases.Skip(handInStart).Take(14),HandInFacts=handInFacts,
                             ArchivePreserved=true,EarnedCoat=coat,CoatCases=cases.Skip(coatStart),CoatReplies=coatReplies
-                        }));
+                        };
+                        if(earnedCoatFameCompare){
+                            Need(coatFame.Count==2);
+                            var outputNode=JsonSerializer.SerializeToNode(privateReceipt)!.AsObject();
+                            outputNode["CoatFame"]=JsonSerializer.SerializeToNode(coatFame);
+                            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(outputNode));
+                        }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(privateReceipt));
                     }else File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                         SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Actual3145=true,ActualEarnedCoat=400080187,
                         MinimumLevel=5,ActualLevel=coat.Level,PhysicalSwap=1,ReplayZero=1,Reselect=1,NoFixtureGrant=true
                     }));
                     Console.WriteLine("CSHARP_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 replay_zero=1 reselect=1");
+                    if(earnedCoatFameCompare)Console.WriteLine("CSHARP_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0");
                     return;
                 }
                 if(nextEntrySource){

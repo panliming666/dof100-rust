@@ -71,13 +71,13 @@ jobs:
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Pvf.cs')" = 8fb2ec324676efcee74a6452eba0d940ac06eb2c
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Gear.Pvf.cs')" = b0b4c689b38460e768adb9a44ebd6d61e4f9a50a
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureRules.cs')" = a77864b8ce95659759b058b833e16c32ec586e88
-          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Program.cs)" = 5e22f40159c81d281a4b849b16bae1f0157ea927
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Program.cs)" = 1a0493bb9d27f16c26671b025c6b05f91cec8dd9
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
           test "$(git rev-parse HEAD:apps/native-host/src/ordinary_gear_wear.rs)" = 1f0f19dc81d94adfa4bc6ec88c26b475ae1dfe35
           test "$(git rev-parse HEAD:apps/native-host/src/story3145_combat.rs)" = 9369596d18bcaa0501df805428f0787a81ee01b5
           test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 1da6379540ce68f2851efde6d3d994d890addaa4
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_precondition.rs)" = c74e22448f73654fd25f9c947aaee113d3ed9cad
-          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_earned_coat.rs)" = c358c34cc3ff4c7976b94cdeef6166f3fda78412
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_earned_coat.rs)" = 42ab1c8f70dc2b77ab7b809be8012d4be2c13d0e
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_story.rs)" = 623bb78f9555d7a167ff03e468d0673bbe334544
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_hand_in.rs)" = 8fdb465b679fbcd7bd7540382fbca343f2f5607f
           test "$(git rev-parse HEAD:apps/native-host/tests/support/story3145_ground.rs)" = 143c5999709d6bf2944e041e1a973a50e8b75dcd
