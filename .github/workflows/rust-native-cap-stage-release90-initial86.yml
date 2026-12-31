@@ -1,7 +1,7 @@
 name: Native isolated CAP release90 realm initial86 stored ceiling
 on:
   push:
-    branches: ['prd-cap-stage-release90-initial86-native']
+    branches: ['hold/cap-stage-release90-initial86-native']
     paths:
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
       - '.github/workflows/rust-native-cap-stage-release90-initial86.yml'
