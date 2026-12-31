@@ -612,3 +612,6 @@ pub mod native_stage_set_plan;
 pub mod native_stage_starter_product_spec;
 pub mod stage_cap_progression;
 pub mod stage_launch_policy;
+
+/// Pure observed waiting-lobby layout; no admission, network, or live room lifecycle.
+pub mod native_free_duel_lobby;
