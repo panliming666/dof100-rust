@@ -1,0 +1,248 @@
+name: Native O010 generated local empty MySQL restore source parity
+on:
+  push:
+    branches: ['hold/prd-o010-generated-empty-restore-native-20261230']
+    paths:
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/backup.rs'
+      - 'apps/native-host/src/store/backup/restore_generated.rs'
+      - 'apps/native-host/tests/native_generated_empty_restore.rs'
+      - '.github/workflows/rust-native-generated-empty-restore.yml'
+permissions:
+  contents: read
+concurrency:
+  group: o010-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  O010_PRIOR_HONEY_SOURCE_HEAD: 6ec85afa1a6a8d7743d3f5851f71146dae68810b
+  O010_PRIOR_HONEY_SOURCE_RUN: '52909417360'
+  O010_PRIOR_HONEY_SOURCE_JOB: '163802988384'
+  O010_SOURCE_ACTUAL_HEAD: 0ae6d516b624bfc250b9b3c4f88345ba01737851
+  O010_SOURCE_ACTUAL_RUN: '52917955721'
+  O010_SOURCE_ACTUAL_JOB: '163830946453'
+jobs:
+  native-o010-generated-empty-restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 6ec85afa1a6a8d7743d3f5851f71146dae68810b
+          path: .a042-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-honey-partial-resume-oracle/Program.cs
+            tools/csharp-honey-partial-resume-oracle/Oracle.csproj
+            .github/workflows/csharp-honey-partial-resume-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 0ae6d516b624bfc250b9b3c4f88345ba01737851
+          path: .o010-source-proof
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-o010-empty-restore-oracle/Program.cs
+            tools/csharp-o010-empty-restore-oracle/Oracle.csproj
+            .github/workflows/csharp-o010-empty-restore-source.yml
+          sparse-checkout-cone-mode: false
+      - name: Verify native head and run only exact affected preflight (no timer)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$O010_PRIOR_HONEY_SOURCE_HEAD" = 6ec85afa1a6a8d7743d3f5851f71146dae68810b
+          test "$O010_PRIOR_HONEY_SOURCE_RUN" = 52909417360
+          test "$O010_PRIOR_HONEY_SOURCE_JOB" = 163802988384
+          test "$(git -C .a042-source-proof rev-parse HEAD)" = "$O010_PRIOR_HONEY_SOURCE_HEAD"
+          test "$(git -C .a042-source-proof rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Program.cs)" = 9084668e6adf641104d7b44d72430caccfb1aaeb
+          test "$(git -C .a042-source-proof rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a042-source-proof rev-parse HEAD:.github/workflows/csharp-honey-partial-resume-source.yml)" = 6111922cf442c4d6bb2265088308b97e7873d706
+          test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Program.cs)" = 9084668e6adf641104d7b44d72430caccfb1aaeb
+          test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-honey-partial-resume-source.yml)" = 425515472632235192413a81fc3ad36f61a7fc8b
+          test "$O010_SOURCE_ACTUAL_HEAD" = 0ae6d516b624bfc250b9b3c4f88345ba01737851
+          test "$O010_SOURCE_ACTUAL_RUN" = 52917955721
+          test "$O010_SOURCE_ACTUAL_JOB" = 163830946453
+          test "$(git -C .o010-source-proof rev-parse HEAD)" = "$O010_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .o010-source-proof rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Program.cs)" = 50c46a98c8cd6203bfd789f0a1bb2440af807d37
+          test "$(git -C .o010-source-proof rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .o010-source-proof rev-parse HEAD:.github/workflows/csharp-o010-empty-restore-source.yml)" = 3fcf64daa40f728d9a7d4a7f6e2ace58b1e1ad97
+          test "$(git rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Program.cs)" = 50c46a98c8cd6203bfd789f0a1bb2440af807d37
+          test "$(git rev-parse HEAD:tools/csharp-o010-empty-restore-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-o010-empty-restore-source.yml)" = 782f79e1accf13ce7a30775602b83f5744b5165c
+          # Existing actual O008 #532 and O009 exact inspector (not rerun).
+          test "$(git rev-parse HEAD:tools/inspect-backup.py)" = 2b0dd7582d24682eac68f26162f14b3a3a574d2f
+          test "$(git rev-parse HEAD:apps/native-host/tests/native_private_backup.rs)" = e68d6c5ea81ea971034c775ca1575768c41d9c4e
+          test "$(git rev-parse HEAD:.github/workflows/rust-native-private-backup.yml)" = 110ba975f9b3e28a67c1da383ab9673d47d6fcf4
+          test "$(git rev-parse HEAD:.github/workflows/rust-native-honey-partial-resume.yml)" = adcd8d0dc4b24585eb927ab0b3db8dac7ea973c9
+          test "$(git rev-parse HEAD:apps/native-host/tests/honey_partial_resume_tcp.rs)" = 15b5193f4163048513626cf65b731c5123f0f06e
+          test "$(git rev-parse HEAD:apps/native-host/src/main.rs)" = d73614319991795c184c04cf6c3fae26c97fd53f
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 4bb70c747ba80dbb57ebc71fcf289a995a4dffdc
+          test "$(git rev-parse HEAD:apps/native-host/src/store/backup.rs)" = 1c4d806db64e5140dab45af20c38992eebcd2fef
+          test "$(git rev-parse HEAD:apps/native-host/src/store/backup/restore_generated.rs)" = 2e24cd0f905f9dc83b054ed6c292f19acf47c370
+          test "$(git rev-parse HEAD:apps/native-host/tests/native_generated_empty_restore.rs)" = e912734124f03874181d426c1650e417144eb998
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/o010-preflight-XXXXXX")"
+          trap 'rm -rf -- "$private"' EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1 ||
+             ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/main.rs apps/native-host/src/store.rs apps/native-host/src/store/backup.rs apps/native-host/src/store/backup/restore_generated.rs apps/native-host/tests/native_generated_empty_restore.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --bin dof100-native-host --test native_generated_empty_restore --test native_private_backup --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -hoE 'error\[E[0-9]{4}\]|(main|store|backup|restore_generated|native_generated_empty_restore)\.rs:[0-9]{1,5}' "$private/fmt.log" "$private/clippy.log" 2>/dev/null | sort -u | head -8 || true
+            echo 'phase=o010-restoration-strict pass=0 fail=1'; exit 1
+          fi
+          run_unit() {
+            local full="$1"
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$full" -- --exact --test-threads=1 > "$private/unit.log" 2>&1; then
+              grep -oE 'error\[E[0-9]{4}\]|restore_generated\.rs:[0-9]{1,5}' "$private/unit.log" | sort -u | head -8 || true
+              echo 'phase=o010-pure pass=0 fail=1'; exit 1
+            fi
+            grep -Fxq "test $full ... ok" "$private/unit.log"
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/unit.log"
+          }
+          run_unit store::backup::restore_generated::tests::exact_generated_scope_and_stored_timestamp_only
+          # Run only the exact real fixture name constructor, which also
+          # compiles this single native integration target before the timer.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test native_generated_empty_restore --locked --offline native_o010_empty_restore_fixture_name_preflight -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|native_generated_empty_restore\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=o010-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test native_o010_empty_restore_fixture_name_preflight ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'O010_PREFLIGHT_PASS exact_pure=1 real_name_constructor=1 no_sql=true'
+      - name: Actual native generated source backup and separate empty target restore CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Real service-day boundary China 06:00 = UTC 22:00. No injected day
+          # or clock; conservative ten-minute guard before SQL and actual run.
+          natural_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=natural-window pass=0 fail=1'; return 1
+            fi
+          }
+          natural_window
+          label="o010-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/o010-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          target_user="audit_$(openssl rand -hex 6)"
+          target_password="$(openssl rand -hex 24)"
+          [[ "$db_user" != "$target_user" && "$password" != "$target_password" ]]
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export O010_NATIVE_DATABASE="dnf100_o010_native_source_$suffix"
+          export O010_NATIVE_TARGET="dnf100_o010_native_target_$suffix" O010_NATIVE_TARGET_USER="$target_user" O010_NATIVE_TARGET_PASSWORD="$target_password"
+          export O010_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export O010_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export O010_NATIVE_MAC="$(openssl rand -hex 6)"
+          export O010_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$O010_NATIVE_DATABASE" "$O010_NATIVE_OWNER" "$O010_NATIVE_PASSWORD" "$O010_NATIVE_MAC" "$O010_NATIVE_TARGET" "$target_user" "$target_password"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$O010_NATIVE_DATABASE" "$O010_NATIVE_DATABASE" "$db_user"
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$target_user" "$target_password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$O010_NATIVE_TARGET" "$O010_NATIVE_TARGET" "$target_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$O010_NATIVE_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          docker exec -e "MYSQL_PWD=$target_password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$target_user" --database="$O010_NATIVE_TARGET" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Exact historical original #766 already passed. No source rerun/import.
+          # The native fixture independently earns each interval using the host clock.
+          natural_window
+          # This held workflow may be activated only by the separately approved
+          # explicit one-shot root ref transition after lawful live integration.
+          export O010_EMPTY_RESTORE_APPROVED=approved
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test native_generated_empty_restore --locked --offline actual_native_generated_empty_restore -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(native_generated_empty_restore|restore_generated|backup|main|store)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            grep -Ex 'NATIVE_O010_STAGE:(source-backup|fresh-target|restore-once|nonempty-refusal)' "$native_private/native.log" | tail -4 || true
+            echo 'Native own generated empty restore failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_O010_EMPTY_RESTORE_PASS actual_source_role=1 actual_document=1 native_backup_cli=1 source_inspector=1 restore_cli=1 fresh_target=1 wrong_target_path_owner_refusal=3 exact_physical_restore=1 world_revision_plus1=1 nonempty_refusal_unchanged=1 source_unchanged=1 private_archive_removed=1'
+          grep -Eq "^(test actual_native_generated_empty_restore \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD O010_NATIVE_OWNER O010_NATIVE_PASSWORD O010_NATIVE_MAC O010_NATIVE_TARGET_PASSWORD target_password password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="o010-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
