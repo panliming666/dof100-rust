@@ -1,0 +1,248 @@
+name: Native isolated own naturally earned Journey first daily reward
+on:
+  push:
+    branches: ['prd-a077-native-journey-first-daily']
+    paths:
+      - 'apps/native-host/tests/journey_first_earned_daily_tcp.rs'
+      - '.github/workflows/rust-a077-journey-first-daily.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a077-journey-first-daily-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A077_JOURNEY_SOURCE_HEAD: ac929c72a881d61c50c99ded3fee50188ea91637
+  A077_JOURNEY_SOURCE_RUN: '52966415873'
+  A077_JOURNEY_SOURCE_JOB: '163991485885'
+jobs:
+  native-journey-first-login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - name: Verify fixed original source and actual prior Journey first login evidence without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          6c20de6cfa80e6bca2febf264dcea8cfbbabe050 Activities03/ActivityControl.Calendar03.cs
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          b159cfb8229fd2e84416b2a69fd7067981e6f128 GameServer.DanjinJourney.cs
+          f0a80fb826fe5aec1430cbc94528601a166f4dfb GameServer.JourneyWindow.cs
+          96a24100ca31f03ab50c61917bb3c57e827c16a3 DanjinJourney.Pvf.cs
+          6734a2745272ca3eab8dfb10981c3b448235a040 GameServer.FestivalTime.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          d18534efa38d89ebe7ca805b22ef761b6bd084eb GameServer.FestivalReceipts.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          b37a3cf3d66c6dd4010b708a6ddad915bc7b5031 Activities03/GameServer.RewardMail03.cs
+          7715ab19c48b2afd09674552670b3743920fe76e GameServer.Mailbox.cs
+          BLOBS
+          # Original actual A077_JOURNEY source #820 / run52966415873 / job163991485885.
+          # Exact source-only tested head ac929c72a881d61c50c99ded3fee50188ea91637.
+          test "$(git rev-parse 'HEAD:tools/csharp-journey-first-login-source-oracle/Program.cs')" = 9d993c50f958ac6f4afd726e1b2cc6854de60392
+          test "$(git rev-parse 'HEAD:tools/csharp-journey-first-login-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse 'HEAD:.github/workflows/csharp-journey-first-login-source.yml')" = ad768e4723c7a7565c90aa16d5d47b572eea4572
+          test "$(git rev-parse 'HEAD:tools/csharp-a077-natural-first-daily-source-oracle/Program.cs')" = b3b335cbfdec1de3d49313e45fdf85095c2ec524
+          test "$(git rev-parse 'HEAD:tools/csharp-a077-natural-first-daily-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse 'HEAD:.github/workflows/csharp-a077-natural-first-daily-source.yml')" = d9f0675842dc3cca9009ed28b6b1c680f84f7681
+          # This workflow tests native only; no source rerun or state import.
+          git diff --check
+      - name: Exact changed-file native format, strict, Journey fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a077-journey-daily-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A077_JOURNEY locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/tests/journey_first_earned_daily_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A077_JOURNEY changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --test journey_first_earned_daily_tcp --locked --offline --message-format=json -- -D warnings >"$private/strict.log" 2>&1; then
+            python3 - "$private/strict.log" 2>/dev/null <<'PY' || echo 'A077_STRICT_CLASS=parser-failed'
+          import json
+          import re
+          import subprocess
+          import sys
+
+          allowed_paths = set(subprocess.check_output(["git", "ls-files", "-z"]).decode("utf-8").split("\0"))
+          allowed_name = re.compile(r"^(?:apps/native-host|crates/[a-z0-9_-]+)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\.(?:rs|toml)$")
+          allowed_code = re.compile(r"^(?:E[0-9]{4}|clippy::[a-z0-9_]{1,64}|dead_code|unused_[a-z0-9_]{1,48}|unexpected_cfgs|deprecated|unreachable_code|unknown_lints)$")
+          targets = {
+              "journey_first_earned_daily_tcp": "a077-test",
+              "dof100_native_host": "native-host-lib",
+              "dof100_domain": "domain-lib",
+              "dof100_content_reference": "reference-lib",
+          }
+          observations = set()
+          reasons = set()
+          checks = {
+              "resource-disk": ("no space left on device", "disk quota exceeded"),
+              "resource-killed": ("signal: 9", "sigkill", "out of memory", "oom-kill"),
+              "dependency-build": ("failed to run custom build command", "failed to build archive", "failed to compile"),
+              "cargo-config": ("failed to parse manifest", "lock file needs to be updated", "no matching package named"),
+              "toolchain": ("toolchain is not installed", "failed to invoke rustc", "could not execute process"),
+              "link": ("linking with", "linker command failed"),
+          }
+          with open(sys.argv[1], "rt", encoding="utf-8", errors="replace") as stream:
+              for line in stream:
+                  try:
+                      event = json.loads(line)
+                  except (ValueError, TypeError):
+                      lowered = line.lower()
+                      for label, needles in checks.items():
+                          if any(needle in lowered for needle in needles):
+                              reasons.add(label)
+                      continue
+                  if not isinstance(event, dict) or event.get("reason") != "compiler-message":
+                      continue
+                  msg = event.get("message") or {}
+                  if msg.get("level") != "error":
+                      continue
+                  target = targets.get((event.get("target") or {}).get("name"), "other-compile-target")
+                  code = (msg.get("code") or {}).get("code")
+                  if not isinstance(code, str) or not allowed_code.fullmatch(code):
+                      code = "none-or-other"
+                  bounded = set()
+                  for span in msg.get("spans") or []:
+                      path, lineno = span.get("file_name"), span.get("line_start")
+                      if (span.get("is_primary") and isinstance(path, str) and path in allowed_paths
+                              and allowed_name.fullmatch(path) and type(lineno) is int and 0 < lineno <= 100000):
+                          bounded.add((path, lineno))
+                  if not bounded:
+                      bounded.add(("unlisted-or-no-span", 0))
+                  for path, lineno in bounded:
+                      if len(observations) < 8:
+                          observations.add((target, code, path, lineno))
+          if observations:
+              reasons.add("compiler-diagnostic")
+          for reason in sorted(reasons or {"unclassified"}):
+              print("A077_STRICT_CLASS=" + reason)
+          for target, code, path, lineno in sorted(observations):
+              print(f"A077_STRICT_DIAGNOSTIC target={target} code={code} path={path} line={lineno}")
+          PY
+            echo 'A077_JOURNEY targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          target=native_journey_first_earned_daily_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_first_earned_daily_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A077_JOURNEY exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A077_JOURNEY actual fixture name pass=1'
+      - name: Actual native owned Journey first natural login and fresh readback, one disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a077-journey-first-daily-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/journey-first-daily-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A077_JOURNEY_DATABASE="dnf100_a077_journey_$suffix" A077_JOURNEY_OWNER="fixture_$(openssl rand -hex 6)" A077_JOURNEY_PASSWORD="$(openssl rand -hex 24)" A077_JOURNEY_MAC="$(openssl rand -hex 6)" A077_JOURNEY_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A077_JOURNEY_DATABASE" "$A077_JOURNEY_OWNER" "$A077_JOURNEY_PASSWORD" "$A077_JOURNEY_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A077_JOURNEY_DATABASE" "$A077_JOURNEY_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A077_JOURNEY_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          target=actual_native_own_journey_first_earned_daily
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test journey_first_earned_daily_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(journey_first_earned_daily_tcp|journey|journey_schedule)\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            grep -Ex '(test actual_native_own_journey_first_earned_daily \.\.\. )?NATIVE_A077_JOURNEY_STAGE:(closed-auth|first-active-pulse|repeat|fresh-active-auth|unearned|earned|claim-repeat|retention)' "$private/native.log" | tail -8 || true
+            echo 'A077_JOURNEY actual own Journey first login failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A077_NATURAL_FIRST_DAILY_PASS real_auth=3 natural_login_one=1 unearned_reject=1 earned=1 mail_one=1 repeat_reward_zero=1 actual_time_only=1 fresh_retention=1 no_attachment_claim=1'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a077-journey-first-daily-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A077_JOURNEY exact isolated cleanup failed'
+            exit 1
+          fi
