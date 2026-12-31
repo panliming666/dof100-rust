@@ -498,16 +498,25 @@ fn actual_stage_initial86_fresh_role_private() {
 #[test]
 #[ignore = "generated isolated private DB; existing registration/ordinary role creation only"]
 fn actual_stage_initial86_shared_account_roles_private() {
-    shared_account_roles_fixture(false);
+    shared_account_roles_fixture(false, false);
 }
 
 #[test]
 #[ignore = "generated isolated private DB; stored-role offline codec only, without game selection"]
 fn actual_stage_initial86_stored_roles_codec_private() {
-    shared_account_roles_fixture(true);
+    shared_account_roles_fixture(true, false);
 }
 
-fn shared_account_roles_fixture(observe_codec: bool) {
+#[test]
+#[ignore = "generated isolated private DB; transaction-local stored stage audit only"]
+fn actual_stage_initial86_locked_record_audit_private() {
+    shared_account_roles_fixture(false, true);
+}
+
+#[path = "stage_initial_role_audit.rs"]
+mod stage_initial_role_audit;
+
+fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
     use dof100_domain::native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     };
@@ -533,6 +542,7 @@ fn shared_account_roles_fixture(observe_codec: bool) {
     const REALM86: &str = r#"{"schema_version":1,"rule_version":1,"release_highest":86}"#;
     let config = parse_local_launch_config(Some(STAGED86)).unwrap();
     assert!(config.require_live_startup_ready().is_err());
+    let audit_config = config.clone();
     let (store, mut sql) = new_schema(&database, &user, &sql_password);
     let empty = capture(&mut sql);
     assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
@@ -697,7 +707,75 @@ fn shared_account_roles_fixture(observe_codec: bool) {
         exact_document(&prior, &role.account_id);
     }
     assert!(capture(&mut sql) == prior && exact_roles(&mut sql) == expected_roles);
-    if observe_codec {
+    if audit_locked {
+        use stage_initial_role_audit::audit_initial_stage_record;
+        let observed = capture(&mut sql);
+        let indexed = exact_roles(&mut sql);
+        assert!(observed == prior && indexed == expected_roles);
+        // One generated isolated transaction, only bounded exact reads under
+        // world/role locks. This is a stored-state integrity check, not a
+        // selected or current session witness.
+        let mut tx = sql.start_transaction(TxOpts::default()).unwrap();
+        for row in &indexed {
+            assert_eq!(
+                audit_initial_stage_record(
+                    &mut tx,
+                    &audit_config,
+                    observed.revision,
+                    &row.account_id,
+                    row
+                ),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            audit_initial_stage_record(
+                &mut tx,
+                &audit_config,
+                observed.revision,
+                &owner1,
+                &indexed[2]
+            ),
+            Err(StoreError::RevisionConflict)
+        );
+        assert_eq!(
+            audit_initial_stage_record(
+                &mut tx,
+                &audit_config,
+                observed.revision - 1,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::RevisionConflict)
+        );
+        let wrong_release = parse_local_launch_config(Some(STAGED90)).unwrap();
+        let historical = parse_local_launch_config(None).unwrap();
+        assert_eq!(
+            audit_initial_stage_record(
+                &mut tx,
+                &wrong_release,
+                observed.revision,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::InvalidRecord)
+        );
+        assert_eq!(
+            audit_initial_stage_record(
+                &mut tx,
+                &historical,
+                observed.revision,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::InvalidRecord)
+        );
+        tx.rollback().unwrap();
+        assert!(capture(&mut sql) == observed && exact_roles(&mut sql) == indexed);
+        println!(
+            "NATIVE_CAP_STAGE_LOCKED_RECORD_AUDIT_PASS actual_stored_roles=3 same_owner_initial_doc_verified=2 foreign_owner_initial_doc_verified=1 wrong_owner_rejected=1 stale_world_rejected=1 wrong_release_rejected=1 legacy_reinterpretation_rejected=1 whole_physical_zero_write=true no_game_selection_or_xp=true"
+        );
+    } else if observe_codec {
         use crate::stage_cap_account_view::{View, ViewError, decode_display};
         use dof100_domain::content_stage::ContentStage;
         use dof100_domain::stage_cap_progression::StagePhase;
