@@ -164,6 +164,61 @@ fn diagnose_coat_hero(before: &Value, after: &Value, expected_hero: &Value, now:
     );
 }
 
+// A read of the already-created test database, never an initialization,
+// fixture seed, or secondary gameplay session. The original authenticated
+// test owns the ordinary selected character and has just passed its barrier.
+fn observed_actual_coat_fame(sql: &mut Conn, physical: &Value, expected: i32, source: &Value) {
+    let own = story_role(physical);
+    let required = |key| std::env::var(key).expect("isolated configuration");
+    let database = required("NATURAL_PREFLIGHT_RUST_DATABASE");
+    let user = required("NATURAL_PREFLIGHT_SQL_USER");
+    let password = required("NATURAL_PREFLIGHT_SQL_PASSWORD");
+    assert!(
+        database
+            .strip_prefix("dnf100_natural_rust_")
+            .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+    );
+    assert!(
+        temporary(&user, "cn100_audit_", 12)
+            && temporary(&password, "", 48)
+            && own.account_id == required("NATURAL_PREFLIGHT_OWNER")
+            && temporary(&own.account_id, "natural_", 8)
+    );
+    let store = NativeMysqlStore::open(
+        NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &user,
+            password,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let view = store.account_snapshot(&own.account_id).unwrap();
+    assert_eq!(Some(view.revision), physical["Revision"].as_i64());
+    let actual = dof100_native_host::observe_existing_natural_coat_fame(&view, &own, Some(true))
+        .unwrap()
+        .expect("complete exact real plain fame");
+    assert!(
+        dof100_native_host::observe_existing_natural_coat_fame(&view, &own, None)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        actual.equipment_fame == expected
+            && actual.collection_fame == 0
+            && actual.total_fame == expected
+            && actual.total_fame < 9500
+            && actual.total_fame < 10600
+    );
+    assert!(
+        source
+            == &json!({"Equipped":expected==38,"Equipment":expected,
+        "Collection":0,"Total":expected,"Missing":false,"NoWrite":true})
+    );
+    assert!(snapshot(sql) == *physical);
+}
+
 fn actual_earned_coat(
     client: &mut Client,
     sql: &mut Conn,
@@ -197,6 +252,14 @@ fn actual_earned_coat(
 
     println!("NATIVE_NATURAL_3145_EARNED_COAT_STAGE pre-image");
     let before = snapshot(sql);
+    let fame = source
+        .get("CoatFame")
+        .map(|v| v.as_array().expect("actual original fame evidence"));
+    if let Some(fame) = fame {
+        assert_eq!(fame.len(), 2);
+        println!("NATIVE_CAP_STG02_NATURAL_COAT_FAME_STAGE before");
+        observed_actual_coat_fame(sql, &before, 16, &fame[0]);
+    }
     let own = story_role(&before);
     assert!(own.job == 9 && own.level >= 5 && summary["Level"] == own.level);
     let mut expected = own.state().unwrap();
@@ -358,6 +421,10 @@ fn actual_earned_coat(
     let delta = frames.iter().find(|f| f[0] == 0 && op(f) == 14).unwrap();
     assert!(delta[16..] == source_worn);
     let after = snapshot(sql);
+    if let Some(fame) = fame {
+        println!("NATIVE_CAP_STG02_NATURAL_COAT_FAME_STAGE after");
+        observed_actual_coat_fame(sql, &after, 38, &fame[1]);
+    }
     println!("NATIVE_NATURAL_3145_EARNED_COAT_STAGE physical");
     assert_eq!(
         after["Revision"].as_i64().unwrap() - before["Revision"].as_i64().unwrap(),
@@ -430,6 +497,11 @@ fn actual_earned_coat(
     println!(
         "NATIVE_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 hero_delta=22 replay_zero=1 reselect=1"
     );
+    if fame.is_some() {
+        println!(
+            "NATIVE_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0"
+        );
+    }
 }
 
 #[test]
@@ -438,6 +510,26 @@ fn actual_source_natural_3145_earned_coat() {
     run_precondition_with_pin(
         false,
         Some(actual_earned_coat),
+        "fd72e69992bcdf9cf46257469944832420df8a28",
+    );
+}
+
+fn actual_earned_coat_fame(
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    source: &Value,
+) {
+    assert_eq!(source["CoatFame"].as_array().unwrap().len(), 2);
+    actual_earned_coat(client, sql, clock, source);
+}
+
+#[test]
+#[ignore = "actual fixed source and genuine same-owner read-only equipment fame only"]
+fn actual_source_natural_3145_earned_coat_fame() {
+    run_precondition_with_pin(
+        false,
+        Some(actual_earned_coat_fame),
         "fd72e69992bcdf9cf46257469944832420df8a28",
     );
 }

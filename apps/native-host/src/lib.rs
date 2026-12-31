@@ -368,4 +368,6 @@ pub mod growth_equip_ticket;
 pub mod ordinary_stage_projection;
 pub mod stage_cap_account_view;
 
+mod stage_fame_observation;
+pub use stage_fame_observation::{ExistingNaturalCoatFame, observe_existing_natural_coat_fame};
 pub mod stage_launch_config;

@@ -1,0 +1,196 @@
+name: CAP-STG02 actual natural earned-coat fame observation
+
+on:
+  push:
+    branches: ['hold/prd-cap-stg02-natural-coat-fame']
+    paths:
+      - 'tools/csharp-natural-3145-earned-coat-compare/**'
+      - 'apps/native-host/tests/natural_3145_earned_coat.rs'
+      - 'apps/native-host/tests/natural_3145_precondition.rs'
+      - 'apps/native-host/src/ordinary_gear_wear.rs'
+      - 'apps/native-host/src/stage_fame_observation.rs'
+      - '.github/workflows/rust-native-cap-stg02-natural-coat-fame.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: cap-stg02-natural-coat-fame-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  natural-3145-earned-coat:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /100CN/02-开发源码/精灵的诗歌/src/FreshRoot/
+            /100CN/02-开发源码/MOD管理核心/PVF合并/ModRules.cs
+            /100CN/02-开发源码/RemoteTransport/*.cs
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Compile the exact source and native fixture
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Program.cs)" = d9dedcac72a133215c62a93f34b2a2263f43ccb3
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Natural3145EarnedCoat.cs)" = 56a0dad32be82a08ba750b8d4cac9f9273201639
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Oracle.csproj)" = 26b7a0d6541aa996b81a04b6c400c29034413d57
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git rev-parse HEAD:tools/csharp-main-bag-move-oracle/OrdinaryWearFixture.cs)" = 227716adf920b07a99b5cc2d72dd058eb5d2f0fa
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Adventure.cs')" = f4602c3235c095c9bfbf403729af6dbd4a286306
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.Arad.cs')" = 96c9e0ae5405c8b5a98ca21570238711bb83ff84
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Arad.cs')" = a1e75fb7f14035a07b6191bb4791ac8dab9461d3
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Adventure.cs')" = 9bc57eae9132814e32496e8cdc7f33689de53f0b
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.cs')" = f1c046820fa2636ff7b05fd3f35d3ff942b53bd5
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Pvf.cs')" = 8fb2ec324676efcee74a6452eba0d940ac06eb2c
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AradRoster.Gear.Pvf.cs')" = b0b4c689b38460e768adb9a44ebd6d61e4f9a50a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AdventureRules.cs')" = a77864b8ce95659759b058b833e16c32ec586e88
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Program.cs)" = 1a0493bb9d27f16c26671b025c6b05f91cec8dd9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary_gear_wear.rs)" = 1f0f19dc81d94adfa4bc6ec88c26b475ae1dfe35
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 1da6379540ce68f2851efde6d3d994d890addaa4
+          test "$(git rev-parse HEAD:apps/native-host/src/story3145_combat.rs)" = 9369596d18bcaa0501df805428f0787a81ee01b5
+          test "$(git rev-parse HEAD:apps/native-host/src/lib.rs)" = ae52d15812f2beeb612896c42dbf97f8398c326d
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_precondition.rs)" = c74e22448f73654fd25f9c947aaee113d3ed9cad
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_earned_coat.rs)" = 42ab1c8f70dc2b77ab7b809be8012d4be2c13d0e
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_story.rs)" = 623bb78f9555d7a167ff03e468d0673bbe334544
+          test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_hand_in.rs)" = 8fdb465b679fbcd7bd7540382fbca343f2f5607f
+          test "$(git rev-parse HEAD:apps/native-host/tests/support/story3145_ground.rs)" = 143c5999709d6bf2944e041e1a973a50e8b75dcd
+          test "$(git rev-parse HEAD:apps/native-host/tests/support/private_quest_isolation.rs)" = fbb3d5b979b95df1ad2a3aa20ffeb4a78d7d59c2
+          test "$(git rev-parse HEAD:apps/native-host/src/stage_fame_observation.rs)" = 3cc23551aaa0080d367dc8d09ebcef6714dddb9a
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GrowthDungeons.Fame.cs')" = 36ebed4925cc5aad0b866fc2235907efcc26fb97
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GrowthDungeons.Gear.Pvf.cs')" = 47b9098212979680fb334fc4cf6f14a575bd29cb
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GrowthDungeons.Fame.Pvf.cs')" = d5a6c4688a8d3268d76d6409d340cca042ac0dc4
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GrowthDungeons.WornFame.cs')" = f7730e5efe8b6a33bcfb72c6ae9604e9355febc8
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.CollectBox.cs')" = f0a62a1db8346a0758e1961f923f1cad5d04a767
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CollectBoxCN.Pvf.cs')" = b4bd658fdfeb6ab49d0147802cbaef679db46692
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/AmalgamationCN.cs')" = c6eb895ea550aca6437e58ae443837865b583115
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/RemodelCN.Pvf.cs')" = 8cbb48d2e34ebf348b1f11292a78ea039c17850f
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.Remodel.cs')" = 8fe1ffaa5fd483b94de00e0ff97f607e144cf010
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/PetInventory.cs')" = f21c70b8af9e4de3ce14d55672abb0ebebcb705e
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/CharStore.TalismanBoxes.cs')" = 9c14de9117d8d45ec25cec44deb78736e4cf057d
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/JadeInventory.cs')" = 8b9f14c760071eb4d800fabec222926ff185456d
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt,clippy
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/stage_fame_observation.rs apps/native-host/src/ordinary_gear_wear.rs apps/native-host/tests/natural_3145_precondition.rs apps/native-host/tests/natural_3145_earned_coat.rs
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test natural_3145_earned_coat --locked --offline -- -D warnings
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib ordinary_gear_wear::hero_suffix_scope_tests::earned_coat_exact_early_scope_not_catalog_expansion -- --exact
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib stage_fame_observation::tests::pinned_original_plain_item_power_observation -- --exact
+          dotnet build tools/csharp-natural-3145-earned-coat-compare/Oracle.csproj -p:CSharpSourceRoot="$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot"
+      - name: Actual isolated original and native earned coat exchange and reselect
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          evidence=$(mktemp -d "$RUNNER_TEMP/natural-3145-coat.XXXXXXXX")
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          label="native-natural-coat-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          root_password="$(openssl rand -hex 24)"
+          db_password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          owner="natural_$(openssl rand -hex 4)"
+          login_secret="$(openssl rand -hex 24)"
+          mac="$(openssl rand -hex 6)"
+          for value in "$root_password" "$db_password" "$db_user" "$owner" "$login_secret" "$mac"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          phase=isolated-db
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            printf 'NATURAL_3145_RUN phase=%s exit=%d\n' "$phase" "$status"
+            if [[ -n "$cid" ]]; then
+              if [[ "$cid" =~ ^[0-9a-f]{64}$ && "$(docker inspect --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$cid" 2>/dev/null)" == "$cid /$label $label" ]]; then
+                docker rm -fv "$cid" >/dev/null 2>&1 || status=1
+              else
+                status=1
+              fi
+            fi
+            rm -rf -- "$evidence" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          docker pull "$image" >"$evidence/docker.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$evidence/start.log")"
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          rust_db="dnf100_natural_rust_$suffix"
+          echo "::add-mask::$source_db"
+          echo "::add-mask::$rust_db"
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$db_password"
+            for database in "$source_db" "$rust_db"; do
+              printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$database" "$database" "$db_user"
+            done
+          } | sql >"$evidence/sql.log" 2>&1
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$db_password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$db_password"
+          export NATURAL_PREFLIGHT_OWNER="$owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$login_secret" NATURAL_PREFLIGHT_MAC="$mac"
+          export NATURAL_PREFLIGHT_RUST_DATABASE="$rust_db" NATURAL_PREFLIGHT_SOURCE_JSON="$evidence/source.json"
+          phase=source-earned-coat
+          source_status=0
+          dotnet tools/csharp-natural-3145-earned-coat-compare/bin/Debug/net10.0/CN100.FullFeatureRegression.dll "$NATURAL_PREFLIGHT_SOURCE_JSON" --natural-3145-earned-coat-fame-compare >"$evidence/source.log" 2>&1 || source_status=$?
+          grep -Ex 'CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=[a-z0-9-]{1,80}|CSHARP_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 replay_zero=1 reselect=1' "$evidence/source.log" || true
+          test "$source_status" = 0
+          grep -qxF 'CSHARP_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0' "$evidence/source.log"
+          grep -qxE 'CSHARP_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 replay_zero=1 reselect=1' "$evidence/source.log"
+          python3 - "$NATURAL_PREFLIGHT_SOURCE_JSON" <<'PY_CHECK'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              v=json.load(f)
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert v["InitialAccounts"]==1 and v["InitialCharacters"]==0
+          assert len(v["Cases"])==46 and len(v["StoryCases"])==46 and len(v["HandInCases"])==14
+          assert len(v["HandInFacts"])==14 and len(v["CoatCases"])==4 and len(v["CoatReplies"])==2
+          c=v["EarnedCoat"]
+          assert c["Level"]>=5 and c["Equipped"]==c["ReplayZero"]==c["Reselect"]==1
+          assert v["CoatFame"]==[{"Equipped":False,"Equipment":16,"Collection":0,"Total":16,"Missing":False,"NoWrite":True},{"Equipped":True,"Equipment":38,"Collection":0,"Total":38,"Missing":False,"NoWrite":True}]
+          PY_CHECK
+          phase=native-earned-coat
+          rust_status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3145_earned_coat actual_source_natural_3145_earned_coat_fame -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
+          grep -Ex 'NATIVE_CAP_STG02_NATURAL_COAT_FAME_STAGE (before|after)|NATIVE_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0|(test actual_source_natural_3145_earned_coat_fame \.\.\. )?NATIVE_NATURAL_3145_PREFLIGHT_PHASE (receipt|fixture|session|tutorial-wear|final|continuation)|NATIVE_NATURAL_3145_EARNED_COAT_STAGE (story|hand-in|prior|pre-image|held|sidecars|prior-hero|source-replies|equip|equip-exchanged|equip-ack-success|equip-ack-rejected|equip-ack-other|equip-ack-absent|equip-actor-count|equip-bag-count|equip-worn-count|equip-skill-count|equip-hero-count|equip-hero-profile-count|equip-signals-match|equip-signals-mismatch|hero-observation|hero-revision-zero|hero-revision-one|hero-revision-two|hero-revision-other|hero-expected-sync|hero-other-sync|hero-prior-campaign-other|hero-prior-normalized|hero-prior-not-normalized|hero-observation-unavailable|hero-prior-warm|hero-prior-not-warm|hero-pure-projection|hero-pure-no-projection|equip-ack|equip-worn|physical|physical-other|physical-state|hero|replay|reselect)|NATURAL_3145_PREFLIGHT_CASE [a-z0-9-]{1,80}|NATURAL_3145_PREFLIGHT_CHECK [a-z0-9-]{1,80} (before|signals|map|after|revision|zero|source-wear|native-wear)|NATURAL_3145_STORY_CASE [a-z0-9-]{1,80}|NATURAL_3145_STORY_CHECK [a-z0-9-]{1,80} (signals|reservation|conservation|ground|map|capture|location|projection|ready|receipt)|NATIVE_NATURAL_3145_STORY_PASS rooms=6 kills=28 clear=1 ready=1 settled=1 card=1 reselect=1 drops=[0-9]+ wear=[0-9]+|NATURAL_3145_HAND_IN_CASE [a-z0-9-]{1,80}|NATURAL_3145_HAND_IN_CHECK [a-z0-9-]{1,80} (before|signals|after|conservation|location|revision|zero)|NATIVE_NATURAL_3145_HAND_IN_PASS cases=14 handin=1 duplicate=1 reselect=1 archive=1 next-accepted=1 next-ready=1 next-reselect=1 next-completed=0|NATIVE_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 hero_delta=22 replay_zero=1 reselect=1|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 18 || true
+          test "$rust_status" = 0
+          grep -qxF 'NATIVE_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0' "$evidence/native.log"
+          grep -qxF 'NATIVE_NATURAL_3145_EARNED_COAT_PASS actual_3145=1 earned_coat=1 level_minimum=5 equipped=1 hero_delta=22 replay_zero=1 reselect=1' "$evidence/native.log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$evidence/native.log"
+          echo 'CSHARP_CAP_STG02_NATURAL_COAT_FAME_PASS before=16 after=38 missing=0 read-only=2 threshold-attained=0'
+          phase=complete
