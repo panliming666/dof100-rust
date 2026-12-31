@@ -1,7 +1,7 @@
 name: Native isolated natural Lv20 normal sequential rewards and fresh retention
 on:
   push:
-    branches: ['prd-a022-natural20-returned-reward']
+    branches: ['hold/prd-a022-natural20-returned-reward']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_acceleration9503.rs'
