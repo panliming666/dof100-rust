@@ -1,7 +1,7 @@
 name: Native isolated own first growth welcome
 on:
   push:
-    branches: ['hold/prd-a030-growth-welcome-native-20261230']
+    branches: ['draft/prd-a030-growth-welcome-native-20261230']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_growth_roster_designation.rs'
