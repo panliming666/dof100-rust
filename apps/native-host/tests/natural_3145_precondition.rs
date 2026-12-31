@@ -606,18 +606,25 @@ fn open_actual_isolated_session(fault: bool) -> ActualIsolatedSession {
 }
 
 fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
+    run_precondition_with_pin(fault, story, "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+}
+
+fn run_precondition_with_pin(fault: bool, story: Option<StoryCheck>, source_pin: &str) {
+    println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE receipt");
     let required = |name| std::env::var(name).expect("missing isolated environment");
     let raw = std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap();
     let source: Value = serde_json::from_slice(&raw).expect("actual same-run source evidence");
-    assert!(source["SourceCommit"] == "68d38fbd5e2a26e6cbef6a500325a27299ddac1f");
+    assert!(source["SourceCommit"] == source_pin);
     assert!(source["RustCommit"] == required("RUST_COMMIT"));
     assert!(source["InitialAccounts"] == 1 && source["InitialCharacters"] == 0);
     let cases = source["Cases"]
         .as_array()
         .expect("actual natural source cases");
     assert_eq!(cases.len(), 46);
+    println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE fixture");
     check_fixture(cases);
 
+    println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE session");
     let ActualIsolatedSession {
         mut client,
         mut sql,
@@ -628,6 +635,7 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         address: _address,
     } = open_actual_isolated_session(fault);
     drop(held_store);
+    println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE tutorial-wear");
     let wear_cases = source["TutorialWear"]
         .as_array()
         .expect("actual same-run source tutorial wear");
@@ -812,6 +820,7 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
         }
         checked += 1;
     }
+    println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE final");
     assert!(
         !fault,
         "terminal negative did not reach fixed legitimate final actor"
@@ -827,6 +836,7 @@ fn run_precondition_with(fault: bool, story: Option<StoryCheck>) {
     assert_eq!(wear_index, wear_cases.len());
     assert_eq!(eligible_wear_count, 6);
     if let Some(check_story) = story {
+        println!("NATIVE_NATURAL_3145_PREFLIGHT_PHASE continuation");
         check_story(&mut client, &mut sql, clock.as_ref(), &source);
     }
     drop(client);
