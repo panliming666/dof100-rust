@@ -12,6 +12,13 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
+bool journeyGold=args.Length==2&&args[1]=="--a008-natural-journey-gold-source";
+bool accelerationLevelReward=args.Length==2&&args[1]=="--ordinary-job2-acceleration-first-level-reward-source";
+bool accelerationNext=accelerationLevelReward||args.Length==2&&args[1]=="--ordinary-job2-acceleration-next-clear-source";
+bool accelerationClear=accelerationNext||args.Length==2&&args[1]=="--ordinary-job2-acceleration-clear-source";
+bool accelerationEntry=accelerationClear||args.Length==2&&args[1]=="--ordinary-job2-acceleration-entry-source";
+bool accelerationConfirm=accelerationEntry||args.Length==2&&args[1]=="--ordinary-job2-acceleration-confirm-source";
+bool ordinaryTutorial=journeyGold||accelerationConfirm||args.Length==2&&args[1]=="--ordinary-job2-tutorial-source";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
@@ -47,7 +54,7 @@ try
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=privateQuestIsolation||storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!controlled3150&&!nameDecoration)||Required("SOURCE_COMMIT")!=(controlled3150?Next3150Pin:Pin))throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!controlled3150&&!nameDecoration&&!ordinaryTutorial)||Required("SOURCE_COMMIT")!=((controlled3150||ordinaryTutorial)?Next3150Pin:Pin))throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -236,7 +243,7 @@ try
         bool compareNextEntry=CompareNextEntryStep(name);
         object? handInBefore=compareHandIn||compareNextEntry?HandInPhysical(before):null;
         object? sceneBefore=compareNextEntry?NextEntryPhysical(before):null;
-        bool tutorialKill=op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
+        bool tutorialKill=!ordinaryTutorial&&op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
         bool eligible=false;
         if(tutorialKill){
             var owner=Current(before)??throw new InvalidOperationException();
@@ -300,14 +307,27 @@ try
         Need((await target.Exchange(8,[])).Any(f=>Opcode(f)==2));
     }
     try{
-        await ConnectNormal(client);
-        byte[] name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
-        byte[] create=new byte[5+name.Length+4+4];
-        create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
-        Need(Reply(await Step("fresh-create",5,create),5));
+        byte[] name=[],create=[];
+        if(ordinaryTutorial){
+            // Verified normal source CharStore creation from the fixed A115 fixture.
+            // This is not a client C5 claim or a seeded level/quest/asset.
+            phase="ordinary-job2-source-create";
+            byte grow=CharStore.NormalizeCareer(2,1);
+            Need(grow==1&&SkillBranches.HasBranch(2,grow));
+            var made=store.CreateCharacter(account,"战歌预览见证",2,0,grow)??throw new InvalidOperationException();
+            Need(made.AccountId==account&&made.Job==2&&made.Level==1&&made.Slot==0&&CharStore.GetGrowType(made)==grow);
+            await ConnectNormal(client);
+        }else{
+            await ConnectNormal(client);
+            name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
+            create=new byte[5+name.Length+4+4];
+            create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
+            Need(Reply(await Step("fresh-create",5,create),5));
+        }
         if(controlled10100)phase="controlled-10100-fresh-created";
         var born=Role(Capture())!;
-        Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        Need(born.Level==1&&born.Job==(ordinaryTutorial?2:9)&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        if(ordinaryTutorial)Need(CharStore.GetGrowType(born)==1&&born.AccountId==account);
         if(controlled3147){
             var summary=await Controlled3147Story.RunAsync(store,game,born,Capture,Role,Current,Step,
                 Quest,Area,OrdinaryRoomMove,label=>phase=label,Pin,Required("RUST_COMMIT"));
@@ -404,9 +424,10 @@ try
         Need(Reply(await Step("select",4,[0,0]),4));
         Need(Current(Capture())?.Phase=="Town");
 
-        var route=TutorialCatalog.Routes.Single(x=>x.Job==9&&!x.EventOnly);
+        var route=ordinaryTutorial?TutorialCatalog.For(born):TutorialCatalog.Routes.Single(x=>x.Job==9&&!x.EventOnly);
         var layout=TutorialCatalog.Find(route.Dungeon)!;
-        var rooms=layout.Rooms.ToArray();Need(rooms.Length==7);
+        var rooms=layout.Rooms.ToArray();Need(rooms.Length==(ordinaryTutorial?4:7));
+        if(ordinaryTutorial)Need(!route.EventOnly&&route.Dungeon==7110&&rooms.Select(x=>x.Id).SequenceEqual(new uint[]{53118,53119,53120,53121}));
         var begin=await Step("tutorial-begin",120,[]);
         Need(Reply(begin,15)&&Reply(begin,16)&&Has(begin,29));
         int kills=0,notices=0;bool duplicate=false;
@@ -443,6 +464,429 @@ try
             }
         }
         var completed=Role(Capture())!;
+        if(ordinaryTutorial){
+            // The original room layout has seven real enemies. Experience
+            // is observed per original actor above, never copied from job9.
+            phase="ordinary-job2-source-terminal";
+            var terminal=Current(Capture())??throw new InvalidOperationException();
+            Need(kills==7&&notices==1&&terminal.Op31Sent&&terminal.SettlementStarted&&CharStore.IsTutorialFinished(completed)&&completed.AccountId==account&&completed.Job==2);
+            ulong terminalExp=CharStore.GetExp(completed);
+            var settled=await Step("tutorial-finish",46,new byte[16]);
+            Need(!Has(settled,34)&&!Has(settled,35)&&!Reply(settled,46)&&CharStore.GetExp(Role(Capture())!)==terminalExp);
+            var beforeConfirm=Role(Capture())!;
+            ulong expected=beforeConfirm.Level<2?Math.Max(CharStore.GetExp(beforeConfirm),CharStore.TotalExpForLevel(2)):CharStore.GetExp(beforeConfirm);
+            var confirmed=await Step("tutorial-level-confirm",475,[]);
+            var actual=Role(Capture())!;
+            Need(Reply(confirmed,475)&&actual.Level==2&&CharStore.GetExp(actual)==expected&&CharStore.IsTutorialFinished(actual));
+            var returned=await Step("tutorial-return",42,[]);
+            var ordinaryHome=Current(Capture())!;
+            Need(Reply(returned,42)&&ordinaryHome.Phase=="Town"&&ordinaryHome.Town==38&&ordinaryHome.Area==0&&!ordinaryHome.InLoginRoom&&CharStore.GetFatigue(Role(Capture())!)==156);
+            var rejected=await Step("tutorial-restart-reject",120,[]);
+            Need(!Reply(rejected,16)&&Current(Capture())?.Phase=="Town"&&CharStore.GetExp(Role(Capture())!)==expected);
+            Need(CharStore.GetAcceptedQuests(Role(Capture())!).Count==0&&CharStore.GetCompletedQuests(Role(Capture())!).Count==0);
+            if(journeyGold){
+                // A008 independent continuation from this actual ordinary tutorial,
+                // with no quest acceptance, artificial actor, gold or drop.
+                phase="a008-actual-activity";
+                int day=DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+                long beginTick=Environment.TickCount64;
+                var beforeSwitch=Capture();var setting=game.Activities.Read();
+                var active=game.Activities.Update(setting.Revision,true,setting.Events.Select(e=>e with{Enabled=e.Id==389}).ToArray());
+                Need(active.Revision==setting.Revision+1&&active.MasterEnabled&&active.Events.Where(e=>e.Enabled).Select(e=>e.Id).SequenceEqual(new ushort[]{389})&&game.Activities.VisibleEventIds().SequenceEqual(new ushort[]{312,389,414,462,482,2449}));
+                Need(JsonSerializer.Serialize(beforeSwitch)==JsonSerializer.Serialize(Capture()));
+                var heartbeat=await client.Exchange(1715,new byte[16]);
+                Need(Reply(heartbeat,1715)&&Has(heartbeat,1292)&&Has(heartbeat,1785));
+                var own=Current(Capture())!;Need(own==ordinaryHome&&own.Phase=="Town"&&own.Town==38&&own.Area==0&&own.Selected?.Id==actual.Id&&own.Selected.AccountId==account);
+                Need(own.JourneyShown is { } shown&&shown.Character==actual.Id&&shown.Day==day&&shown.Version>0);
+                PhysicalDocument JourneyDoc(Physical p)=>p.Documents.Single(a008X=>a008X.Key=="auction-mailbox");
+                var earned=JsonNode.Parse(JourneyDoc(Capture()).Raw)!["Festivals"]![account]!["Journey"]!;
+                Need(earned["Day"]!.GetValue<int>()==day&&earned["LoginDay"]!.GetValue<int>()==day&&earned["Progress"]![0]!.GetValue<long>()==1&&earned["Progress"]![7]!.GetValue<long>()==0);
+                phase="a008-actual-ordinary-gate";
+                await client.Exchange(36,[38,0,0,0,1,194,1,234,0,5]);
+                await client.Exchange(35,[194,1,74,1,2,0,0]);
+                await client.Exchange(36,[38,0,0,0,2,44,1,250,0,5]);
+                Need(own.Phase=="Town"&&own.Town==38&&own.Area==2&&own.SpecialRunKind==0&&own.PartyId==0);
+                var a008Selector=await client.Exchange(15,[]);Need(Reply(a008Selector,15)&&Has(a008Selector,27));
+                int fatigue=CharStore.GetFatigue(Role(Capture())!);
+                byte[] a008Selection=[3,0,0,0,0];
+                var a008Entered=await client.Exchange(16,a008Selection);
+                Need(Reply(a008Entered,16)&&Has(a008Entered,29)&&own.Phase=="DungeonSelect"&&own.DungeonId==3&&own.ActiveDungeonRoute==null&&own.SirocoChainQuest==0&&CharStore.GetFatigue(Role(Capture())!)==fatigue-1);
+                var a008Loaded=await client.Exchange(37,[]);Need(Reply(a008Loaded,37)&&own.Phase=="Dungeon");
+                phase="a008-real-source-rng";
+                DungeonGroundDrop? sample=null;int killed=0;
+                foreach(int index in new[]{0,1,3,4,2,4,5}){
+                    if(sample!=null||killed>=32||own.SettlementStarted)break;
+                    uint map=Packets.DungeonRooms(3)[index];
+                    if(own.MapId!=map){
+                        Need(Packets.TryOrdinaryRoomCoordinates(3,index,map,out var a008X,out var a008Y));
+                        var a008Moved=await client.Exchange(45,[a008X,a008Y]);Need(Reply(a008Moved,45)&&Has(a008Moved,29)&&own.MapId==map);
+                        var a008Ready=await client.Exchange(37,[]);Need(Reply(a008Ready,37)&&own.Phase=="Dungeon");
+                    }
+                    foreach(var actor in Packets.BaseRoomMonsters(map)){
+                        if(sample!=null||killed>=32||own.SettlementStarted)break;
+                        if(own.KilledByMap.TryGetValue(map,out var dead)&&dead.Contains(actor.Item1))continue;
+                        var existing=own.GroundDrops.Keys.ToHashSet();
+                        var a008Death=await client.Exchange(39,BitConverter.GetBytes((uint)actor.Item1));killed++;
+                        Need(own.Phase=="Dungeon"&&own.MapId==map&&own.KilledByMap.TryGetValue(map,out var killedHere)&&killedHere.Contains(actor.Item1));
+                        var first=own.GroundDrops.Values.Where(a008X=>!existing.Contains(a008X.Key)&&a008X.Map==map&&a008X.Item==0&&a008X.Count>0&&!a008X.Picked).OrderBy(a008X=>a008X.Key).FirstOrDefault();
+                        if(first==null)continue;
+                        bool announced=a008Death.Where(f=>f[0]==0&&Opcode(f)==38&&f[15]==0).Any(f=>{
+                            var a008Body=f.AsSpan(16);if(a008Body.Length<9||BinaryPrimitives.ReadUInt16LittleEndian(a008Body)!=(ushort)actor.Item1)return false;
+                            int a008Count=BinaryPrimitives.ReadUInt16LittleEndian(a008Body.Slice(2));if(a008Body.Length!=9+a008Count*161)return false;
+                            for(int a008N=0;a008N<a008Count;a008N++){var a008Row=a008Body.Slice(4+a008N*161,161);
+                                if(BinaryPrimitives.ReadUInt32LittleEndian(a008Row)==first.Key&&BinaryPrimitives.ReadUInt16LittleEndian(a008Row.Slice(4))==first.Scene&&BinaryPrimitives.ReadUInt32LittleEndian(a008Row.Slice(6))==0&&BinaryPrimitives.ReadUInt32LittleEndian(a008Row.Slice(10))==first.Count)return true;}
+                            return false;
+                        });
+                        Need(announced);sample=first;
+                    }
+                }
+                if(sample==null){phase="a008-no-natural-gold-sample";throw new InvalidOperationException();}
+                var drop=sample;
+                // A special seven-symbol gold title or terminal room belongs
+                // to a separate verified boundary; never reroll or pick another.
+                phase="a008-first-gold-scope";
+                Need(!own.SettlementStarted&&!own.SettlementPublished&&drop.Count is >0 and <1000000&&drop.Count is not (7 or 77 or 777 or 1777)&&Environment.TickCount64-beginTick<45000);
+                var a008Before=Capture();var a008Old=Role(a008Before)!;
+                int amount=checked((int)drop.Count),gold=checked(CharStore.GetGold(a008Old)+amount);
+                string receipt=$"pickup:{own.DungeonEnteredAt.UtcTicks}:{drop.Key}";
+                var expectedState=JsonNode.Parse(a008Old.StateJson)!.AsObject();
+                var receipts=expectedState["dungeon_reward_receipts"]?.DeepClone() as JsonObject??new JsonObject();
+                Need(!receipts.ContainsKey(receipt));receipts[receipt]=true;expectedState["dungeon_reward_receipts"]=receipts;expectedState["gold"]=gold;
+                var expectedWorld=JsonNode.Parse(a008Before.Globals)!;
+                var adv=expectedWorld["AdventureAccounts"]![account]!;
+                var ledger=ChallengeLedger.Read(adv["ChallengeState"]?.GetValue<string>());
+                var completedChallenges=ledger.Finished.ToDictionary(a008X=>a008X.Key,a008X=>a008X.Value);
+                foreach(var rule in ChallengeCatalog.Rules.Where(a008X=>a008X.Kind=="gain gold"))ledger.Add(rule,amount);
+                Need(ledger.Finished.OrderBy(a008X=>a008X.Key).SequenceEqual(completedChallenges.OrderBy(a008X=>a008X.Key)));
+                if(ledger.Dirty)adv["ChallengeState"]=JsonSerializer.Serialize(ledger);
+                var expectedDoc=JsonNode.Parse(JourneyDoc(a008Before).Raw)!;
+                var j=expectedDoc["Festivals"]![account]!["Journey"]!.AsObject();
+                Need(j["Day"]!.GetValue<int>()==day&&j["LoginDay"]!.GetValue<int>()==day&&j["Progress"]![7]!.GetValue<long>()==0);
+                j["Progress"]![7]=1;j["Version"]=checked(j["Version"]!.GetValue<long>()+1);
+                phase="a008-actual-pickup";
+                var pickup=await client.Exchange(43,BitConverter.GetBytes(drop.Key));
+                var a008After=Capture();var credited=Role(a008After)!;
+                Need(CharStore.GetGold(credited)==gold&&own.GroundDrops[drop.Key].Picked&&own.GroundDrops[drop.Key].Count==amount);
+                Need(JsonNode.DeepEquals(JsonNode.Parse(credited.StateJson),expectedState));
+                var oldPhysical=JsonNode.Parse(a008Before.Characters.Single())!;
+                oldPhysical["StateJson"]=credited.StateJson;
+                Need(a008Before.Accounts.SequenceEqual(a008After.Accounts)&&a008After.Characters.Length==1&&JsonNode.DeepEquals(oldPhysical,JsonNode.Parse(a008After.Characters.Single())));
+                Need(a008After.Revision==a008Before.Revision+1&&JsonNode.DeepEquals(expectedWorld,JsonNode.Parse(a008After.Globals)));
+                Need(JourneyDoc(a008After).Revision==JourneyDoc(a008Before).Revision+1&&JsonNode.DeepEquals(expectedDoc,JsonNode.Parse(JourneyDoc(a008After).Raw))&&a008Before.Documents.Where(a008X=>a008X.Key!="auction-mailbox").SequenceEqual(a008After.Documents.Where(a008X=>a008X.Key!="auction-mailbox")));
+                void PickupFrames(byte[][] frames){
+                    var a008Ack=frames.Where(f=>f[0]==1&&Opcode(f)==43).ToArray();
+                    var point=frames.Where(f=>f[0]==0&&Opcode(f)==39).ToArray();
+                    var wallet=frames.Where(f=>f[0]==0&&Opcode(f)==14).ToArray();
+                    Need(a008Ack.Length==1&&a008Ack[0][15]==0&&a008Ack[0].AsSpan(16).SequenceEqual(new byte[]{1})&&point.Length==1&&point[0][15]==0&&wallet.Length==1&&wallet[0][15]==0);
+                    Need(point[0].AsSpan(16).SequenceEqual(Packets.PickupGoldResult39(drop.Key,(ushort)actual.Id,(uint)amount))&&wallet[0].AsSpan(16).SequenceEqual(Packets.GoldWallet14((uint)gold)));
+                }
+                PickupFrames(pickup);
+                phase="a008-repeat";
+                var repeat=await client.Exchange(43,BitConverter.GetBytes(drop.Key));PickupFrames(repeat);
+                Need(JsonSerializer.Serialize(a008After)==JsonSerializer.Serialize(Capture())&&Environment.TickCount64-beginTick<45000);
+                // Close the isolated activity a008Before normal incomplete return;
+                // no settlement or reward request is sent.
+                var enabled=game.Activities.Read();game.Activities.Update(enabled.Revision,false,enabled.Events.Select(e=>e with{Enabled=false}).ToArray());
+                phase="a008-normal-return";
+                var a008Back=await client.Exchange(42,[]);
+                Need(Reply(a008Back,42)&&own.Phase=="Town"&&!Has(a008Back,34)&&!Has(a008Back,35)&&CharStore.GetGold(Role(Capture())!)==gold&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                phase="a008-normal-exit";
+                using(var a008Token=new CancellationTokenSource(TimeSpan.FromSeconds(20))){
+                    await client.Send(3,[0],a008Token.Token);
+                    var a008Ack=await client.Read(a008Token.Token);Need(a008Ack[0]==1&&Opcode(a008Ack)==3&&a008Ack.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0}));
+                    Need(await client.Client.GetStream().ReadAsync(new byte[1],a008Token.Token)==0);
+                }
+                for(int a008Wait=0;a008Wait<100&&Current(Capture())!=null;a008Wait++)await Task.Delay(20);
+                Need(Current(Capture())==null&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                using(var a008Fresh=new NativeClient()){
+                    phase="a008-a008Fresh-auth";await ConnectNormal(a008Fresh);Need(Reply(await a008Fresh.Exchange(4,[0,0]),4)&&Reply(await a008Fresh.Exchange(1715,new byte[16]),1715));
+                    Need(Current(Capture()) is {Phase:"Town"} a008Retained&&a008Retained.Selected?.Id==actual.Id&&CharStore.GetGold(Role(Capture())!)==gold&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                    using var a008Token=new CancellationTokenSource(TimeSpan.FromSeconds(20));await a008Fresh.Send(3,[0],a008Token.Token);
+                    var a008Ack=await a008Fresh.Read(a008Token.Token);Need(a008Ack[0]==1&&Opcode(a008Ack)==3&&a008Ack.AsSpan(16).SequenceEqual(new byte[]{1,0,0,0,0}));
+                    Need(await a008Fresh.Client.GetStream().ReadAsync(new byte[1],a008Token.Token)==0);
+                }
+                for(int a008Wait=0;a008Wait<100&&Current(Capture())!=null;a008Wait++)await Task.Delay(20);
+                Need(Current(Capture())==null&&DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber==day&&JourneyDoc(Capture())==JourneyDoc(a008After));
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Level=2,ActualNaturalGold=true,OneJourneyPickup=true,RepeatZero=true,FreshRetained=true}));
+                Console.WriteLine("CSHARP_A008_NATURAL_JOURNEY_GOLD_PASS actual_auth=2 natural_lv2=1 actual_ordinary_entry=1 actual_rng_gold=1 one_source_pickup_fact=1 repeat_zero=1 fresh_retained=1 no_seed_or_claim=true");
+                return;
+            }
+            if(accelerationConfirm){
+                int Day()=>DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber;
+                int accDay=Day();Need(DateOnly.FromDateTime(DateTimeOffset.UtcNow.AddMinutes(4).ToOffset(TimeSpan.FromHours(8)).DateTime.AddHours(-6)).DayNumber==accDay&&!ModCatalog.CollectionEnabled);
+                long accMono=Environment.TickCount64;
+                bool Key(byte[] f,int cls,ushort op)=>f.Length>=16&&f[0]==cls&&Opcode(f)==op;
+                byte[] Body(byte[] f)=>f.AsSpan(16).ToArray();
+                long Num(JsonNode j,string k)=>j[k]!.GetValue<long>();
+                JsonNode Global(Physical p)=>JsonNode.Parse(p.Globals)!;
+                void Equal(JsonNode a,JsonNode b)=>Need(JsonNode.DeepEquals(a,b));
+                void Same(Physical a,Physical b)=>Need(a.Revision==b.Revision&&a.Globals==b.Globals&&a.Accounts.SequenceEqual(b.Accounts)&&a.Characters.SequenceEqual(b.Characters)&&a.Documents.SequenceEqual(b.Documents));
+                void EqualRole(Physical a,Physical b)=>Need(a.Accounts.SequenceEqual(b.Accounts)&&a.Characters.SequenceEqual(b.Characters));
+                PhysicalDocument? MarketDoc(Physical p)=>p.Documents.SingleOrDefault(d=>d.Key=="auction-mailbox");
+                void Configure(bool enabled){var accPrior=game.Activities.Read();var accBefore=Capture();var accOld=accPrior.Events.Single(e=>e.Id==2107);var accNext=game.Activities.Update(accPrior.Revision,enabled,accPrior.Events.Select(e=>e with{Enabled=enabled&&e.Id==2107}).ToArray());var accEntry=accNext.Events.Single(e=>e.Id==2107);Need(accOld.StartUtc==null&&accOld.EndUtc==null&&accEntry.StartUtc==null&&accEntry.EndUtc==null&&accNext.Revision==accPrior.Revision+1&&accNext.MasterEnabled==enabled&&accEntry.Enabled==enabled&&accNext.Events.Any(e=>e.Id==2403&&!e.Enabled)&&accNext.Events.Where(e=>e.Enabled).All(e=>e.Id==2107)&&BladeSongCatalog.IsOpen(accNext)==enabled);Same(accBefore,Capture());}
+                async Task Exit(NativeClient peer){using var accToken=new CancellationTokenSource(TimeSpan.FromSeconds(20));await peer.Send(3,[0],accToken.Token);var accAck=await peer.Read(accToken.Token);Need(Key(accAck,1,3)&&Body(accAck).SequenceEqual(new byte[]{1,0,0,0,0}));byte[] one=new byte[1];Need(await peer.Client.GetStream().ReadAsync(one,accToken.Token)==0);long accStart=Environment.TickCount64;while(online.ContainsKey(actual.Id)&&Environment.TickCount64-accStart<5000)await Task.Delay(20);Need(online.Count==0);}
+                void Prompt(byte[][] accFrames,bool active){var all=accFrames.Where(f=>Key(f,0,1605)||Key(f,0,1606)).ToArray();byte[] acc=new byte[14];acc[1]=1;BinaryPrimitives.WriteInt32LittleEndian(acc.AsSpan(2),active?1:0);BinaryPrimitives.WriteInt32LittleEndian(acc.AsSpan(6),1);BinaryPrimitives.WriteInt32LittleEndian(acc.AsSpan(10),active?1:0);Need(all.Length==2&&Key(all[0],0,1605)&&Body(all[0]).SequenceEqual(acc)&&Key(all[1],0,1606)&&Body(all[1]).SequenceEqual(new byte[12]));}
+                void View(byte[][] accFrames,bool first){byte[] info=new byte[43];info[0]=1;info[4]=(byte)(first?0:1);var views=accFrames.Where(f=>Key(f,0,1589)||Key(f,0,2085)).ToArray();Need(views.Length==2&&Key(views[0],0,1589)&&Body(views[0]).SequenceEqual(info)&&Key(views[1],0,2085)&&Body(views[1]).SequenceEqual(new byte[808]));}
+                async Task Ready(NativeClient peer){var accBefore=Capture();var readyActor=Current(accBefore)??throw new InvalidOperationException();Need(readyActor.Selected?.Id==actual.Id&&readyActor.Phase=="Town"&&readyActor.Town==38&&readyActor.PartyId==0&&readyActor.SpecialRunKind==0&&readyActor.AccelerationRun==null&&readyActor.GrowthRun==null&&readyActor.MiangRun==null);var accReply=await peer.Exchange(1715,new byte[16]);Need(accReply.Any(f=>Key(f,1,1715)&&Body(f).SequenceEqual(new byte[]{1,0,0,0,0}))&&ReferenceEquals(Current(Capture()),readyActor)&&readyActor.BackpackInitSent&&!readyActor.EntryQuestSyncPending);Same(accBefore,Capture());}
+                phase="ordinary-acceleration-before-registration";
+                var accBaseline=Capture();Need(accBaseline.Accounts.Length==1&&accBaseline.Characters.Length==1&&Role(accBaseline)!.Id==actual.Id&&Role(accBaseline)!.Level==2&&CharStore.GetCera(Role(accBaseline)!)==0&&Global(accBaseline)["BladeSong"]!.AsObject().Count==0);
+                await Exit(client);Same(accBaseline,Capture());Configure(true);
+                Physical confirmedPhysical;
+                using(var accMember=new NativeClient()){
+                    await ConnectNormal(accMember);Same(accBaseline,Capture());Need(online.Count==0);
+                    phase="ordinary-acceleration-lv2-roster";
+                    phase="ordinary-acceleration-roster-prior";var accInitialMember=JsonSerializer.SerializeToNode(store.GetBladeSong(account))!;Need(Num(accInitialMember,"Revision")==0&&Num(accInitialMember,"CharId")==0&&Num(accInitialMember,"InitialLevel")==0&&Num(accInitialMember,"RosterIndex")==-1);
+                    phase="ordinary-acceleration-roster-wire";long accStarted=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var accReg=await accMember.Exchange(681,new[]{368u,1u,0u,0u}.SelectMany(v=>BitConverter.GetBytes(v)).ToArray());long accEnded=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    byte[] accAck=new byte[45];accAck[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(accAck.AsSpan(1),368);byte[] accRoster=new byte[9];accRoster[1]=1;BinaryPrimitives.WriteUInt16LittleEndian(accRoster.AsSpan(6),2);var accPair=accReg.Where(f=>Key(f,0,1588)||Key(f,1,681)).ToArray();Need(accPair.Length==2&&Key(accPair[0],0,1588)&&Body(accPair[0]).SequenceEqual(accRoster)&&Key(accPair[1],1,681)&&Body(accPair[1]).SequenceEqual(accAck)&&!accReg.Any(f=>Key(f,0,99)||Key(f,0,1589)||Key(f,0,2085)));
+                    phase="ordinary-acceleration-roster-physical";var accRegistered=Capture();EqualRole(accBaseline,accRegistered);Need(accRegistered.Revision==accBaseline.Revision+1&&accBaseline.Documents.SequenceEqual(accRegistered.Documents));var accOld=Global(accBaseline);var accSaved=Global(accRegistered);var accRow=accSaved["BladeSong"]![account]!;long accAt=Num(accRow,"RegisteredAt");Need(accAt>=accStarted&&accAt<=accEnded);
+                    accInitialMember["Revision"]=1;accInitialMember["CharId"]=actual.Id;accInitialMember["RosterIndex"]=0;accInitialMember["InitialLevel"]=2;accInitialMember["RegisteredAt"]=accAt;accInitialMember["RequiresAccelerationChoice"]=true;accInitialMember["AccelerationConfirmed"]=false;accInitialMember["AccelerationPrompt"]=0;accInitialMember["InfoFirstPending"]=true;accInitialMember["GrowthWelcomePending"]=true;
+                    phase="ordinary-acceleration-roster-state";Equal(accInitialMember,accRow);accOld["BladeSong"]![account]=accInitialMember;var accWallet=accOld["AccountCera"]!.AsObject();Need(accWallet.Count==0||accWallet.Count==1&&accWallet[account]?.GetValue<int>()==0);accWallet[account]=0;Equal(accOld,accSaved);
+                    // Read the genuine pre-selection default accMarket. Never insert a reward or eligibility.
+                    phase="ordinary-acceleration-roster-mail-baseline";var accPriorMarket=typeof(GameServer).GetField("_auctionState",BindingFlags.Instance|BindingFlags.NonPublic)!.GetValue(game)??throw new InvalidDataException();var accExpectedMarket=JsonSerializer.SerializeToNode(accPriorMarket,accPriorMarket.GetType())!;Need(Num(accExpectedMarket,"NextId")==1&&accExpectedMarket["Mails"]!.AsArray().Count==0&&accExpectedMarket["BladeSongDeliveries"]!.AsObject().Count==0);if(MarketDoc(accRegistered) is {} accPreDoc)Equal(JsonNode.Parse(accPreDoc.Raw)!,accExpectedMarket);
+                    phase="ordinary-acceleration-first-lv2-town";
+                    long accBegan=DateTimeOffset.UtcNow.ToUnixTimeSeconds();var accelSelected=await accMember.Exchange(4,[0,0]);long accFinished=DateTimeOffset.UtcNow.ToUnixTimeSeconds();Need(Reply(accelSelected,4));Prompt(accelSelected,false);View(accelSelected,true);Need(accelSelected.Any(f=>Key(f,0,99)&&Body(f).SequenceEqual(new byte[]{1,0})));
+                    var accOffered=Capture();Need(accOffered.Revision==accRegistered.Revision+2);EqualRole(accRegistered,accOffered);var accExpectedWorld=Global(accRegistered);var accRegisteredOwn=accExpectedWorld["BladeSong"]![account]!;accRegisteredOwn["Revision"]=3;accRegisteredOwn["GrowthWelcomePending"]=false;accRegisteredOwn["InfoFirstPending"]=false;accRegisteredOwn["FirstRewardSent"]=true;Equal(accExpectedWorld,Global(accOffered));
+                    var accDoc=MarketDoc(accOffered)??throw new InvalidDataException();Need(accDoc.Revision==(MarketDoc(accRegistered)?.Revision??0)+1);var accMarket=JsonNode.Parse(accDoc.Raw)!;Need(accMarket["Mails"]!.AsArray().Count==1);var accMail=accMarket["Mails"]![0]!;long accCreated=Num(accMail,"CreatedAt"),accExpiryBase=Num(accMail,"ExpiresAt")-30*86400;Need(accCreated>=accBegan&&accCreated<=accFinished&&accExpiryBase>=accCreated&&accExpiryBase<=accFinished&&BladeSongCatalog.GrowthWelcomeBox==490025807);
+                    var accExpectedMail=JsonSerializer.SerializeToNode(new{Id=1,ToCharId=actual.Id,ToAccount=account,Sender=BladeSongCatalog.GrowthTitle,Title=BladeSongCatalog.GrowthTitle,Body=BladeSongCatalog.GrowthMailBody,Gold=0,Cera=0,Items=new[]{new{RawItem=(string?)null,Transfer=(object?)null,ItemId=490025807,Count=1,Claimed=false}},CreatedAt=accCreated,ExpiresAt=accExpiryBase+30*86400,Read=false,Claimed=false,GoldClaimed=false,Saved=false})!;
+                    Equal(accExpectedMail,accMail);accExpectedMarket["NextId"]=2;accExpectedMarket["BladeSongDeliveries"]![account+"/welcome"]="";accExpectedMarket["Mails"]!.AsArray().Add(accExpectedMail.DeepClone());Equal(accExpectedMarket,accMarket);Need(accRegistered.Documents.Where(d=>d.Key!="auction-mailbox").SequenceEqual(accOffered.Documents.Where(d=>d.Key!="auction-mailbox")));
+                    await Ready(accMember);Same(accOffered,Capture());Need(!store.GetBladeSong(account).HasAcceleration(actual.Id));
+                    phase="ordinary-acceleration-actual-confirm";
+                    var accFrames=await accMember.Exchange(1593,[1]);var accReply=accFrames.Where(f=>Key(f,1,1593)).ToArray();Need(accReply.Length==1&&Body(accReply[0]).SequenceEqual(new byte[]{1}));Prompt(accFrames,true);
+                    confirmedPhysical=Capture();EqualRole(accOffered,confirmedPhysical);Need(confirmedPhysical.Revision==accOffered.Revision+1&&confirmedPhysical.Documents.SequenceEqual(accOffered.Documents));var accExpectedConfirm=Global(accOffered);var accBeforeOwn=accExpectedConfirm["BladeSong"]![account]!;accBeforeOwn["Revision"]=4;accBeforeOwn["AccelerationConfirmed"]=true;Equal(accExpectedConfirm,Global(confirmedPhysical));Need(store.GetBladeSong(account).HasAcceleration(actual.Id)&&Role(confirmedPhysical)!.Level==2&&CharStore.GetExp(Role(confirmedPhysical)!)==expected&&CharStore.GetFatigue(Role(confirmedPhysical)!)==156);
+                    await Exit(accMember);Same(confirmedPhysical,Capture());
+                }
+                phase="ordinary-acceleration-fresh-retained";
+                Physical terminalPhysical=confirmedPhysical;
+                using(var accelFresh=new NativeClient()){
+                    await ConnectNormal(accelFresh);Same(confirmedPhysical,Capture());var accelFreshSelected=await accelFresh.Exchange(4,[0,0]);Need(Reply(accelFreshSelected,4));Prompt(accelFreshSelected,true);View(accelFreshSelected,false);Same(confirmedPhysical,Capture());await Ready(accelFresh);Need(store.GetBladeSong(account).HasAcceleration(actual.Id));
+                if(accelerationEntry){
+                    phase="ordinary-acceleration-first-entry";
+                    var accEntryActor=Current(Capture())??throw new InvalidOperationException();
+                    Need(accEntryActor.Selected?.Id==actual.Id&&accEntryActor.Selected?.Level==2&&accEntryActor.Phase=="Town"&&accEntryActor.PartyId==0&&accEntryActor.SpecialRunKind==0&&accEntryActor.AccelerationRun==null&&accEntryActor.GrowthRun==null&&accEntryActor.MiangRun==null&&BladeSongCatalog.IsOpen(game.Activities.Read())&&store.GetBladeSong(account).HasAcceleration(actual.Id)&&GmPanelRates.Cost(3)==3&&!ModCatalog.CollectionEnabled);
+                    var entryFixedRoute=LevelAcceleration.Find(9501)??throw new InvalidDataException();Need(entryFixedRoute.Levels.SequenceEqual(new[]{1,2,3,4})&&entryFixedRoute.ClearExp==5260&&entryFixedRoute.Fatigue==3&&entryFixedRoute.Basis==1&&entryFixedRoute.Difficulty==2&&entryFixedRoute.Start==310307&&entryFixedRoute.Boss==310309&&entryFixedRoute.Rooms.Select(m=>m.Map).SequenceEqual(new uint[]{310307,310308,310309})&&entryFixedRoute.Rooms[0].Monsters.SequenceEqual(new uint[]{1,1}));
+                    var entryHome=(accEntryActor.Town,accEntryActor.Area,accEntryActor.X,accEntryActor.Y,accEntryActor.Dir);
+                    var accEntryBefore=Capture();Same(confirmedPhysical,accEntryBefore);var entryEntryRole=Role(accEntryBefore)!;Need(CharStore.GetFatigue(entryEntryRole)==156&&CharStore.GetFatigueLimit(entryEntryRole)==156&&JsonNode.Parse(entryEntryRole.StateJson)!["fatigue_day"]!.GetValue<string>()==CharStore.FatigueDay(DateTimeOffset.UtcNow));
+                    var entryChooser=await accelFresh.Exchange(15,[]);Need(entryChooser.Count(f=>Key(f,1,15)&&Body(f).SequenceEqual(new byte[]{1,1,0}))==1&&entryChooser.Count(f=>Key(f,0,27)&&Body(f).SequenceEqual(new byte[47]))==1&&accEntryActor.Phase=="Town");Same(accEntryBefore,Capture());
+                    byte[] entrySelection=new byte[5];BinaryPrimitives.WriteUInt32LittleEndian(entrySelection,9501);entrySelection[4]=2;
+                    var entryEntered=await accelFresh.Exchange(16,entrySelection);
+                    byte[] entryEntryAck=[1,3,..BitConverter.GetBytes((ushort)actual.Id)];
+                    byte[] entryInfo28=new byte[38];BinaryPrimitives.WriteUInt32LittleEndian(entryInfo28,9501);entryInfo28[4]=2;entryInfo28[8]=2;entryInfo28[10]=entryInfo28[11]=255;entryInfo28[16]=12;entryInfo28.AsSpan(20,4).Fill(255);
+                    byte[] entryMap29=new byte[67];BinaryPrimitives.WriteUInt32LittleEndian(entryMap29.AsSpan(3),523124044);entryMap29[7]=2;entryMap29[9]=1;entryMap29[13]=1;BinaryPrimitives.WriteUInt32LittleEndian(entryMap29.AsSpan(14),310307);entryMap29[18]=2;for(int i=0;i<2;i++){int pos=19+22*i;BinaryPrimitives.WriteUInt32LittleEndian(entryMap29.AsSpan(pos+2),(uint)i);BinaryPrimitives.WriteUInt16LittleEndian(entryMap29.AsSpan(pos+6),(ushort)(402+i));BinaryPrimitives.WriteUInt32LittleEndian(entryMap29.AsSpan(pos+8),1);entryMap29[pos+12]=1;entryMap29[pos+16]=255;}entryMap29[^1]=255;
+                    byte[] entryFatigue36=new byte[10];entryFatigue36[0]=3;entryFatigue36[2]=156;
+                    void One(byte[][] all,int cls,ushort op,byte[] body){var found=all.Where(f=>Key(f,cls,op)).ToArray();Need(found.Length==1&&Body(found[0]).SequenceEqual(body));}
+                    void NoResult(byte[][] all)=>Need(!all.Any(f=>f[0]==0&&Opcode(f) is 31 or 34 or 35 or 38));
+                    One(entryEntered,1,16,entryEntryAck);One(entryEntered,0,28,entryInfo28);One(entryEntered,0,29,entryMap29);One(entryEntered,0,36,entryFatigue36);NoResult(entryEntered);
+                    var entryBound=accEntryActor.AccelerationRun??throw new InvalidDataException();Need(entryBound.Character==actual.Id&&ReferenceEquals(entryBound.Route,entryFixedRoute)&&accEntryActor.Phase=="DungeonSelect"&&accEntryActor.DungeonId==9501&&accEntryActor.MapId==310307&&accEntryActor.DungeonDifficulty==2&&accEntryActor.ActiveDungeonRoute==null&&accEntryActor.SirocoChainQuest==0&&!accEntryActor.SettlementStarted&&!accEntryActor.SettlementPublished&&!accEntryActor.Op31Sent);
+                    var entryAfterEntry=Capture();var entryExpectedRoleState=JsonNode.Parse(entryEntryRole.StateJson)!.AsObject();entryExpectedRoleState["fatigue"]=153;var entryExpectedPaid=entryEntryRole with{StateJson=entryExpectedRoleState.ToJsonString()};Need(entryAfterEntry.Revision==accEntryBefore.Revision+1&&entryAfterEntry.Globals==accEntryBefore.Globals&&entryAfterEntry.Accounts.SequenceEqual(accEntryBefore.Accounts)&&entryAfterEntry.Documents.SequenceEqual(accEntryBefore.Documents)&&entryAfterEntry.Characters.Length==1);Equal(JsonSerializer.SerializeToNode(entryExpectedPaid)!,JsonSerializer.SerializeToNode(Role(entryAfterEntry)!)!);Need(CharStore.GetFatigue(Role(entryAfterEntry)!)==153&&CharStore.GetExp(Role(entryAfterEntry)!)==expected);
+                    phase="ordinary-acceleration-first-load";var entryLoaded=await accelFresh.Exchange(37,[]);One(entryLoaded,1,37,new byte[]{1});One(entryLoaded,0,30,new byte[5]);One(entryLoaded,0,36,entryFatigue36);NoResult(entryLoaded);Need(accEntryActor.Phase=="Dungeon"&&ReferenceEquals(accEntryActor.AccelerationRun,entryBound)&&accEntryActor.MapId==310307&&accEntryActor.KilledByMap.Count==0&&accEntryActor.GroundDrops.Count==0);Same(entryAfterEntry,Capture());
+                    Physical clearExpectedPhysical=entryAfterEntry;
+                    if(accelerationClear){
+                        phase="ordinary-acceleration-clear-prior";
+                        var clBefore=Capture();Same(entryAfterEntry,clBefore);var clRole=Role(clBefore)??throw new InvalidDataException();
+                        Need(clRole.Id==actual.Id&&clRole.Job==2&&CharStore.GetGrowType(clRole)==1&&clRole.Level==2&&CharStore.GetExp(clRole)==expected&&expected>=1000&&expected<2035&&CharStore.GetSpSpent(clRole)==0&&CharStore.GetFatigue(clRole)==153&&accEntryActor.EntryPetSerial==0&&accEntryActor.AssaultPotionClears==0&&accEntryActor.JoannPotionClears==0&&ModCatalog.Data.Coins==null&&BladeSongCatalog.IsOpen(game.Activities.Read()));
+                        // Source literal skill rows derived independently from initial-job-skills, all-job-skills and AllocateSlot. Do not call a grant helper to build expected.
+                        int[][] clOldSkills=[[4,1,2],[5,1,4],[18,1,105],[47,1,1],[55,1,106],[169,1,0],[174,1,103],[179,7,102],[190,1,3],[197,1,107],[501,1,108],[511,1,104]];
+                        int[][] clNewSkills=[[4,1,2],[5,1,4],[12,1,5],[18,1,105],[27,1,6],[47,1,1],[55,1,106],[169,1,0],[174,1,103],[179,7,102],[190,1,3],[197,1,107],[501,1,108],[511,1,104]];
+                        var clOldState=JsonNode.Parse(clRole.StateJson)!.AsObject();Equal(JsonSerializer.SerializeToNode(clOldSkills)!,clOldState["skills"]!);Need(clOldState["expert_job"]==null);
+                        uint[][] clCodes=[[1,1],[1,2,1,1,2],[2,107000903,14,14]];uint[] clMaps=[310307,310308,310309];ushort[] clFirst=[402,404,409];
+                        byte[] ExpBodyExact(byte lev,ulong exp,ushort sp){byte[] bytes=new byte[91];bytes[0]=lev;BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(1),exp);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(13),sp);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(15),sp);return bytes;}
+                        byte[] RoomBodyExact(int index){int n=clCodes[index].Length;byte[] bytes=new byte[23+22*n];bytes[0]=(byte)index;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(3),523124044);bytes[7]=2;bytes[9]=1;bytes[13]=1;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(14),clMaps[index]);bytes[18]=(byte)n;for(int j=0;j<n;j++){int pos=19+22*j;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(pos+2),(uint)j);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(pos+6),(ushort)(clFirst[index]+j));BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(pos+8),clCodes[index][j]);bytes[pos+12]=1;bytes[pos+13]=(byte)(index==2&&j==1?3:0);bytes[pos+16]=255;}bytes[^1]=255;return bytes;}
+                        int clKills=0,clNotices=0;
+                        for(int clIndex=0;clIndex<3;clIndex++){
+                            phase="ordinary-acceleration-clear-room-"+clIndex;
+                            var clSpec=entryFixedRoute.Rooms[clIndex];Need(clSpec.Map==clMaps[clIndex]&&clSpec.X==clIndex&&clSpec.Y==0&&clSpec.Monsters.SequenceEqual(clCodes[clIndex])&&clSpec.BossSlots.SequenceEqual(clIndex==2?new[]{1}:Array.Empty<int>())&&clSpec.Exits==(clIndex==0?1:clIndex==1?5:4));
+                            if(clIndex>0){Need(LevelAcceleration.Connected(entryFixedRoute.Rooms[clIndex-1],clSpec)&&!accEntryActor.SettlementStarted&&accEntryActor.KilledByMap[clMaps[clIndex-1]].Count==clCodes[clIndex-1].Length);var clMoved=await accelFresh.Exchange(45,[clSpec.X,clSpec.Y]);One(clMoved,1,45,new byte[]{1});One(clMoved,0,29,RoomBodyExact(clIndex));One(clMoved,0,36,entryFatigue36);NoResult(clMoved);Need(accEntryActor.MapId==clSpec.Map&&accEntryActor.Room==clIndex);Same(clBefore,Capture());var clLoad=await accelFresh.Exchange(37,[]);One(clLoad,1,37,[1]);One(clLoad,0,30,new byte[5]);One(clLoad,0,36,entryFatigue36);NoResult(clLoad);Same(clBefore,Capture());}
+                            Need(accEntryActor.Phase=="Dungeon"&&ReferenceEquals(accEntryActor.AccelerationRun,entryBound)&&accEntryActor.MapId==clSpec.Map&&accEntryActor.LoadedRooms.TryGetValue((clSpec.X,clSpec.Y),out var visibleMap)&&visibleMap==clSpec.Map&&accEntryActor.GroundDrops.Count==0&&!accEntryActor.SettlementStarted);
+                            var clActors=Packets.BaseRoomMonsters(clSpec.Map);Need(clActors.Length==clCodes[clIndex].Length);
+                            for(int clJ=0;clJ<clActors.Length;clJ++){
+                                phase="ordinary-acceleration-clear-actor-"+clKills;
+                                var clActor=clActors[clJ];Need(clActor.Item1==clFirst[clIndex]+clJ&&clActor.Item2==clCodes[clIndex][clJ]&&clActor.Item3==1&&clActor.Item4==(clIndex==2&&clJ==1?3:0)&&clActor.Item5==0&&clActor.Item6==255&&!Packets.IsExtendedFriend(clSpec.Map,clActor.Item1)&&accEntryActor.KilledByMap.GetValueOrDefault(clSpec.Map)?.Contains(clActor.Item1)!=true);
+                                // Genuine source loaded hostile, no fabricated session flags/HP, no synthetic kill award.
+                                var clDeath=await accelFresh.Exchange(39,BitConverter.GetBytes((uint)clActor.Item1));clKills++;
+                                byte[] emptyDrop=[(byte)clActor.Item1,(byte)(clActor.Item1>>8),0,0,0,0,255,0,0];One(clDeath,0,38,emptyDrop);One(clDeath,0,37,ExpBodyExact(2,expected,30));Need(!clDeath.Any(f=>Key(f,0,14)||Key(f,0,34)||Key(f,0,35)));
+                                int clClearCount=clDeath.Count(f=>Key(f,0,31));bool last=clIndex==2&&clJ+1==clActors.Length;Need(clClearCount==(last?1:0));if(last)One(clDeath,0,31,new byte[1]);clNotices+=clClearCount;
+                                Need(accEntryActor.KilledByMap[clSpec.Map].Contains(clActor.Item1)&&accEntryActor.GroundDrops.Count==0&&accEntryActor.SettlementStarted==last&&!accEntryActor.SettlementPublished);Same(clBefore,Capture());
+                            }
+                            Need(accEntryActor.KilledByMap[clSpec.Map].SetEquals(clActors.Select(m=>(uint)m.Item1)));
+                        }
+                        Need(clKills==11&&clNotices==1&&accEntryActor.SettlementStarted&&!accEntryActor.SettlementPublished&&accEntryActor.MapId==310309&&accEntryActor.GroundDrops.Count==0&&accEntryActor.KilledByMap.Count==3);
+                        phase="ordinary-acceleration-clear-settlement";ulong clTotal=expected+5260;var clEnterAt=accEntryActor.DungeonEnteredAt;var clBegin=DateTimeOffset.UtcNow;var clResult=await accelFresh.Exchange(46,new byte[16]);var clEnd=DateTimeOffset.UtcNow;
+                        var clReport=clResult.Where(f=>Key(f,0,34)).ToArray();Need(clReport.Length==1);byte[] clBody34=Body(clReport[0]);Need(clBody34.Length==16);uint clElapsed=BinaryPrimitives.ReadUInt32LittleEndian(clBody34.AsSpan(1));Need(clElapsed>=(uint)Math.Max(0,(clBegin-clEnterAt).TotalMilliseconds)&&clElapsed<=(uint)Math.Max(0,(clEnd-clEnterAt).TotalMilliseconds));byte[] clInfo34=new byte[16];BinaryPrimitives.WriteUInt32LittleEndian(clInfo34.AsSpan(1),clElapsed);clInfo34[7]=clInfo34[8]=1;BinaryPrimitives.WriteUInt16LittleEndian(clInfo34.AsSpan(9),(ushort)actual.Id);BinaryPrimitives.WriteUInt32LittleEndian(clInfo34.AsSpan(11),clElapsed);Need(clBody34.SequenceEqual(clInfo34));
+                        byte[] clInfo35=new byte[261];BinaryPrimitives.WriteUInt32LittleEndian(clInfo35,5260);clInfo35[4]=1;clInfo35[139]=1;clInfo35[195]=1;One(clResult,0,35,clInfo35);One(clResult,0,37,ExpBodyExact(5,clTotal,120));One(clResult,0,36,entryFatigue36);One(clResult,0,261,[1]);
+                        var clOrder=clResult.Where(f=>f[0]==0&&Opcode(f) is 34 or 37 or 35 or 36 or 261).Select(Opcode).ToArray();Need(clOrder.SequenceEqual(new ushort[]{34,37,35,36,261}));
+                        var clAfter=Capture();var clExpectedState=JsonNode.Parse(clRole.StateJson)!.AsObject();clExpectedState["level"]=5;clExpectedState["exp"]=clTotal;clExpectedState["skills"]=JsonSerializer.SerializeToNode(clNewSkills);var clExpectedRow=clRole with{Level=5,StateJson=clExpectedState.ToJsonString()};Need(clAfter.Revision==clBefore.Revision+1&&clAfter.Globals==clBefore.Globals&&clAfter.Accounts.SequenceEqual(clBefore.Accounts)&&clAfter.Documents.SequenceEqual(clBefore.Documents)&&clAfter.Characters.Length==1);Equal(JsonSerializer.SerializeToNode(clExpectedRow)!,JsonSerializer.SerializeToNode(Role(clAfter)!)!);
+                        Need(Role(clAfter)!.Level==5&&CharStore.GetExp(Role(clAfter)!)==clTotal&&CharStore.GetSpSpent(Role(clAfter)!)==0&&CharStore.GetFatigue(Role(clAfter)!)==153&&accEntryActor.SettlementPublished&&accEntryActor.FreeCardClaimed&&!accEntryActor.CardLayoutReady&&accEntryActor.CardRound==null&&accEntryActor.AutoCardDue==default&&accEntryActor.GroundDrops.Count==0);
+                        phase="ordinary-acceleration-clear-repeat-no-award";var clRepeat=await accelFresh.Exchange(46,new byte[16]);Need(!clRepeat.Any(f=>f[0]==0&&Opcode(f) is 34 or 35 or 37 or 261));Same(clAfter,Capture());clearExpectedPhysical=clAfter;
+                    }
+                    phase="ordinary-acceleration-first-retreat";var entryRetreat=await accelFresh.Exchange(42,[]);One(entryRetreat,1,42,new byte[]{1});Need(entryRetreat.Any(f=>Key(f,0,23)));Prompt(entryRetreat,true);View(entryRetreat,false);NoResult(entryRetreat);Need(accEntryActor.Phase=="Town"&&(accEntryActor.Town,accEntryActor.Area,accEntryActor.X,accEntryActor.Y,accEntryActor.Dir)==entryHome&&accEntryActor.AccelerationRun==null&&accEntryActor.MapId==0&&accEntryActor.DungeonId==9501&&accEntryActor.KilledByMap.Count==0&&accEntryActor.RoomKills.Count==0&&accEntryActor.GroundDrops.Count==0&&!accEntryActor.SettlementStarted&&!accEntryActor.SettlementPublished);Same(clearExpectedPhysical,Capture());terminalPhysical=clearExpectedPhysical;
+                }
+                if(!accelerationEntry)Configure(false);await Exit(accelFresh);Same(terminalPhysical,Capture());
+                }
+                if(accelerationEntry){
+                    phase="ordinary-acceleration-entry-retained";
+                    using(var retainedPeer=new NativeClient()){
+                        await ConnectNormal(retainedPeer);Same(terminalPhysical,Capture());var retained=await retainedPeer.Exchange(4,[0,0]);Need(Reply(retained,4));Prompt(retained,true);View(retained,false);Same(terminalPhysical,Capture());await Ready(retainedPeer);Need(store.GetBladeSong(account).HasAcceleration(actual.Id)&&CharStore.GetFatigue(Role(terminalPhysical)!)==153&&Role(terminalPhysical)!.Level==(accelerationClear?5:2)&&CharStore.GetExp(Role(terminalPhysical)!)==expected+(accelerationClear?5260UL:0UL)&&Day()==accDay&&Environment.TickCount64-accMono<180000);if(accelerationNext){
+    phase="ordinary-acceleration-next-prior";
+    var nxBefore=Capture();Same(terminalPhysical,nxBefore);var nxRole=Role(nxBefore)??throw new InvalidDataException();var nxActor=Current(nxBefore)??throw new InvalidOperationException();ulong nxBase=expected+5260UL;ulong nxTotal=nxBase+49100UL;
+    Need(nxRole.Id==actual.Id&&nxRole.Job==2&&CharStore.GetGrowType(nxRole)==1&&nxRole.Level==5&&CharStore.GetExp(nxRole)==nxBase&&nxBase>=6260&&nxBase<7295&&CharStore.GetSpSpent(nxRole)==0&&CharStore.GetFatigue(nxRole)==153&&CharStore.GetFatigueLimit(nxRole)==156&&CharStore.GetAcceptedQuests(nxRole).Count==0&&CharStore.GetCompletedQuests(nxRole).Count==0&&nxActor.Selected?.Id==actual.Id&&nxActor.Phase=="Town"&&nxActor.PartyId==0&&nxActor.SpecialRunKind==0&&nxActor.AccelerationRun==null&&nxActor.GrowthRun==null&&nxActor.MiangRun==null&&BladeSongCatalog.IsOpen(game.Activities.Read())&&store.GetBladeSong(account).HasAcceleration(actual.Id)&&GmPanelRates.Cost(3)==3&&!ModCatalog.CollectionEnabled&&ModCatalog.Data.Coins==null);
+    // Static pinned job2/grow1 Lv5 already obtained these 14 rows; Lv10 adds no new free row.
+    int[][] nxSkills=[[4,1,2],[5,1,4],[12,1,5],[18,1,105],[27,1,6],[47,1,1],[55,1,106],[169,1,0],[174,1,103],[179,7,102],[190,1,3],[197,1,107],[501,1,108],[511,1,104]];
+    var nxOld=JsonNode.Parse(nxRole.StateJson)!.AsObject();Equal(JsonSerializer.SerializeToNode(nxSkills)!,nxOld["skills"]!);Need(nxOld["expert_job"]==null&&nxOld["fatigue_day"]!.GetValue<string>()==CharStore.FatigueDay(DateTimeOffset.UtcNow));
+    var nxHome=(nxActor.Town,nxActor.Area,nxActor.X,nxActor.Y,nxActor.Dir);
+    uint[][] nxCodes=[[1,1,4],[11,4,1,1,4],[11,4,14,11],[14,15,14,11,11]];uint[] nxMaps=[310310,310311,310312,310313];ushort[] nxFirst=[402,405,410,414];
+    var nxRoute=LevelAcceleration.Find(9507)??throw new InvalidDataException();Need(nxRoute.Levels.SequenceEqual(new[]{5,6,7,8,9})&&nxRoute.ClearExp==49100&&nxRoute.Fatigue==3&&nxRoute.Basis==5&&nxRoute.Difficulty==2&&nxRoute.Start==310310&&nxRoute.Boss==310313&&nxRoute.Rooms.Select(m=>m.Map).SequenceEqual(nxMaps));
+    void NxOne(byte[][] all,int cls,ushort op,byte[] body){var found=all.Where(f=>Key(f,cls,op)).ToArray();Need(found.Length==1&&Body(found[0]).SequenceEqual(body));}
+    void NxNoResult(byte[][] all)=>Need(!all.Any(f=>f[0]==0&&Opcode(f) is 31 or 34 or 35 or 38));
+    byte[] NxExp(byte lev,ulong exp,ushort sp){byte[] bytes=new byte[91];bytes[0]=lev;BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(1),exp);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(13),sp);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(15),sp);return bytes;}
+    byte[] NxRoom(int index){int n=nxCodes[index].Length;byte[] bytes=new byte[23+22*n];bytes[0]=(byte)index;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(3),523124044);bytes[7]=2;bytes[9]=1;bytes[13]=1;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(14),nxMaps[index]);bytes[18]=(byte)n;for(int j=0;j<n;j++){int pos=19+22*j;BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(pos+2),(uint)j);BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(pos+6),(ushort)(nxFirst[index]+j));BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(pos+8),nxCodes[index][j]);bytes[pos+12]=5;bytes[pos+13]=(byte)(index==3&&j==1?3:0);bytes[pos+16]=255;}bytes[^1]=255;return bytes;}
+    byte[] nxFatigue=new byte[10];nxFatigue[0]=6;nxFatigue[2]=156;
+    phase="ordinary-acceleration-next-entry";var nxSelector=await retainedPeer.Exchange(15,[]);NxOne(nxSelector,1,15,[1,1,0]);NxOne(nxSelector,0,27,new byte[47]);Need(nxActor.Phase=="Town");Same(nxBefore,Capture());
+    byte[] nxSelection=new byte[5];BinaryPrimitives.WriteUInt32LittleEndian(nxSelection,9507);nxSelection[4]=2;var nxEntered=await retainedPeer.Exchange(16,nxSelection);
+    byte[] nxInfo28=new byte[38];BinaryPrimitives.WriteUInt32LittleEndian(nxInfo28,9507);nxInfo28[4]=2;nxInfo28[8]=3;nxInfo28[10]=nxInfo28[11]=255;nxInfo28[16]=12;nxInfo28.AsSpan(20,4).Fill(255);
+    NxOne(nxEntered,1,16,[1,3,..BitConverter.GetBytes((ushort)actual.Id)]);NxOne(nxEntered,0,28,nxInfo28);NxOne(nxEntered,0,29,NxRoom(0));NxOne(nxEntered,0,36,nxFatigue);NxNoResult(nxEntered);
+    var nxBound=nxActor.AccelerationRun??throw new InvalidDataException();Need(nxBound.Character==actual.Id&&ReferenceEquals(nxBound.Route,nxRoute)&&nxActor.Phase=="DungeonSelect"&&nxActor.DungeonId==9507&&nxActor.MapId==310310&&nxActor.DungeonDifficulty==2&&nxActor.ActiveDungeonRoute==null&&nxActor.SirocoChainQuest==0&&!nxActor.SettlementStarted&&!nxActor.SettlementPublished&&!nxActor.Op31Sent&&nxActor.EntryPetSerial==0&&nxActor.AssaultPotionClears==0&&nxActor.JoannPotionClears==0);
+    var nxPaid=Capture();var nxPaidState=JsonNode.Parse(nxRole.StateJson)!.AsObject();nxPaidState["fatigue"]=150;var nxExpectedPaid=nxRole with{StateJson=nxPaidState.ToJsonString()};Need(nxPaid.Revision==nxBefore.Revision+1&&nxPaid.Globals==nxBefore.Globals&&nxPaid.Accounts.SequenceEqual(nxBefore.Accounts)&&nxPaid.Documents.SequenceEqual(nxBefore.Documents)&&nxPaid.Characters.Length==1);Equal(JsonSerializer.SerializeToNode(nxExpectedPaid)!,JsonSerializer.SerializeToNode(Role(nxPaid)!)!);
+    int nxKills=0,nxNotices=0;
+    for(int nxIndex=0;nxIndex<4;nxIndex++){
+        phase="ordinary-acceleration-next-room-"+nxIndex;var nxSpec=nxRoute.Rooms[nxIndex];Need(nxSpec.Map==nxMaps[nxIndex]&&nxSpec.X==nxIndex&&nxSpec.Y==0&&nxSpec.Monsters.SequenceEqual(nxCodes[nxIndex])&&nxSpec.BossSlots.SequenceEqual(nxIndex==3?new[]{1}:Array.Empty<int>())&&nxSpec.Exits==(nxIndex==0?1:nxIndex==3?4:5));
+        if(nxIndex>0){Need(LevelAcceleration.Connected(nxRoute.Rooms[nxIndex-1],nxSpec)&&!nxActor.SettlementStarted&&nxActor.KilledByMap[nxMaps[nxIndex-1]].Count==nxCodes[nxIndex-1].Length);var nxMove=await retainedPeer.Exchange(45,[nxSpec.X,nxSpec.Y]);NxOne(nxMove,1,45,[1]);NxOne(nxMove,0,29,NxRoom(nxIndex));NxOne(nxMove,0,36,nxFatigue);NxNoResult(nxMove);Need(nxActor.MapId==nxSpec.Map&&nxActor.Room==nxIndex);Same(nxPaid,Capture());}
+        var nxLoad=await retainedPeer.Exchange(37,[]);NxOne(nxLoad,1,37,[1]);NxOne(nxLoad,0,30,new byte[5]);NxOne(nxLoad,0,36,nxFatigue);NxNoResult(nxLoad);Same(nxPaid,Capture());
+        Need(nxActor.Phase=="Dungeon"&&ReferenceEquals(nxActor.AccelerationRun,nxBound)&&nxActor.MapId==nxSpec.Map&&nxActor.LoadedRooms.TryGetValue((nxSpec.X,nxSpec.Y),out var nxVisibleMap)&&nxVisibleMap==nxSpec.Map&&nxActor.GroundDrops.Count==0&&!nxActor.SettlementStarted);
+        var nxActors=Packets.BaseRoomMonsters(nxSpec.Map);Need(nxActors.Length==nxCodes[nxIndex].Length);
+        for(int nxJ=0;nxJ<nxActors.Length;nxJ++){
+            phase="ordinary-acceleration-next-actor-"+nxKills;var nxMob=nxActors[nxJ];Need(nxMob.Item1==nxFirst[nxIndex]+nxJ&&nxMob.Item2==nxCodes[nxIndex][nxJ]&&nxMob.Item3==5&&nxMob.Item4==(nxIndex==3&&nxJ==1?3:0)&&nxMob.Item5==0&&nxMob.Item6==255&&!Packets.IsExtendedFriend(nxSpec.Map,nxMob.Item1)&&nxActor.KilledByMap.GetValueOrDefault(nxSpec.Map)?.Contains(nxMob.Item1)!=true);
+            var nxDeath=await retainedPeer.Exchange(39,BitConverter.GetBytes((uint)nxMob.Item1));nxKills++;byte[] nxEmptyDrop=[(byte)nxMob.Item1,(byte)(nxMob.Item1>>8),0,0,0,0,255,0,0];NxOne(nxDeath,0,38,nxEmptyDrop);NxOne(nxDeath,0,37,NxExp(5,nxBase,120));Need(!nxDeath.Any(f=>Key(f,0,14)||Key(f,0,34)||Key(f,0,35)));
+            int nxCount=nxDeath.Count(f=>Key(f,0,31));bool nxLast=nxIndex==3&&nxJ+1==nxActors.Length;Need(nxCount==(nxLast?1:0));if(nxLast)NxOne(nxDeath,0,31,new byte[1]);nxNotices+=nxCount;Need(nxActor.KilledByMap[nxSpec.Map].Contains(nxMob.Item1)&&nxActor.GroundDrops.Count==0&&nxActor.SettlementStarted==nxLast&&!nxActor.SettlementPublished);Same(nxPaid,Capture());
+        }
+        Need(nxActor.KilledByMap[nxSpec.Map].SetEquals(nxActors.Select(m=>(uint)m.Item1)));
+    }
+    Need(nxKills==17&&nxNotices==1&&nxActor.SettlementStarted&&!nxActor.SettlementPublished&&nxActor.MapId==310313&&nxActor.GroundDrops.Count==0&&nxActor.KilledByMap.Count==4);
+    phase="ordinary-acceleration-next-settlement-exchange";var nxEnterAt=nxActor.DungeonEnteredAt;var nxBegin=DateTimeOffset.UtcNow;var nxResult=await retainedPeer.Exchange(46,new byte[16]);var nxEnd=DateTimeOffset.UtcNow;
+    phase="ordinary-acceleration-next-result34-shape";var nxReport=nxResult.Where(f=>Key(f,0,34)).ToArray();Need(nxReport.Length==1);byte[] nxBody34=Body(nxReport[0]);Need(nxBody34.Length==16);uint nxElapsed=BinaryPrimitives.ReadUInt32LittleEndian(nxBody34.AsSpan(1));phase="ordinary-acceleration-next-result34-elapsed";Need(nxElapsed>=(uint)Math.Max(0,(nxBegin-nxEnterAt).TotalMilliseconds)&&nxElapsed<=(uint)Math.Max(0,(nxEnd-nxEnterAt).TotalMilliseconds));byte[] nxInfo34=new byte[16];BinaryPrimitives.WriteUInt32LittleEndian(nxInfo34.AsSpan(1),nxElapsed);nxInfo34[7]=nxInfo34[8]=1;BinaryPrimitives.WriteUInt16LittleEndian(nxInfo34.AsSpan(9),(ushort)actual.Id);BinaryPrimitives.WriteUInt32LittleEndian(nxInfo34.AsSpan(11),nxElapsed);phase="ordinary-acceleration-next-result34-exact";Need(nxBody34.SequenceEqual(nxInfo34));
+    byte[] nxInfo35=new byte[261];BinaryPrimitives.WriteUInt32LittleEndian(nxInfo35,49100);nxInfo35[4]=1;nxInfo35[139]=1;nxInfo35[195]=1;phase="ordinary-acceleration-next-reward35";NxOne(nxResult,0,35,nxInfo35);phase="ordinary-acceleration-next-exp37";NxOne(nxResult,0,37,NxExp(10,nxTotal,270));phase="ordinary-acceleration-next-fatigue36";NxOne(nxResult,0,36,nxFatigue);phase="ordinary-acceleration-next-return261";NxOne(nxResult,0,261,[1]);phase="ordinary-acceleration-next-result-order";Need(nxResult.Where(f=>f[0]==0&&Opcode(f) is 34 or 37 or 35 or 36 or 261).Select(Opcode).SequenceEqual(new ushort[]{34,37,35,36,261}));
+    phase="ordinary-acceleration-next-snapshot-envelope";var nxAfter=Capture();var nxExpectedState=JsonNode.Parse(Role(nxPaid)!.StateJson)!.AsObject();nxExpectedState["level"]=10;nxExpectedState["exp"]=nxTotal;nxExpectedState["skills"]=JsonSerializer.SerializeToNode(nxSkills);var nxExpectedRole=(Role(nxPaid)!) with{Level=10,StateJson=nxExpectedState.ToJsonString()};Need(nxAfter.Revision==nxPaid.Revision+1&&nxAfter.Globals==nxPaid.Globals&&nxAfter.Accounts.SequenceEqual(nxPaid.Accounts)&&nxAfter.Documents.SequenceEqual(nxPaid.Documents)&&nxAfter.Characters.Length==1);phase="ordinary-acceleration-next-row-exact";Equal(JsonSerializer.SerializeToNode(nxExpectedRole)!,JsonSerializer.SerializeToNode(Role(nxAfter)!)!);phase="ordinary-acceleration-next-runtime-state";Need(Role(nxAfter)!.Level==10&&CharStore.GetExp(Role(nxAfter)!)==nxTotal&&CharStore.GetSpSpent(Role(nxAfter)!)==0&&CharStore.GetFatigue(Role(nxAfter)!)==150&&nxActor.SettlementPublished&&nxActor.FreeCardClaimed&&!nxActor.CardLayoutReady&&nxActor.CardRound==null&&nxActor.AutoCardDue==default&&nxActor.GroundDrops.Count==0);
+    phase="ordinary-acceleration-next-repeat-no-award";var nxRepeat=await retainedPeer.Exchange(46,new byte[16]);Need(!nxRepeat.Any(f=>f[0]==0&&Opcode(f) is 34 or 35 or 37 or 261));Same(nxAfter,Capture());
+    phase="ordinary-acceleration-next-return";var nxRetreat=await retainedPeer.Exchange(42,[]);NxOne(nxRetreat,1,42,[1]);Need(nxRetreat.Any(f=>Key(f,0,23)));Prompt(nxRetreat,true);View(nxRetreat,false);NxNoResult(nxRetreat);Need(nxActor.Phase=="Town"&&(nxActor.Town,nxActor.Area,nxActor.X,nxActor.Y,nxActor.Dir)==nxHome&&nxActor.AccelerationRun==null&&nxActor.MapId==0&&nxActor.DungeonId==9507&&nxActor.KilledByMap.Count==0&&nxActor.RoomKills.Count==0&&nxActor.GroundDrops.Count==0&&!nxActor.SettlementStarted&&!nxActor.SettlementPublished);Same(nxAfter,Capture());terminalPhysical=nxAfter;
+}
+if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhysical,Capture());
+                    }
+                    if(accelerationNext){
+    phase="ordinary-acceleration-next-fresh-retained";
+    using(var nxFresh=new NativeClient()){
+        await ConnectNormal(nxFresh);Same(terminalPhysical,Capture());var nxSelected=await nxFresh.Exchange(4,[0,0]);Need(Reply(nxSelected,4));Prompt(nxSelected,true);View(nxSelected,false);Same(terminalPhysical,Capture());await Ready(nxFresh);
+        var nxRetainedRole=Role(terminalPhysical)!;var nxMemberState=store.GetBladeSong(account);Need(nxRetainedRole.Level==10&&CharStore.GetExp(nxRetainedRole)==expected+54360UL&&CharStore.GetFatigue(nxRetainedRole)==150&&CharStore.GetAcceptedQuests(nxRetainedRole).Count==0&&CharStore.GetCompletedQuests(nxRetainedRole).Count==0&&nxMemberState.HasAcceleration(actual.Id)&&nxMemberState.InitialLevel==2&&nxMemberState.ClaimedLevelReward==0&&Day()==accDay&&Environment.TickCount64-accMono<180000);
+    if(accelerationLevelReward){
+        phase="ordinary-acceleration-level10-reward-prior";
+        var rewBeforeClaim=Capture();Same(terminalPhysical,rewBeforeClaim);
+        var rewOwnerActor=Current(rewBeforeClaim)??throw new InvalidOperationException();
+        Need(rewOwnerActor.Account==account&&rewOwnerActor.Selected?.Id==actual.Id&&rewOwnerActor.Selected.Level==10&&
+            rewOwnerActor.Phase=="Town"&&rewOwnerActor.AccelerationRun==null&&rewOwnerActor.PartyId==0&&
+            rewOwnerActor.SpecialRunKind==0&&BladeSongCatalog.IsOpen(game.Activities.Read())&&
+            nxMemberState.DeliveryScope==account&&nxMemberState.ClaimedLevelReward==0&&
+            BladeSongCatalog.NextLevelReward(2,0,10) is {Level:10,Item:490025811,Count:1});
+        var rewPriorDoc=MarketDoc(rewBeforeClaim)??throw new InvalidDataException();
+        var rewExpectedMarket=JsonNode.Parse(rewPriorDoc.Raw)!;
+        var rewMails=rewExpectedMarket["Mails"]!.AsArray();
+        var rewDeliveries=rewExpectedMarket["BladeSongDeliveries"]!.AsObject();
+        string rewDelivery=account+"/level/10";
+        Need(Num(rewExpectedMarket,"NextId")==2&&rewMails.Count==1&&
+            rewDeliveries.Count==1&&rewDeliveries[account+"/welcome"]?.GetValue<string>()==""&&
+            !rewDeliveries.ContainsKey(rewDelivery)&&!rewMails[0]!["Claimed"]!.GetValue<bool>()&&
+            !rewMails[0]!["Read"]!.GetValue<bool>());
+        byte[] rewClaimRequest=new[]{368u,1u}.SelectMany(x=>BitConverter.GetBytes(x)).ToArray();
+        void OneRewardFrame(byte[][] frames,int cls,ushort opcode,byte[] expectedBody){
+            var found=frames.Where(f=>Key(f,cls,opcode)).ToArray();
+            Need(found.Length==1&&Body(found[0]).SequenceEqual(expectedBody));
+        }
+        void ClaimedView(byte[][] frames){
+            byte[] info=new byte[43];info[0]=1;info[1]=10;info[4]=1;
+            OneRewardFrame(frames,0,1589,info);OneRewardFrame(frames,0,2085,new byte[808]);
+        }
+        void RewardFeedback(byte[][] frames,string text){
+            byte[] utf=Encoding.GetEncoding(54936).GetBytes(text);
+            var notices=frames.Where(f=>Key(f,0,488)).ToArray();
+            Need(notices.Length==2&&Body(notices[0]).SequenceEqual(new byte[]{2}.Concat(BitConverter.GetBytes(utf.Length)).Concat(utf))&&
+                Body(notices[1]).SequenceEqual(new byte[]{3}.Concat(BitConverter.GetBytes(utf.Length)).Concat(utf)));
+        }
+        phase="ordinary-acceleration-level10-reward-claim";
+        long rewBegan=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var rewClaimedFrames=await nxFresh.Exchange(680,rewClaimRequest);
+        long rewEnded=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        Need(ReferenceEquals(Current(Capture()),rewOwnerActor));
+        byte[] rewAck=new byte[45];rewAck[0]=1;BinaryPrimitives.WriteUInt32LittleEndian(rewAck.AsSpan(1),368);
+        OneRewardFrame(rewClaimedFrames,0,99,[2,0]);ClaimedView(rewClaimedFrames);
+        OneRewardFrame(rewClaimedFrames,1,680,rewAck);
+        RewardFeedback(rewClaimedFrames,"成长加速 · Lv.10 · Lv10达成礼盒 ×1 已寄到当前角色邮箱，请查收附件。");
+        Need(rewClaimedFrames.Where(f=>Key(f,0,99)||Key(f,0,1589)||Key(f,0,2085)||Key(f,1,680)||Key(f,0,488))
+            .Select(Opcode).SequenceEqual(new ushort[]{99,1589,2085,680,488,488})&&
+            !rewClaimedFrames.Any(f=>f[0]==0&&Opcode(f) is 13 or 14 or 35));
+        phase="ordinary-acceleration-level10-reward-physical";
+        var rewPaid=Capture();EqualRole(rewBeforeClaim,rewPaid);
+        Need(rewPaid.Revision==rewBeforeClaim.Revision+1);
+        var rewExpectedWorld=Global(rewBeforeClaim);var rewExpectedMember=rewExpectedWorld["BladeSong"]![account]!;
+        rewExpectedMember["Revision"]=Num(rewExpectedMember,"Revision")+1;rewExpectedMember["ClaimedLevelReward"]=10;
+        Equal(rewExpectedWorld,Global(rewPaid));
+        var rewPaidDoc=MarketDoc(rewPaid)??throw new InvalidDataException();
+        Need(rewPaidDoc.Revision==rewPriorDoc.Revision+1&&
+            rewPaid.Documents.Where(d=>d.Key!="auction-mailbox").SequenceEqual(rewBeforeClaim.Documents.Where(d=>d.Key!="auction-mailbox")));
+        var rewMarket=JsonNode.Parse(rewPaidDoc.Raw)!;
+        Need(rewMarket["Mails"]!.AsArray().Count==2);
+        var rewObservedMail=rewMarket["Mails"]![1]!;
+        long rewCreated=Num(rewObservedMail,"CreatedAt"), rewExpiryBase=Num(rewObservedMail,"ExpiresAt")-30*86400;
+        Need(rewCreated>=rewBegan&&rewCreated<=rewEnded&&rewExpiryBase>=rewCreated&&rewExpiryBase<=rewEnded);
+        var rewExpectedMail=JsonSerializer.SerializeToNode(new{
+            Id=2,ToCharId=actual.Id,ToAccount=account,Sender="成长加速作战！",Title="成长加速作战！",
+            Body="[成长加速作战！]活动奖励已送达， 请注意查收。",Gold=0,Cera=0,
+            Items=new[]{new{RawItem=(string?)null,Transfer=(object?)null,ItemId=490025811,Count=1,Claimed=false}},
+            CreatedAt=rewCreated,ExpiresAt=rewExpiryBase+30*86400,Read=false,Claimed=false,GoldClaimed=false,Saved=false})!;
+        Equal(rewExpectedMail,rewObservedMail);rewExpectedMarket["NextId"]=3;
+        rewDeliveries[rewDelivery]="";rewMails.Add(rewExpectedMail.DeepClone());Equal(rewExpectedMarket,rewMarket);
+        Need(store.GetBladeSong(account).ClaimedLevelReward==10&&Role(rewPaid)!.Level==10&&Day()==accDay);
+        async Task RepeatClaim(NativeClient peer){
+            var rewRepeated=await peer.Exchange(680,rewClaimRequest);
+            OneRewardFrame(rewRepeated,1,680,[0,19,0,112,1,0,0]);
+            RewardFeedback(rewRepeated,"成长加速 · 下一档为 Lv.20，达到等级后再领取。");
+            Need(rewRepeated.Where(f=>Key(f,1,680)||Key(f,0,488)).Select(Opcode)
+                .SequenceEqual(new ushort[]{680,488,488})&&
+                !rewRepeated.Any(f=>f[0]==0&&Opcode(f) is 99 or 1589 or 2085 or 13 or 14));
+            Same(rewPaid,Capture());
+        }
+        phase="ordinary-acceleration-level10-reward-repeat";
+        await RepeatClaim(nxFresh);
+        await Exit(nxFresh);Same(rewPaid,Capture());
+        phase="ordinary-acceleration-level10-reward-fresh";
+        using(var rewardFresh=new NativeClient()){
+            await ConnectNormal(rewardFresh);Same(rewPaid,Capture());
+            var rewSelectedAgain=await rewardFresh.Exchange(4,[0,0]);Need(Reply(rewSelectedAgain,4));
+            Prompt(rewSelectedAgain,true);ClaimedView(rewSelectedAgain);Same(rewPaid,Capture());await Ready(rewardFresh);
+            await RepeatClaim(rewardFresh);
+            Configure(false);await Exit(rewardFresh);Same(rewPaid,Capture());
+        }
+        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+            SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,
+            Level=10,ActualNatural9501=true,ActualNatural9507=true,FirstLevelReward=490025811,
+            Quantity=1,ActualFirstClaim=true,RepeatZeros=2,FreshRetained=true,NoAttachmentClaim=true}));
+        Console.WriteLine("CSHARP_A022_NATURAL_LEVEL10_REWARD_PASS level=10 item=490025811 quantity=1 first_claim=1 repeat_zero=2 fresh_retained=1 no_attachment_claim=true");
+        return;
+    }
+        Configure(false);await Exit(nxFresh);Same(terminalPhysical,Capture());
+    }
+    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=10,ActualTutorial=true,ActualRosterDesignation=true,ActualConfirmation=true,ActualClear9501=true,ActualEntry9507=true,ActualFourRoomClear=true,ActualNextEnemyCount=17,NextAwardExp=49100,OneNextSettlement=true,FreshRetained=true,NoLevelRewardClaim=true,NoCardOrOtherReward=true,NoAttachmentClaim=true}));
+    Console.WriteLine("CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_PASS natural-lv2=1 actual-clear9501=1 natural-lv5=1 entry9507=1 rooms=4 enemies=17 fixed-exp=49100 level=10 one-settlement=1 fresh-retained=1 no-level-reward-claim=true no-card-or-other-reward=true");return;
+}
+                    if(accelerationClear){File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=5,ActualTutorial=true,ActualRosterDesignation=true,ActualConfirmation=true,ActualEntry9501=true,FirstLoad=true,ActualThreeRoomClear=true,ActualEnemyCount=11,AwardExp=5260,OneSettlement=true,FreshRetained=true,NoCardOrOtherReward=true,NoAttachmentClaim=true}));Console.WriteLine("CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_PASS natural-lv2=1 actual-confirm=1 entry9501=1 rooms=3 enemies=11 fixed-exp=5260 level=5 one-settlement=1 fresh-retained=1 no-card-or-other-reward=true");return;}
+                    File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=2,ActualTutorial=true,ActualRosterDesignation=true,ActualConfirmation=true,ActualEntry9501=true,FirstLoad=true,Retreat=true,FreshRetained=true,NoSettlement=true,NoAttachmentClaim=true}));
+                    Console.WriteLine("CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_PASS natural-lv2=1 actual-confirm=1 entry9501=1 fatigue153=1 load=1 retreat=1 fresh-retained=1 no-settlement=true no-reward=true");return;
+                }
+                Need(Day()==accDay&&Environment.TickCount64-accMono<180000&&Role(confirmedPhysical)!.Level==2&&CharStore.GetAcceptedQuests(Role(confirmedPhysical)!).Count==0&&CharStore.GetCompletedQuests(Role(confirmedPhysical)!).Count==0);
+                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=2,ActualTutorial=true,ActualRosterDesignation=true,ActualConfirmation=true,FreshRetained=true,NoDungeonEntry=true,NoAttachmentClaim=true}));
+                Console.WriteLine("CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_PASS tutorial=1 level=2 designation=1 actual-confirm=1 fresh-retained=1 no-acceleration-entry=true no-attachment-claim=true");return;
+            }
+            // Aggregate only; do not export raw account/role/sampled state.
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Rooms=4,Kills=kills,ClearNotices=notices,TerminalExp=terminalExp,Level=actual.Level,FinalExperience=expected,NormalReturn=true,Complete=true}));
+            Console.WriteLine("CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_PASS actual_rooms=4 actual_kills=7 level=2 normal_return=1 no_later_story=true");
+            return;
+        }
         Need(kills==16&&notices==1&&completed.Level==2&&CharStore.IsTutorialFinished(completed)&&CharStore.GetExp(completed)==1248);
         Need(tutorialWear.Count==17&&tutorialWearEligible==6);
         var settle=await Step("tutorial-finish",46,new byte[16]);
@@ -794,7 +1238,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);

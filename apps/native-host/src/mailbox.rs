@@ -309,6 +309,13 @@ fn prepare_mail_inner(
         // Only the support-check view is adjusted: the actual festival and
         // its original Journey field remain untouched for any Grave save.
         let mut support = festival.clone();
+        let cross_first_fleet = saved_festival.is_some_and(|raw_owner| {
+            document.is_some_and(|whole| {
+                crate::airship_first_fleet::exact_cross_first_fleet_archive(
+                    row, raw_owner, &festival, now, whole,
+                )
+            })
+        });
         // Exact source first own Fleet and Ship login are normal selection
         // archives. Validate the complete raw current owner before any
         // other support adjustment. No day rollover, eligibility or save.
@@ -321,7 +328,7 @@ fn prepare_mail_inner(
                     .get("Ship")
                     .is_some_and(|v| v != &defaults["Ship"])
             {
-                if !crate::airship_first_fleet::exact_first_fleet_archive(
+                if !cross_first_fleet && !crate::airship_first_fleet::exact_first_fleet_archive(
                     row, raw_owner, &festival, now,
                 ) && !crate::airship_first_fleet::formation::exact_formed_archive(
                     row, raw_owner, &festival, now,
@@ -331,7 +338,7 @@ fn prepare_mail_inner(
                     row, raw_owner, &festival, now,
                 ) && !crate::airship_first_fleet::navigation::manual_transit::exact_manual_transit_archive(
                     row, raw_owner, &festival, now,
-                ) {
+                ) && !document.is_some_and(|whole|crate::airship_first_fleet::navigation::exact_returned_archive(row,raw_owner,&festival,now,whole)) && !document.is_some_and(|whole|crate::airship_first_fleet::rumor::exact_paid_archive(row,raw_owner,&festival,now,whole)) && !document.is_some_and(|whole|crate::airship_first_fleet::battle::exact_won_archive(row,raw_owner,&festival,now,whole)) {
                     return Err(invalid());
                 }
                 support["Air2557"] = defaults["Air2557"].clone();
@@ -383,12 +390,14 @@ fn prepare_mail_inner(
             {
                 // A144 only the exact whole raw same-day unclaimed daily archive.
                 // This affects the selection support clone, never C95 or durable state.
-                let supported = crate::game::pixel_entry_delivery::exact_current_archive(
-                    row, raw_owner, &festival, now,
-                ) || (raw_owner == &festival
-                    && document.is_some_and(|raw| {
-                        crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
-                    }));
+                let supported = cross_first_fleet
+                    || crate::game::pixel_entry_delivery::exact_current_archive(
+                        row, raw_owner, &festival, now,
+                    )
+                    || (raw_owner == &festival
+                        && document.is_some_and(|raw| {
+                            crate::pixel_daily_side_claim::exact_claimed_archive(raw, row, now)
+                        }));
                 if !supported {
                     return Err(invalid());
                 }

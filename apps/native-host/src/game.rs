@@ -34,13 +34,17 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
-pub(crate) use airship_first_fleet_delivery::{FormationWrite, NavigationWrite, TradeWrite};
+pub(crate) use airship_first_fleet_delivery::{
+    FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
+};
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
 mod assault_gift_delivery;
 #[path = "game_awakening_ticket.rs"]
 mod awakening_ticket_delivery;
+#[path = "game_battlepass_first_page.rs"]
+pub(crate) mod battlepass_first_page_delivery;
 #[path = "game_classic_jar.rs"]
 mod classic_jar_delivery;
 #[path = "game_dark_remodel.rs"]
@@ -67,6 +71,9 @@ mod growth_equip_ticket_delivery;
 mod growth_gate_denial_delivery;
 #[path = "game_growth_roster_designation.rs"]
 pub(crate) mod growth_roster_designation_delivery;
+#[path = "game_growth_welcome_first.rs"]
+pub(crate) mod growth_welcome_delivery;
+pub(crate) use growth_roster_designation_delivery::VerifiedPriorZeroDesignation;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]
@@ -624,12 +631,15 @@ struct Session {
     jewel_refusal: jewel_refusal_delivery::State,
     world_tree_portal: world_tree_portal_delivery::State,
     forest_first_display: forest_first_display_delivery::State,
+    battlepass_first_page: battlepass_first_page_delivery::State,
     jar_quote: jar_quote_delivery::State,
     honey_first: honey_first_delivery::State,
     fruit_welfare: fruit_welfare_first_delivery::State,
     flower_default: flower_default_delivery::State,
     jar_free_wood: jar_free_wood_delivery::State,
     growth_roster_designation: growth_roster_designation_delivery::State,
+    growth_welcome_pending: Option<crate::growth_welcome_first::admission::Admission>,
+    growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
     destiny_default_selection: Option<u16>,
@@ -2983,6 +2993,8 @@ type SelectionActivityProfiles<'a> = (
     &'a Option<jar_free_wood_delivery::Profile>,
     &'a Option<forest_first_display_delivery::Profile>,
     &'a Option<fruit_welfare_first_delivery::Profile>,
+    &'a Option<battlepass_first_page_delivery::Profile>,
+    Option<crate::growth_welcome_first::admission::Admission>,
 );
 
 /// The legacy entry transaction remains available for archive shapes whose
@@ -3011,6 +3023,8 @@ fn try_staged_selection(
         wood_profile,
         forest_display_profile,
         fruit_profile,
+        battlepass_profile,
+        growth_welcome,
     ) = activity_profiles;
     use crate::selection_session::{
         SelectionContext, SelectionServiceStage, SelectionSessionState,
@@ -3154,7 +3168,9 @@ fn try_staged_selection(
                 .get("BattlePass")
                 .and_then(|book| book.get(&state.snapshot.account.id))
                 .is_some_and(|value| !value.is_null());
-    let account_admission = if retained_closed_pass {
+    let account_admission = if let Some(ref growth) = growth_welcome {
+        growth.validate_snapshot(&state.snapshot, &row, (now / 1000) as i64)
+    } else if retained_closed_pass {
         crate::town_entry::retained_closed_pass_account(&state.snapshot)
     } else {
         crate::town_entry::pristine_account(&state.snapshot)
@@ -3288,6 +3304,14 @@ fn try_staged_selection(
                             forest_display_profile.as_ref(),
                             &publication.state.snapshot,
                         )
+                    })
+                    .or_else(|| {
+                        battlepass_first_page_delivery::selection_visibility(
+                            session,
+                            services,
+                            battlepass_profile.as_ref(),
+                            &publication.state.snapshot,
+                        )
                     }) {
                         Some(body) => body,
                         None => crate::live_activity_schedule::visibility_body(
@@ -3347,7 +3371,17 @@ fn try_staged_selection(
             }
             Ok(())
         };
-    let result = if retained_closed_pass {
+    let result = if let Some(ref growth) = growth_welcome {
+        crate::selection_session::execute_growth_welcome_requested(
+            &services.store,
+            state,
+            &context,
+            &requested,
+            (entropy.as_ref(), growth),
+            || (services.clock.unix_millis().unwrap_or(now) / 1000) as i64,
+            publisher,
+        )
+    } else if retained_closed_pass {
         crate::selection_session::execute_retained_closed_pass_requested(
             &services.store,
             state,
@@ -3385,6 +3419,7 @@ fn try_staged_selection(
             .map_or(StoreError::Unavailable, |failure| failure.error)));
     }
     if result.completed {
+        session.growth_welcome_pending = growth_welcome;
         panda_delivery::clear_selection(session);
         session.assault_attachment.clear();
         session.channel_reconnect = false;
@@ -3440,6 +3475,9 @@ fn try_staged_selection(
             session
                 .forest_first_display
                 .completed_selection(row.id, forest_display_profile.as_ref().cloned());
+            session
+                .battlepass_first_page
+                .completed_selection(row.id, battlepass_profile.as_ref().cloned());
             session.jar_quote.retire();
             session
                 .honey_first
@@ -5721,12 +5759,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         jewel_refusal: Default::default(),
         world_tree_portal: Default::default(),
         forest_first_display: Default::default(),
+        battlepass_first_page: Default::default(),
         jar_quote: Default::default(),
         honey_first: Default::default(),
         fruit_welfare: Default::default(),
         flower_default: Default::default(),
         jar_free_wood: Default::default(),
         growth_roster_designation: Default::default(),
+        growth_welcome_pending: None,
+        growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
         title_stay: None,
@@ -5817,7 +5858,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 )?;
                 growth_equip_ticket_delivery::post(&mut writer, &mut session, services)?;
                 sync_peer_binding(&mut session, services)?;
+                if post.opcode == 7
+                    && let Some(marker) = session.growth_welcome_return_pending.take()
+                {
+                    let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                    growth.finish_retained_return(&session, services, marker);
+                    session.growth_roster_designation = growth;
+                }
                 if post.opcode == 4 {
+                    if let Some(growth) = session.growth_welcome_pending.take() {
+                        growth_welcome_delivery::publish_actual(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            growth,
+                        )?;
+                    }
                     let mut honey = std::mem::take(&mut session.honey_first);
                     honey_first_delivery::publish_selection(&session, services, &mut honey);
                     session.honey_first = honey;
@@ -5838,6 +5894,15 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         &mut forest,
                     );
                     session.forest_first_display = forest;
+                    result?;
+                    let mut page = std::mem::take(&mut session.battlepass_first_page);
+                    let result = battlepass_first_page_delivery::publish_selection(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &mut page,
+                    );
+                    session.battlepass_first_page = page;
                     result?;
                     // Preserve actual post-binding C4 readiness before A139 observes it.
                     let mut jewel = std::mem::take(&mut session.jewel_refusal);
@@ -5986,6 +6051,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .classic_clock
                     .begin_frame(packet.key.opcode, 13 + packet.body.len())?;
             }
+            session
+                .airship_first_fleet
+                .observe_trade_frame(13 + packet.body.len())?;
             stream.set_read_timeout(Some(Duration::from_millis(500)))?;
             let now = services.clock.unix_millis()?;
             command_guard = Some(
@@ -6006,7 +6074,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             // A032 requires the actual explicit C1/C8 CharacterList lifecycle.
             // A character selection/roster mutation/retirement cannot carry
             // the old closed-origin witness into a new context.
+            let mut growth_welcome_c4 =
+                if packet.key.class == 1 && packet.key.opcode == 4 && packet.body == [0, 0] {
+                    let mut growth = std::mem::take(&mut session.growth_roster_designation);
+                    let captured =
+                        growth.capture_welcome_selection(&session, services, &packet.body);
+                    session.growth_roster_designation = growth;
+                    captured
+                } else {
+                    None
+                };
             if matches!(packet.key.opcode, 1..=7) {
+                session.growth_welcome_pending = None;
+                session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
                 let mut growth = std::mem::take(&mut session.growth_roster_designation);
@@ -8138,6 +8218,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.world_tree = tree;
                         result?
                     } => {}
+                // A111 exact first ordinary owner rumor only.
+                681 if packet.key.class == 1
+                    && airship_first_fleet_delivery::rumor_exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_first_rumor(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
+                        result?
+                    } => {}
                 // A109/A110 only exact first current source item1 buy and one fresh slot0 sale.
                 681 if packet.key.class == 1
                     && airship_first_fleet_delivery::trade_exact_request(&packet.body)
@@ -8149,6 +8244,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services,
                             &mut fleet,
                             &packet.body,
+                            || crate::classic_jar::transport::available(&stream),
                         );
                         session.airship_first_fleet = fleet;
                         result?
@@ -8346,6 +8442,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.airship_first_fleet.retire();
                         session.world_tree_portal.retire();
                         session.forest_first_display.retire();
+                        session.battlepass_first_page.retire();
                         session.jar_quote.retire();
                         session.jewel_refusal.retire();
                         session.honey_first.retire();
@@ -10189,6 +10286,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.pixel_entry = pixel;
                     let mut forest = std::mem::take(&mut session.forest_first_display);
                     forest.observe_authenticated(&session);
+                    if packet.key.class == 1 {
+                        let mut page = std::mem::take(&mut session.battlepass_first_page);
+                        page.observe_authenticated(&session);
+                        session.battlepass_first_page = page;
+                    }
                     session.forest_first_display = forest;
                     if packet.key.class == 1 {
                         let mut fleet = std::mem::take(&mut session.airship_first_fleet);
@@ -10371,6 +10473,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     );
                     let wood_profile = jar_free_wood_delivery::capture_profile(services);
                     let fruit_profile = fruit_welfare_first_delivery::capture_profile(services);
+                    let battlepass_profile = session.battlepass_first_page.capture_selection(
+                        services,
+                        packet.key.class == 1 && packet.body == [0, 0],
+                    );
                     if try_staged_selection(
                         &mut writer,
                         &mut session,
@@ -10393,6 +10499,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &wood_profile,
                             &forest_display_profile,
                             &fruit_profile,
+                            &battlepass_profile,
+                            growth_welcome_c4.take(),
                         ),
                     )? {
                         continue;
@@ -10512,6 +10620,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .forest_first_display
                             .completed_selection(row.id, forest_display_profile.as_ref().cloned());
+                        session
+                            .battlepass_first_page
+                            .completed_selection(row.id, battlepass_profile.as_ref().cloned());
                         session.jar_quote.retire();
                         session
                             .honey_first
@@ -10586,6 +10697,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                     &session,
                                     services,
                                     forest_display_profile.as_ref(),
+                                    &prepared.snapshot,
+                                )
+                            })
+                            .or_else(|| {
+                                battlepass_first_page_delivery::selection_visibility(
+                                    &session,
+                                    services,
+                                    battlepass_profile.as_ref(),
                                     &prepared.snapshot,
                                 )
                             }) {
@@ -13427,12 +13546,32 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     } else {
                         false
                     };
+                    let battlepass_handled = if activity_current
+                        && !panda_delivery::shown(&session)
+                        && !pixel_handled
+                        && !forest_handled
+                        && !fruit_handled
+                        && !portal_handled
+                    {
+                        let mut page = std::mem::take(&mut session.battlepass_first_page);
+                        let result = battlepass_first_page_delivery::already_published_ready(
+                            &session,
+                            services,
+                            &mut page,
+                            packet.key.class == 1 && packet.body == [0; 16],
+                        );
+                        session.battlepass_first_page = page;
+                        result
+                    } else {
+                        false
+                    };
                     if activity_current
                         && !panda_delivery::shown(&session)
                         && !pixel_handled
                         && !forest_handled
                         && !fruit_handled
                         && !portal_handled
+                        && !battlepass_handled
                     {
                         live_activity_delivery::publish_changed(
                             &mut writer,
@@ -13571,11 +13710,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut fleet,
                         packet.key.class == 1 && packet.body == [0; 16],
+                        packet.key.class == 1
+                            && packet.body == [0; 16]
+                            && heartbeat_ack == [1u8, 0, 0, 0, 0],
                     );
                     session.airship_first_fleet = fleet;
                     result?;
                 }
                 7 if session.account.is_some() => {
+                    let growth_retained_return =
+                        growth_roster_designation_delivery::capture_retained_return(
+                            &session,
+                            services,
+                            packet.key.class == 1 && packet.body.is_empty(),
+                        );
                     session.assault_attachment.clear();
                     remember_public_town(&mut session, services, now)?;
                     journey_time(&mut session, services, now, true, true)?;
@@ -13602,6 +13750,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.airship_first_fleet.retire();
                     session.world_tree_portal.retire();
                     session.forest_first_display.retire();
+                    session.battlepass_first_page.retire();
                     session.jar_quote.retire();
                     session.jewel_refusal.retire();
                     session.honey_first.retire();
@@ -13633,6 +13782,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.entry_quest_pending = false;
                     send(&mut writer, 1, 7, &[1, 0, 0, 0, 0])?;
                     publish_roster(&mut writer, &mut session, services, now)?;
+                    session.growth_welcome_return_pending = growth_retained_return;
                 }
                 1724 => {
                     select_roster_image(&mut writer, &session, services, &packet.body, now)?;

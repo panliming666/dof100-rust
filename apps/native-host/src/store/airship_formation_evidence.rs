@@ -8,6 +8,9 @@ pub(crate) use navigation_evidence::KnownNavigation;
 #[path = "airship_trade_evidence.rs"]
 mod trade_evidence;
 pub(crate) use trade_evidence::KnownTrade;
+#[path = "airship_rumor_evidence.rs"]
+mod rumor_evidence;
+pub(crate) use rumor_evidence::KnownRumor;
 
 use super::*;
 use crate::store::NativeAccountSnapshot;

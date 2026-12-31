@@ -278,6 +278,7 @@ pub use roger_production::{
     roger_material_stack_limit,
 };
 
+pub mod native_acceleration_9501_metadata;
 pub mod native_hunts;
 
 // Native charm bag projection only; no live C19 or persistence path.
@@ -586,6 +587,7 @@ pub mod native_pet_sort_preview;
 pub mod native_recovery_observation;
 pub mod native_rune_reroll_observation;
 pub mod native_rune_upgrade_observation;
+pub mod native_summer_juice_recipe;
 pub mod native_title_history_display;
 
 pub mod native_adventure_mastery_level_display;

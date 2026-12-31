@@ -406,3 +406,16 @@ impl NativeMysqlStore {
         Ok(RosterWriteOutcome::Committed(Box::new(known)))
     }
 }
+
+#[path = "growth_roster_prior_zero.rs"]
+mod prior_zero;
+pub(crate) use prior_zero::PriorZeroRead;
+
+/// Private exact pending ordinary own source read for the growth welcome stage.
+pub(super) fn compare_pending_for_welcome(
+    tx: &mut mysql::Transaction<'_>,
+    owner: &str,
+    role: u16,
+) -> Result<RosterRead, StoreError> {
+    current_read(tx, owner, role, false)
+}

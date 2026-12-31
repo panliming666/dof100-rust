@@ -6,22 +6,25 @@ use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Durat
 mod adventure_name;
 mod airship_first_fleet;
 pub(crate) use airship_first_fleet::formation_evidence::{
-    FormationEvidence, KnownFormation, KnownNavigation, KnownTrade,
+    FormationEvidence, KnownFormation, KnownNavigation, KnownRumor, KnownTrade,
 };
 mod arad;
 pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
+pub(crate) mod battlepass_first_page_evidence;
 mod entry;
 pub(crate) mod epic_choice_refusal;
 pub(crate) mod forest_display_evidence;
 mod fruit_welfare_first;
 mod growth_gate_denial;
 mod growth_roster_designation;
+mod growth_welcome_first;
 pub(crate) use growth_roster_designation::{
-    KnownRosterDesignation, RosterRead, RosterWriteOutcome,
+    KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
+pub(crate) use growth_welcome_first::KnownWelcomeFirst;
 mod honey_first;
 mod jar_free_wood;
 pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};

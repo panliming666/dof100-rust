@@ -10,6 +10,9 @@ pub(crate) use navigation_preview::NavigationWrite;
 #[path = "game_airship_first_purchase.rs"]
 pub(super) mod purchase_delivery;
 pub(crate) use purchase_delivery::TradeWrite;
+#[path = "game_airship_rumor_candidate.rs"]
+pub(super) mod rumor_delivery;
+pub(crate) use rumor_delivery::RumorWrite;
 
 use super::*;
 use crate::airship_first_fleet::formation::{self, ExpectedFormation};

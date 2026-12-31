@@ -12,6 +12,9 @@ use super::*;
 #[path = "airship_manual_transit.rs"]
 pub(crate) mod manual_transit;
 
+#[path = "airship_first_auto_return.rs"]
+mod auto_return;
+
 const DEPART: [i32; 2] = [2557, 13];
 const MOVE: [i32; 4] = [2557, 21, 12, 7];
 const DOCK: [i32; 5] = [2557, 16, 301, 12, 7];
@@ -193,7 +196,7 @@ fn inputs(
     Ok(Some((day, market, sites)))
 }
 
-/// Three exact source actions only, each requiring the complete preceding
+/// Exact source actions, each requiring the complete preceding
 /// same-owner canonical document from independent actual source evidence.
 /// Unknown choices and repeated legal actions return None, not a blanket
 /// refusal or new movement/route authority.
@@ -238,7 +241,12 @@ pub(crate) fn expected_navigation(
                 &[PORT, 1],
             )
         } else {
-            return Ok(None);
+            // Only the fixed source-derived pure business calculation.
+            // Existing caller admission/dispatch is unchanged.
+            if let Some(plan) = super::battle::expected_enemy_move(role, saved, now, request)? {
+                return Ok(Some(plan));
+            }
+            return auto_return::expected_auto_route(role, saved, now, request);
         };
     if actual != &exact_document(&role.account_id, day, &sites, prior)? {
         return Ok(None);
@@ -256,6 +264,38 @@ pub(crate) fn expected_navigation(
         section_body,
         ack_body: ack(action, values),
     }))
+}
+
+/// Read-only expected arrival for the existing fixed return stage.
+pub(crate) fn expected_natural_arrival(
+    role: &CharacterRecord,
+    saved: &JourneyDocument,
+    now: i64,
+) -> Result<Option<ExpectedNavigation>, StoreError> {
+    Ok(
+        auto_return::expected_due_return(role, saved, now)?.map(|plan| ExpectedNavigation {
+            next_document: plan.next_document,
+            section_opcode: 2072,
+            section_body: plan.panel,
+            ack_body: Vec::new(),
+        }),
+    )
+}
+pub(crate) fn retained_auto_returned_body(
+    role: &CharacterRecord,
+    saved: &JourneyDocument,
+    now: i64,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    auto_return::retained_returned_body(role, saved, now)
+}
+pub(crate) fn exact_returned_archive(
+    row: &CharacterRecord,
+    raw: &Value,
+    normalized: &Value,
+    now: i64,
+    whole: &Value,
+) -> bool {
+    auto_return::exact_returned_archive(row, raw, normalized, now, whole)
 }
 
 /// Pure read-only expected full N2072 after exact same-port Docked5.
