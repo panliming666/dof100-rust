@@ -1,0 +1,214 @@
+name: Native isolated A012 first owned BattlePass page prefix
+on:
+  push:
+    branches: ['hold/prd-a012-battlepass-first-page-native-20261231']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/game_battlepass_first_page.rs'
+      - 'apps/native-host/src/store/battlepass_first_page_evidence.rs'
+      - 'apps/native-host/src/growth_equip_ticket/pass.rs'
+      - 'apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs'
+      - 'apps/native-host/src/growth_equip_ticket/pass/first_page_profile.rs'
+      - 'apps/native-host/src/growth_equip_ticket/pass/first_page_tests.rs'
+      - 'apps/native-host/tests/battlepass_first_page_tcp.rs'
+      - '.github/workflows/rust-a012-battlepass-first-page-native.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a012-battlepass-first-page-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A012_SOURCE_ACTUAL_HEAD: 5c576bdc6efadd3d760998fbe23695a88bd7ce3a
+  A012_SOURCE_ACTUAL_RUN: '52796302861'
+  A012_SOURCE_ACTUAL_JOB: '163422177300'
+jobs:
+  a012-battlepass-first-page-native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 5c576bdc6efadd3d760998fbe23695a88bd7ce3a
+          path: .a012-source-proof
+          sparse-checkout: |
+            tools/csharp-battlepass-first-page-source-oracle/Program.cs
+            tools/csharp-battlepass-first-page-source-oracle/Oracle.csproj
+            .github/workflows/csharp-a012-battlepass-first-page-source.yml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Verify fixed original source and #728 actual BattlePass page without rerunning source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          6c20de6cfa80e6bca2febf264dcea8cfbbabe050 Activities03/ActivityControl.Calendar03.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          5a1c32f0c1ab0a82e01bdbe3b672c9554cadb917 GameServer.BattlePass.cs
+          3e4f374da34f4b01c89788e13be2147c7458a1ea CharStore.BattlePass.cs
+          deb45cc0c50c6e8ff811ece60b62cc2666ee8e8c BattlePassLedger.cs
+          a159c10ff318d42878205089a3bb40707ef91c1a BattlePassCatalog.cs
+          b6c770351b62fe63fa9f7bbcdafcea3166c25fce battlepass-catalog.json
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          1ee7c34bd017954ea3dd9687c9c6732c535151fe CharStore.Branch.cs
+          BLOBS
+          # Original #728 actual first free 2520 C4, exact 44 rows and retained page.
+          # Native tests only first Rev1 / closed fresh retained prefix, no active-fresh claim.
+          # Native observation only; no original state import or source rerun.
+          test "$(git -C .a012-source-proof rev-parse HEAD)" = "$A012_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .a012-source-proof rev-parse 'HEAD:tools/csharp-battlepass-first-page-source-oracle/Program.cs')" = 9c3f590f13f64d7c1d0ab0963825514799c4ce29
+          test "$(git -C .a012-source-proof rev-parse 'HEAD:tools/csharp-battlepass-first-page-source-oracle/Oracle.csproj')" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git -C .a012-source-proof rev-parse 'HEAD:.github/workflows/csharp-a012-battlepass-first-page-source.yml')" = d83a3214b7042c95ea1a84b326ed9f567bf39331
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = d44338a9818f8d1f3803ac9acb269c539f73c3aa
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 64594c60beead1d363734f39eef75c72c9c25cc6
+          test "$(git rev-parse HEAD:apps/native-host/src/game_battlepass_first_page.rs)" = a5cbb668fffd8ef3ff5de3c402f2847d59fe7fe7
+          test "$(git rev-parse HEAD:apps/native-host/src/store/battlepass_first_page_evidence.rs)" = 80ddf074f750e2f908d218451b8993e8d27578cd
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass.rs)" = 81bf905d58915e76a3398992550d40e9c7664498
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs)" = 95675264377f2460e0bc13dacfaac0a12f491a8f
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_page_profile.rs)" = 18765d6690627049f5ba4514b8b4f5caca58c98d
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_page_tests.rs)" = df7015b1b1978d5d808b5b4390fd2110e2e54b97
+          test "$(git rev-parse HEAD:apps/native-host/tests/battlepass_first_page_tcp.rs)" = 65d9d82232d4f2901b43a42299e0ae798c898cbd
+          git diff --check
+      - name: Exact current A012 first-page native guards and fixture preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          private="$(mktemp -d "$RUNNER_TEMP/a012-battlepass-preflight-XXXXXX")"
+          trap 'status=$?; rm -rf -- "$private" || status=1; exit "$status"' EXIT
+          if ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked >"$private/fetch.log" 2>&1; then
+            echo 'A012 locked dependencies failed (private log withheld)'
+            exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/store.rs apps/native-host/src/game_battlepass_first_page.rs apps/native-host/src/store/battlepass_first_page_evidence.rs apps/native-host/src/growth_equip_ticket/pass.rs apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs apps/native-host/src/growth_equip_ticket/pass/first_page_profile.rs apps/native-host/src/growth_equip_ticket/pass/first_page_tests.rs apps/native-host/tests/battlepass_first_page_tcp.rs >"$private/fmt.log" 2>&1; then
+            echo 'A012 changed-file format failed (private log withheld)'
+            exit 1
+          fi
+          if ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test battlepass_first_page_tcp --locked --offline -- -D warnings >"$private/strict.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|battlepass_first_page_tcp\.rs:[0-9]{1,5}' "$private/strict.log" | sort -u | head -8 || true
+            echo 'A012 targeted strict failed (private log withheld)'
+            exit 1
+          fi
+          for target in growth_equip_ticket::pass::first_page_tests::source_first_and_fresh_page_each_increment_same_day_revision growth_equip_ticket::pass::first_page_tests::expected_page_rejects_unobserved_owner_state_day_or_paid_image; do
+            if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact >"$private/pure.log" 2>&1; then
+              echo 'A012 exact pure page failed (private log withheld)'; exit 1
+            fi
+            grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          done
+          target=native_battlepass_first_page_fixture_name_preflight
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test battlepass_first_page_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
+            echo 'A012 exact fixture name failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/test.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/test.log"
+          echo 'A012 actual fixture name pass=1'
+      - name: Actual native A012 first page prefix, one disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          label="a012-battlepass-first-page-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private="$(mktemp -d "$RUNNER_TEMP/battlepass-first-page-native-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          export RUST_AUTH_TEST_USER="audit_$(openssl rand -hex 6)" RUST_AUTH_TEST_PASSWORD="$(openssl rand -hex 24)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A012_BATTLEPASS_DATABASE="dnf100_a012_battlepass_$suffix" A012_BATTLEPASS_OWNER="fixture_$(openssl rand -hex 6)" A012_BATTLEPASS_PASSWORD="$(openssl rand -hex 24)" A012_BATTLEPASS_MAC="$(openssl rand -hex 6)" A012_BATTLEPASS_PRIVATE="$private"
+          for value in "$root_password" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD" "$A012_BATTLEPASS_DATABASE" "$A012_BATTLEPASS_OWNER" "$A012_BATTLEPASS_PASSWORD" "$A012_BATTLEPASS_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" >"$private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2>"$private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$RUST_AUTH_TEST_USER" "$RUST_AUTH_TEST_PASSWORD"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A012_BATTLEPASS_DATABASE" "$A012_BATTLEPASS_DATABASE" "$RUST_AUTH_TEST_USER"
+          } | sql >"$private/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$RUST_AUTH_TEST_PASSWORD" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$RUST_AUTH_TEST_USER" --database="$A012_BATTLEPASS_DATABASE" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          target=actual_native_own_battlepass_first_page_prefix
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test battlepass_first_page_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|battlepass_first_page_tcp\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
+            echo 'A012 actual BattlePass first page prefix failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A012_BATTLEPASS_FIRST_PAGE_PREFIX_PASS original_source_run=52796302861 actual_auth=3 closed_page_zero=2 actual_first_page=1 exact_pass21_missions529_claim28=1 all_44_rows_zero=1 fresh_closed_retained=1 own_pass_commits=1 no_paid_no_claim_no_assets=true'
+          grep -Eq "^(test $target \.\.\. )?$marker$" "$private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/native.log"
+          echo "$marker"
+      - name: Remove only this run's isolated container and anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a012-battlepass-first-page-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A012 exact isolated cleanup failed'
+            exit 1
+          fi

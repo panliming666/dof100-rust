@@ -656,3 +656,8 @@ pub(crate) fn retained_closed_ledger(value: &Value, owner: &str) -> Result<(), S
     }
     Ok(())
 }
+
+pub(crate) mod first_free_page;
+pub(crate) mod first_page_profile;
+#[cfg(test)]
+mod first_page_tests;
