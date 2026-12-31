@@ -10,7 +10,19 @@ fn actual_map7_after_map9(
 ) {
     // Reuse the exact actual prior native map6 and map9 continuation.
     actual_map9_after_map6(client, sql, clock, source);
-    let expected_source = &source["Map7"];
+    actual_current_map7(client, sql, clock, &source["Map7"], false);
+}
+
+// Only the already-verified normal current-owner map7 operation is shared.
+// The extra round is permitted by the test only after an actual source
+// observation and the real preceding map7 return.
+fn actual_current_map7(
+    client: &mut Client,
+    sql: &mut Conn,
+    clock: &SystemHostClock,
+    expected_source: &Value,
+    reached13: bool,
+) {
     assert!(
         [
             "ActualNatural3145HandIn",
@@ -28,11 +40,17 @@ fn actual_map7_after_map9(
     );
     assert_eq!(expected_source["ActualRooms"], 7);
     assert_eq!(expected_source["ActualKills"], 52);
-    assert_eq!(expected_source["ReachedNatural13"], false);
-    assert_eq!(expected_source["GateMoveActual"], true);
+    assert_eq!(expected_source["ReachedNatural13"], reached13);
+    let gate_move = expected_source["GateMoveActual"].as_bool().unwrap();
+    if !reached13 {
+        assert!(gate_move);
+    }
     println!("NATIVE_NATURAL_3145_MAP7_STAGE prior");
     let (_, own, original) = map6_progress(sql, clock);
     assert!(own.job == 9 && own.level >= 11 && original["Tutorial"] == true);
+    if reached13 {
+        assert!((11..13).contains(&own.level));
+    }
     assert!(original["Accepted"] == json!([]) && original["Completed"] == json!([3145]));
     assert_eq!(original["Level"], expected_source["PriorLevel"]);
     assert_eq!(original["Exp"], expected_source["PriorExp"]);
@@ -40,8 +58,8 @@ fn actual_map7_after_map9(
     assert!(original["Fatigue"].as_i64().unwrap() > 0);
     let archive = own.state().unwrap()["dungeon_reward_receipts"].clone();
     assert!(archive.is_object());
-    // #832 actually made this normal gate move after the genuine map9 reselect.
-    {
+    // The source actual observation decides whether the ordinary gate move occurred.
+    if gate_move {
         let mut area = 38u32.to_le_bytes().to_vec();
         area.push(2);
         area.extend(1677u16.to_le_bytes());
@@ -297,7 +315,11 @@ fn actual_map7_after_map9(
     assert_eq!(saved.id, own.id);
     assert!(saved.account_id == own.account_id);
     assert_eq!(saved_view["Level"], expected_source["FinalLevel"]);
-    assert!((11..13).contains(&saved.level));
+    if reached13 {
+        assert!(saved.level >= 13);
+    } else {
+        assert!((11..13).contains(&saved.level));
+    }
     assert_eq!(saved_view["Exp"], expected_source["FinalExp"]);
     assert_eq!(saved_view["Exp"], settled_view["Exp"]);
     assert_eq!(
@@ -332,11 +354,19 @@ fn actual_map7_after_map9(
         snapshot(sql) == saved_physical,
         "same owner reselect physical retention"
     );
-    println!(
-        "NATIVE_NATURAL_AFTER_MAP9_MAP7_PASS same-owner-map9=1 no-accepted-quest=1 actual-map7=1 rooms={} enemies={} one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=0 no-acceleration=true",
-        seen.len(),
-        kills
-    );
+    if reached13 {
+        println!(
+            "NATIVE_NATURAL_MAP7_EXTRA_PASS same-owner-first-map7=1 no-accepted-quest=1 actual-map7=1 rooms={} enemies={} one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=1 no-acceleration=true",
+            seen.len(),
+            kills
+        );
+    } else {
+        println!(
+            "NATIVE_NATURAL_AFTER_MAP9_MAP7_PASS same-owner-map9=1 no-accepted-quest=1 actual-map7=1 rooms={} enemies={} one-settlement=1 real-free-card=1 same-owner-reselect=1 reached-level13=0 no-acceleration=true",
+            seen.len(),
+            kills
+        );
+    }
 }
 
 #[test]
