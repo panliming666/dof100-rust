@@ -80,7 +80,7 @@ jobs:
           check_blob 1a76ab6702d84db2a418a838a38ac21a1b74c046 apps/native-host/src/store/session.rs native-existing-store
           check_blob f7ca36fef32ac9e12fcf34f57fb67c0c0e57deab apps/native-host/tests/natural_3146_toby.rs native-toby
           check_blob ab7521036425c70f3c27533695bf134bfd66ef22 apps/native-host/src/story3146_combat.rs native-combat
-          check_blob 65a5a70367a46221dfd0b18f065c44b385c473cf apps/native-host/src/ordinary3_combat.rs native-existing-replay
+          check_blob 304828cf17119bcc124f2e0144ae67c00e2c961b apps/native-host/src/ordinary3_combat.rs native-existing-replay
           check_blob ba44f342f6c03539e0f67a6e9efd1241964bc40a apps/native-host/src/story3146_map_step.rs native-map-completion
           check_blob 82252d3e9a9856545e44053bafdf87590ad30eae apps/native-host/src/ordinary3_session.rs native-session
           check_blob 1abc6e3f11278821818352d8ee54e0a74a3b8f3f apps/native-host/tests/natural_3146_map_step.rs native-map-step
