@@ -157,6 +157,8 @@ fn actual_stage_new_account_initial86_private() {
     let (store, mut sql) = new_schema(&staged_db, &user, &sql_password);
     let empty = capture(&mut sql);
     assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
+    assert_eq!(store.check_launch_realm_consistency(), Ok(()));
+    assert!(capture(&mut sql) == empty);
     // Trusted operator configuration only, in this known new isolated schema;
     // no account, role, gameplay fact, stage or asset is seeded.
     sql.exec_drop(
@@ -174,6 +176,35 @@ fn actual_stage_new_account_initial86_private() {
             && start.documents == [(REALM_KEY.to_owned(), 1, REALM90.to_owned())]
     );
 
+    // Independent read-only startup consistency checks on this generated
+    // selected schema. The original historical store cannot silently start
+    // against a persisted staged realm.
+    assert_eq!(
+        store.check_launch_realm_consistency(),
+        Err(StoreError::InvalidConfig)
+    );
+    for (launch, expected) in [
+        (config90.clone(), Ok(())),
+        (config86.clone(), Err(StoreError::InvalidConfig)),
+    ] {
+        let database_config = NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &staged_db,
+            &user,
+            sql_password.clone(),
+        )
+        .unwrap();
+        let stage_reader =
+            NativeMysqlStore::open_with_launch_config(database_config, launch).unwrap();
+        assert_eq!(stage_reader.check_launch_realm_consistency(), expected);
+        assert!(
+            stage_reader
+                .launch_config()
+                .require_live_startup_ready()
+                .is_err()
+        );
+    }
+    assert!(capture(&mut sql) == start);
     let auth = AuthService::new(
         Arc::new(IsolatedStageRepository {
             store: store.clone(),
@@ -301,5 +332,162 @@ fn actual_stage_new_account_initial86_private() {
     assert!(capture(&mut historical_sql) == old);
     println!(
         "NATIVE_CAP_STAGE_FRESH_ACCOUNT_PASS actual_register=3 staged_own_empty86=2 exact_doc_rev1=2 separate_owners=1 duplicate_zero=2 original_login=1 mismatched_realm_zero=1 historical_unchanged=1 no_role_or_gameplay_grant=true"
+    );
+}
+
+// Actual stage initializer and ordinary fresh role creation only.
+// The normal game startup readiness guard remains in force: no listener,
+// game session, C4 token, current owner witness, tutorial, or stage gate.
+#[test]
+#[ignore = "generated isolated private DB, stage account + existing ordinary role creation only"]
+fn actual_stage_initial86_fresh_role_private() {
+    use dof100_domain::native_encoded_name::{
+        NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+    };
+    let positive_db = env("CAP_STAGE_ROLE_POS_DATABASE");
+    let absent_db = env("CAP_STAGE_ROLE_ABSENT_DATABASE");
+    let user = env("CAP_STAGE_SQL_USER");
+    let sql_password = env("CAP_STAGE_SQL_PASSWORD");
+    let owner1 = env("CAP_STAGE_OWNER1");
+    let owner2 = env("CAP_STAGE_OWNER2");
+    let pass1 = env("CAP_STAGE_PASSWORD1");
+    let pass2 = env("CAP_STAGE_PASSWORD2");
+    let mac = env("CAP_STAGE_MAC");
+    assert!(
+        generated_db(&positive_db, "dnf100_cap_role_pos_")
+            && generated_db(&absent_db, "dnf100_cap_role_absent_")
+            && positive_db != absent_db
+    );
+    assert!(hex(&user, "cn100_audit_", 12) && hex(&sql_password, "", 48) && hex(&mac, "", 12));
+    assert!(
+        hex(&owner1, "cap_stage_", 8)
+            && hex(&owner2, "cap_stage_", 8)
+            && owner1 != owner2
+            && hex(&pass1, "", 48)
+            && hex(&pass2, "", 48)
+            && pass1 != pass2
+    );
+    const REALM86: &str = r#"{"schema_version":1,"rule_version":1,"release_highest":86}"#;
+    const HAS_MAP3: &[u8]=br#"{"mode":"staged","schema_version":1,"rule_version":1,"catalog_version":1,"release_highest":86,"rules":[{"key":{"kind":"ordinary_base","dungeon":3},"required_stage":86}]}"#;
+    for (database, owner, password, raw_config, role_text) in [
+        (&positive_db, &owner1, &pass1, HAS_MAP3, "初档见证甲"),
+        (&absent_db, &owner2, &pass2, STAGED86, "初档见证乙"),
+    ] {
+        let config = parse_local_launch_config(Some(raw_config)).unwrap();
+        assert!(
+            config.require_live_startup_ready().is_err(),
+            "explicit staged runtime remains closed"
+        );
+        let (store, mut sql) = new_schema(database, &user, &sql_password);
+        let empty = capture(&mut sql);
+        assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
+        assert_eq!(store.check_launch_realm_consistency(), Ok(()));
+        assert!(capture(&mut sql) == empty);
+        // Same approved test-only realm creation convention as #796, no
+        // account/role/stage state seeded. The normal registration creates
+        // its own stage document atomically using the existing store method.
+        sql.exec_drop(
+            "INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,1,:payload)",
+            params! {"key"=>REALM_KEY,"payload"=>REALM86},
+        )
+        .unwrap();
+        assert_eq!(sql.affected_rows(), 1);
+        let start = capture(&mut sql);
+        assert!(
+            start.revision == empty.revision
+                && start.globals == empty.globals
+                && start.accounts.is_empty()
+                && start.role_count == 0
+                && start.documents == [(REALM_KEY.to_owned(), 1, REALM86.to_owned())]
+        );
+        // Read-only consistency fence on this same generated schema. Neither
+        // exact matching configuration nor an initial account permits live startup.
+        assert_eq!(
+            store.check_launch_realm_consistency(),
+            Err(StoreError::InvalidConfig)
+        );
+        let mismatched = parse_local_launch_config(Some(STAGED90)).unwrap();
+        for (policy, expected) in [
+            (config.clone(), Ok(())),
+            (mismatched, Err(StoreError::InvalidConfig)),
+        ] {
+            let mysql_config = NativeMysqlConfig::local(
+                "127.0.0.1:33360".parse().unwrap(),
+                database,
+                &user,
+                sql_password.clone(),
+            )
+            .unwrap();
+            let reader = NativeMysqlStore::open_with_launch_config(mysql_config, policy).unwrap();
+            assert_eq!(reader.check_launch_realm_consistency(), expected);
+            assert!(reader.launch_config().require_live_startup_ready().is_err());
+        }
+        assert!(capture(&mut sql) == start);
+        let auth = AuthService::new(
+            Arc::new(IsolatedStageRepository {
+                store: store.clone(),
+                config,
+            }),
+            Arc::new(PendingLogins::default()),
+        );
+        let seconds = (SystemHostClock.unix_millis().unwrap() / 1000) as i64;
+        let register = request(owner, password);
+        assert_eq!(auth.register(&register, seconds).unwrap().status, 200);
+        let registered = capture(&mut sql);
+        assert!(
+            registered.revision == start.revision + 1
+                && registered.accounts.len() == 1
+                && registered.role_count == 0
+                && registered.documents.len() == 2
+        );
+        exact_document(&registered, owner);
+        let login =
+            serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac})).unwrap();
+        assert_eq!(
+            auth.login(&login, SystemHostClock.unix_millis().unwrap())
+                .unwrap()
+                .status,
+            200
+        );
+        assert!(capture(&mut sql) == registered);
+        let profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+        let name = NativeEncodedRoleName::from_decoded(profile, role_text).unwrap();
+        assert_eq!(name.raw().len(), 10);
+        // Exact existing ordinary production create_character invocation
+        // from #740; no generated gameplay/quest/level beyond original Lv1.
+        let created = store
+            .create_character(owner, &name, 2, 1, 50, seconds)
+            .unwrap()
+            .unwrap();
+        assert!(
+            created.account_id == *owner
+                && created.level == 1
+                && created.job == 2
+                && created.slot == 0
+                && created.effective_experience().unwrap() == 0
+                && created.state().unwrap()["grow_type"] == 1
+        );
+        assert_ne!(created.state().unwrap()["tutorial_finished"], true);
+        let after = capture(&mut sql);
+        assert!(
+            after.revision == registered.revision + 1
+                && after.accounts == registered.accounts
+                && after.role_count == 1
+                && after.documents == registered.documents
+        );
+        exact_document(&after, owner);
+        let raw: String=sql.exec_first("SELECT snapshot_json FROM cn100_characters WHERE account_id=:owner AND character_id=:id",params!{"owner"=>owner,"id"=>created.id}).unwrap().unwrap();
+        let stored: CharacterRecord = serde_json::from_str(&raw).unwrap();
+        assert!(
+            stored.account_id == created.account_id
+                && stored.id == created.id
+                && stored.slot == 0
+                && stored.level == 1
+                && stored.state().unwrap() == created.state().unwrap()
+        );
+        assert!(capture(&mut sql) == after);
+    }
+    println!(
+        "NATIVE_CAP_STAGE_FRESH_ROLE_PRIVATE_PASS actual_register=2 actual_login=2 actual_ordinary_lv1=2 initial86_doc_unchanged=2 disjoint_schema=1 no_game_start_or_c4_or_entry=true realm_read_checks=8 realm_zero_write=true"
     );
 }
