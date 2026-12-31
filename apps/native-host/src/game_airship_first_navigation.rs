@@ -2,6 +2,7 @@
 //! A new stage can only follow successfully sent source response bytes from the
 //! actual prior known commit. Archived data can only render exact docked view.
 use super::*;
+use crate::airship_first_fleet::battle::ship_build;
 use crate::airship_first_fleet::navigation as expected;
 use crate::store::KnownNavigation;
 use serde_json::Value;
@@ -21,6 +22,7 @@ enum Stage {
     AutoStarted,
     EnemyMoved,
     Won,
+    ShipBuild(usize),
 }
 
 fn exact(body: &[u8], values: &[i32]) -> bool {
@@ -33,7 +35,21 @@ fn exact(body: &[u8], values: &[i32]) -> bool {
 
 // Only the exact source-verified fixed ordinary route; the current published
 // owner-stage marker remains mandatory for every transition.
+fn ship_build_index(stage: Stage) -> Option<usize> {
+    match stage {
+        Stage::Won => Some(0),
+        Stage::ShipBuild(index) => Some(index),
+        _ => None,
+    }
+}
 fn transition(stage: Stage, body: &[u8]) -> Option<(Option<Stage>, u16)> {
+    if let Some(index) = ship_build_index(stage) {
+        let opcode = ship_build::step_opcode(index, body)?;
+        return Some((
+            ship_build::more(index).then_some(Stage::ShipBuild(index + 1)),
+            opcode,
+        ));
+    }
     use Stage::*;
     match stage {
         Formed if exact(body, &[2557, 13]) => Some((Some(Departed), 2072)),
@@ -62,6 +78,7 @@ pub(in crate::game::airship_first_fleet_delivery) fn exact_request(body: &[u8]) 
     ]
     .into_iter()
     .any(|stage| transition(stage, body).is_some())
+        || ship_build::route_request(body)
 }
 
 // Independent nonserializable observation of actual source formation wire
@@ -211,8 +228,14 @@ impl NavigationWrite<'_> {
     pub(crate) fn seconds(&self) -> i64 {
         self.now
     }
+    pub(crate) fn ship_build_index(&self) -> Option<usize> {
+        ship_build_index(self.published.stage)
+    }
     pub(crate) fn fighting(&self) -> bool {
-        self.published.stage == Stage::EnemyMoved && exact(&self.request, &[2557, 9, 108, 11, 14])
+        (self.published.stage == Stage::EnemyMoved && exact(&self.request, &[2557, 9, 108, 11, 14]))
+            || self
+                .ship_build_index()
+                .is_some_and(|i| ship_build::step_opcode(i, &self.request) == Some(2076))
     }
     pub(crate) fn arriving(&self) -> bool {
         self.arriving
@@ -308,7 +331,19 @@ pub(in crate::game::airship_first_fleet_delivery) fn seal_navigation<'a>(
         return None;
     }
     let opcode = transition(published.stage, body)?.1;
-    let valid_plan = if published.stage == Stage::EnemyMoved {
+    let valid_plan = if let Some(index) = ship_build_index(published.stage) {
+        let plan =
+            ship_build::expected_ship_build(row, first.document(), now, index, body).ok()??;
+        plan.next_document
+            .as_ref()
+            .is_some_and(|(r, _)| first.document().revision.checked_add(1) == Some(*r))
+            && plan.sections.first().is_some_and(|(op, _)| *op == opcode)
+            && (if opcode == 2076 {
+                plan.sections.iter().map(|(op, _)| *op).eq([2076, 2074])
+            } else {
+                plan.sections.len() == 1
+            })
+    } else if published.stage == Stage::EnemyMoved {
         let plan = crate::airship_first_fleet::battle::expected_battle_write(
             row,
             first.document(),
@@ -474,7 +509,7 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_navigation(
     }
     let (opcode, section, ack) = known.packets();
     if opcode != context.opcode
-        || (if context.next == Some(Stage::Won) {
+        || (if context.opcode == 2076 {
             !matches!(known.extra_sections(), [(2074, _)])
         } else {
             !known.extra_sections().is_empty()
@@ -813,6 +848,11 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_battle_won_readonly
     let Some(body) = crate::airship_first_fleet::battle::retained_won_body(row, document, now)
         .ok()
         .flatten()
+        .or_else(|| {
+            ship_build::retained_ship_build_body(row, document, now)
+                .ok()
+                .flatten()
+        })
     else {
         return Ok(false);
     };

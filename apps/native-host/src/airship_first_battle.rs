@@ -3,6 +3,9 @@
 //! No registration, live writer, owner/route authority, RNG, or transport.
 use super::*;
 
+#[path = "airship_first_ship_build.rs"]
+pub(crate) mod ship_build;
+
 const MOVE: [i32; 4] = [2557, 21, 11, 14];
 const FIGHT: [i32; 5] = [2557, 9, 108, 11, 14];
 const PORT: i32 = 301;
