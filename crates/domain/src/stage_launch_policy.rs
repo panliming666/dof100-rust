@@ -1,8 +1,8 @@
 //! Supplemental, read-only staged-launch game policy. This is not an entry permit.
 //! Existing source eligibility remains authoritative in both modes.
 use crate::{
-    content_stage::ContentStage,
-    native_level_progression::{LevelProgressionPlan, OriginalLevelXp, experience_for_level},
+    content_stage::{ContentStage, ProgressionPolicy, StageExperiencePlan},
+    native_level_progression::OriginalLevelXp,
     native_stage_manifest::{StageContentKey, StageManifest},
 };
 
@@ -69,7 +69,6 @@ pub enum LaunchExperienceDeferred {
     MissingQualification,
     LaterStagePolicy,
     ExistingBeyondLimit,
-    CrossingDecisionRequired,
 }
 
 impl StageLaunch {
@@ -140,31 +139,31 @@ impl StageLaunch {
     }
 
     /// Compare an already determined, independently verified earned EXP amount.
-    /// Projection only, no reward calculation or state update. Earlier cap
-    /// overflow is intentionally undecided: no discard, bank, split or other
-    /// interpretation is produced. Later staged policy remains deferred.
+    /// Projection only, no reward calculation or state update. At the confirmed
+    /// 86/90 cap discard excess EXP rather than banking or replaying it.
+    /// Later staged policy remains deferred.
     pub fn compare_verified_exp(
         self,
         qualified: Option<ContentStage>,
         current: OriginalLevelXp,
         earned: u64,
-    ) -> Result<LevelProgressionPlan, LaunchExperienceDeferred> {
+    ) -> Result<StageExperiencePlan, LaunchExperienceDeferred> {
         use LaunchExperienceDeferred as D;
         let effective = match self.effective_limit(qualified) {
-            StageLimit::Legacy => return Ok(current.plan_verified_amount(earned)),
+            StageLimit::Legacy => {
+                return Ok(StageExperiencePlan {
+                    original: current.plan_verified_amount(earned),
+                    discarded_at_stage_cap: 0,
+                });
+            }
             StageLimit::UnknownAccountQualification => return Err(D::MissingQualification),
             StageLimit::Known(stage) => stage,
         };
         if !matches!(effective, ContentStage::Level86 | ContentStage::Level90) {
             return Err(D::LaterStagePolicy);
         }
-        let cap = experience_for_level(effective.max_level()).expect("fixed original level");
-        if current.level() > effective.max_level() || current.total_exp() > cap {
-            return Err(D::ExistingBeyondLimit);
-        }
-        if earned > cap - current.total_exp() {
-            return Err(D::CrossingDecisionRequired);
-        }
-        Ok(current.plan_verified_amount(earned))
+        ProgressionPolicy::new(effective)
+            .plan_verified_amount(current, earned)
+            .map_err(|_| D::ExistingBeyondLimit)
     }
 }
