@@ -7,6 +7,15 @@ use serde_json::Value;
 /// Current C# dev N2, including favorite position and rename entitlement flags.
 /// Input is the complete authenticated account roster already ordered by SQL slot.
 pub fn roster_body(rows: &[CharacterRecord], slots: u16, now: i64) -> Result<Vec<u8>, StoreError> {
+    roster_for_channel(rows, slots, now, false)
+}
+
+pub(crate) fn roster_for_channel(
+    rows: &[CharacterRecord],
+    slots: u16,
+    now: i64,
+    anton: bool,
+) -> Result<Vec<u8>, StoreError> {
     if rows.len() > 50
         || slots > 50
         || rows
@@ -69,6 +78,17 @@ pub fn roster_body(rows: &[CharacterRecord], slots: u16, now: i64) -> Result<Vec
         tail[36] = 4;
         tail[63] = 1;
         tail[65] = row.favorite_slot;
+        // CN100 checks this prerequisite before it sends C4 on channel 23.
+        // Only advertise the staged quest to its eligible role, never to siblings.
+        if anton
+            && matches!(row.level, 86 | 90)
+            && state
+                .get("completed_quests")
+                .and_then(Value::as_array)
+                .is_some_and(|q| q.iter().any(|id| id.as_u64() == Some(12829)))
+        {
+            tail[46] = 1;
+        }
         body.extend(tail);
     }
     body.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);

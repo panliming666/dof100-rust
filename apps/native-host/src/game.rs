@@ -1,9 +1,10 @@
+#[cfg(test)]
+use crate::roster::roster_body;
 use crate::{
     adventure::NativeAdventureProfile,
     auth::{ChannelHandoff, PendingLogins, normalize_mac},
     auth_http::{HostClock, SystemHostClock},
     online_delivery::{PeerEndpoint, SharedWriter},
-    roster::roster_body,
     store::{CharacterRecord, NativeMysqlStore, StoreError},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -34,6 +35,8 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
+#[path = "game_anton86.rs"]
+mod anton86;
 pub(crate) use airship_first_fleet_delivery::{
     FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
 };
@@ -624,6 +627,8 @@ impl Drop for NativeGameServer {
 }
 
 struct Session {
+    anton86: Option<anton86::Trial>,
+    anton_channel: bool,
     peer: u32,
     account: Option<String>,
     verified_mac: Option<String>,
@@ -5868,8 +5873,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         peer,
     };
     let mut writer = endpoint.writer.clone();
-    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+    let local_anton = std::env::var("DNF100_ANTON86_LOCAL").as_deref() == Ok("1")
+        && remote_ip.is_loopback()
+        && services.config.public_address.is_loopback();
+    #[cfg(test)]
+    let gateway_principal = crate::anton_flow_test::authenticate_qa_gateway(&mut stream)?;
+    let mut welcome = login_body(peer, &services.config);
+    if local_anton && std::env::var("DNF100_ANTON86_CHANNEL").as_deref() == Ok("23") {
+        welcome[3] = 23;
+    }
+    send(&mut writer, 1, 1, &welcome)?;
     let mut session = Session {
+        anton86: None,
+        anton_channel: local_anton && welcome[3] == 23,
         peer,
         account: None,
         verified_mac: None,
@@ -5960,6 +5976,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         growth_ticket_post: None,
         battle_pass_view: None,
     };
+    #[cfg(test)]
+    if let Some(authenticated) = gateway_principal {
+        session.account = Some(authenticated);
+    }
     let mut command_guard = None;
     let result = (|| -> io::Result<()> {
         let mut post_dispatch: Option<DispatchPost> = None;
@@ -6180,6 +6200,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
+                    if local_anton && session.anton86.is_some() && !writer.retired() {
+                        let _guard = services
+                            .command_gate
+                            .lock()
+                            .map_err(|_| io::Error::other("native command gate"))?;
+                        anton86::poll(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            services.clock.unix_millis()? / 1000,
+                        )?;
+                    }
                     if ordinary_card_scope(&session) {
                         let _idle_guard = services
                             .command_gate
@@ -6196,6 +6228,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             let Some(packet) = read_native_client_packet(&mut stream)? else {
                 break;
             };
+            if local_anton {
+                eprintln!(
+                    "anton-local C{} len={} area={}/{} phase={}",
+                    packet.key.opcode,
+                    packet.body.len(),
+                    session.room_runtime.town,
+                    session.room_runtime.area,
+                    session.room_runtime.phase
+                );
+            }
             if session.classic_clock.character.is_some() {
                 session
                     .classic_clock
@@ -6221,6 +6263,22 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            if local_anton
+                && packet.key.class == 1
+                && anton86::dispatch(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?
+            {
+                // This early handler runs before DispatchPost is installed.
+                // Release the gate here so the next command and idle tick can proceed.
+                drop(command_guard.take());
+                continue;
+            }
             // A032 requires the actual explicit C1/C8 CharacterList lifecycle.
             // A character selection/roster mutation/retirement cannot carry
             // the old closed-origin witness into a new context.
@@ -10551,7 +10609,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         retry(&mut writer, &mut session)?;
                         break;
                     }
-                    send(&mut writer, 1, 1, &login_body(peer, &services.config))?;
+                    send(&mut writer, 1, 1, &welcome)?;
                     if packet.key.class == 1 {
                         let mut growth = std::mem::take(&mut session.growth_roster_designation);
                         growth.observe_actual_login(&session, services);
@@ -17186,10 +17244,11 @@ fn publish_roster_snapshot(
     {
         session.owner_snapshot = Some(snapshot.clone());
     }
-    let body = roster_body(
+    let body = crate::roster::roster_for_channel(
         &snapshot.characters,
         services.config.roster_slots,
         (now / 1000) as i64,
+        session.anton_channel,
     )
     .map_err(db)?;
     send(writer, 0, 2, &body)?;

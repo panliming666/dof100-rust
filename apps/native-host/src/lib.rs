@@ -3,6 +3,10 @@
 extern crate self as dof100_native_host;
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
+#[cfg(test)]
+mod anton_flow_test;
+pub mod anton_wire;
+pub(crate) mod anton_maps;
 pub mod account_cargo_moves;
 pub mod account_cargo_purchase;
 pub mod activity_control;

@@ -263,6 +263,9 @@ mod battle_pass_catalog;
 // Independently verified native raid domain policy (no storage or wire).
 pub mod raid_admission;
 
+/// CAP-RAID-01 single-party objectives, separate from admission and payment.
+pub mod anton86;
+
 mod account_cargo;
 pub use account_cargo::{
     ACCOUNT_CARGO_FIRST_EXPANSION_GOLD, ACCOUNT_CARGO_FIRST_EXPANSION_SLOTS,
