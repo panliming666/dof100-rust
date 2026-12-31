@@ -146,7 +146,7 @@ fn own_role(
         || row.slot != slot
         || row.name != name
         || row.job != 2
-        || !crate::growth_roster_designation::supported_designation_role(&row)
+        || !crate::growth_welcome_first::welcome_role(&row)
         || state.get("grow_type").and_then(serde_json::Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
@@ -287,8 +287,14 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let (account_ordinal, row, role_digest) = own_role(&mut tx, owner, role, false)?;
-        let own_registration = expected_registration(owner, role, row.level, registered, revision)
-            .ok_or(StoreError::RevisionConflict)?;
+        let own_registration = expected_registration(
+            owner,
+            role,
+            crate::growth_welcome_first::registration_level(&row, revision),
+            registered,
+            revision,
+        )
+        .ok_or(StoreError::RevisionConflict)?;
         registration_matches(
             &mut tx,
             owner,

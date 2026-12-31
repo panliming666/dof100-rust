@@ -130,6 +130,7 @@ pub(crate) enum SelectionOrigin<'a> {
         actual_first_response_published: bool,
     },
     ActualFreshClosedRoster,
+    ProgressedRoster,
     ActualOwnedRetainedReturn,
 }
 
@@ -186,6 +187,9 @@ impl Admission {
                     && saved.row == read.row
                     && saved.own_cera == Some(0)
                     && saved.own_registration.as_ref() == Some(&read.own_registration)
+            }
+            (ArchiveKind::Retained, SelectionOrigin::ProgressedRoster) => {
+                super::progressed(&read.row)
             }
             (
                 ArchiveKind::Retained,
@@ -253,10 +257,12 @@ impl Admission {
         }
         Ok(())
     }
-    /// Read-only source projection for the exact own current natural Lv2 archive.
+    /// Read-only projection of the original registration after settlement.
     /// Does not grant a server-side dungeon route or alter authentication.
-    pub(crate) fn natural_lv2_prompt(&self) -> Option<Vec<u8>> {
-        if self.prior.row.level != 2 || self.current_profile.is_closed() {
+    pub(crate) fn registered_growth_prompt(&self) -> Option<Vec<u8>> {
+        if (self.prior.row.level != 2 && !super::progressed(&self.prior.row))
+            || self.current_profile.is_closed()
+        {
             return None;
         }
         let active = self.prior.own_registration["AccelerationConfirmed"].as_bool()?;
@@ -268,11 +274,14 @@ impl Admission {
         body[10..14].copy_from_slice(&count);
         Some(body)
     }
-    pub(crate) fn natural_lv2_confirmed_projection(&self) -> bool {
-        self.prior.row.level == 2
+    pub(crate) fn confirmed_display(&self) -> bool {
+        (self.prior.row.level == 2 || super::progressed(&self.prior.row))
             && !self.current_profile.is_closed()
             && self.prior.own_registration["Revision"] == 4
             && self.prior.own_registration["AccelerationConfirmed"] == Value::Bool(true)
+    }
+    pub(crate) fn natural_lv2_confirmed_projection(&self) -> bool {
+        self.prior.row.level == 2 && self.confirmed_display()
     }
     pub(crate) fn profile(&self) -> &Observation {
         &self.current_profile

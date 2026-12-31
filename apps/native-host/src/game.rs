@@ -3411,7 +3411,7 @@ fn try_staged_selection(
                     && packet.opcode == 1605
                     && let Some(body) = growth_welcome
                         .as_ref()
-                        .and_then(|growth| growth.natural_lv2_prompt())
+                        .and_then(|growth| growth.registered_growth_prompt())
                 {
                     packet.body = body;
                 }
@@ -3422,7 +3422,7 @@ fn try_staged_selection(
                     && packet.body[95..99] == [0; 4]
                     && growth_welcome
                         .as_ref()
-                        .is_some_and(|growth| growth.natural_lv2_confirmed_projection())
+                        .is_some_and(|growth| growth.confirmed_display())
                 {
                     packet.body[95..99].copy_from_slice(&100i32.to_le_bytes());
                 }
@@ -10646,7 +10646,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         publish_roster(&mut writer, &mut session, services, now)?;
                         if packet.key.class == 1 && packet.body.is_empty() {
                             let mut growth = std::mem::take(&mut session.growth_roster_designation);
-                            growth.observe_actual_closed_roster(&session, services);
+                            growth.observe_actual_roster(&session, services);
                             session.growth_roster_designation = growth;
                         }
                     } else if session.list_due == Some(0) {
