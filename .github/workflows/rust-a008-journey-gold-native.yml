@@ -1,7 +1,7 @@
 name: Native isolated A008 ordinary natural gold pickup only
 on:
   push:
-    branches: ['hold/prd-a008-journey-gold-native-20261231']
+    branches: ['draft/prd-a008-journey-gold-native-20261231']
     paths:
       - 'apps/native-host/tests/ordinary_job2_journey_gold_native.rs'
       - '.github/workflows/rust-a008-journey-gold-native.yml'
