@@ -2079,7 +2079,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                         bool WeeklyOnly(){
                             var cfg=game.Activities.Read();
                             return cfg.MasterEnabled&&cfg.Events.Where(e=>e.Enabled).Select(e=>e.Id).SequenceEqual(new ushort[]{2615})&&
-                                ActivityControl.VisibleEventIds(cfg).SequenceEqual(new ushort[]{2615});
+                                ActivityControl.VisibleEventIds(cfg).SequenceEqual(new ushort[]{414,462,482,2449,2615});
                         }
                         byte[] Panel(params byte[][][] batches){
                             var rows=batches.SelectMany(x=>x).Where(f=>f[0]==0&&Opcode(f)==2110).Select(Payload).ToArray();
