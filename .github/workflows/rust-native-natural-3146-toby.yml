@@ -2,7 +2,7 @@ name: Native natural 3146 Toby source semantic action
 
 on:
   push:
-    branches: ['prd-natural-3146-toby']
+    branches: ['hold/prd-natural-3146-toby']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - 'tools/csharp-natural-3145-preflight/NaturalTobyAfterPending.cs'
