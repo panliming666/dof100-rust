@@ -2,7 +2,7 @@ name: Native natural 3147 ordinary first visit
 
 on:
   push:
-    branches: ['prd-natural-3147-first-visit']
+    branches: ['hold/prd-natural-3147-first-visit']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - 'tools/csharp-natural-3145-preflight/Natural3147FirstVisit.cs'
