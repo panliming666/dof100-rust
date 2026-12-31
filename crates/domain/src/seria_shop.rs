@@ -168,6 +168,16 @@ impl NativeBagView {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    /// Single-slot immutable observation for the stage-set preview only.
+    pub(crate) fn observed_stage_slot(&self, slot: u16) -> Option<(&NativeStack, bool, bool)> {
+        self.stacks.iter().find(|row| row.slot == slot).map(|row| {
+            (
+                row,
+                self.locked.contains(&slot),
+                (9..=40 + self.extra_slots).contains(&slot),
+            )
+        })
+    }
     fn verify(&self, character: &Character) -> Result<(), SeriaShopError> {
         if self.owner != character.owner() || self.character != character.id() {
             return Err(SeriaShopError::InvalidBagView);
