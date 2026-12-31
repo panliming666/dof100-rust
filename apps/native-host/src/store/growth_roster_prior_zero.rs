@@ -110,7 +110,7 @@ fn current_prior_zero(
         || row.slot != slot
         || row.name != name
         || row.job != 2
-        || row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(&row)
         || state.get("grow_type").and_then(serde_json::Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
