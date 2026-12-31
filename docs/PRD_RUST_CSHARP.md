@@ -11928,7 +11928,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### D-116 天空之城和扩展路线／房间、机制与进度推进
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31 #856）**：仅独立组件或静态证据；真实入口/整项验收未闭环。#856 固定C# fd72源真实普通Sky Castle map10房间目录与32组原过滤结果，原生生产 `ordinary3_room.rs` blob4c35b285e3cc25dd071fd61904a164dd93019f28 接入既有房间内容加载/过滤实现，源派生目录 blob010ea068b01ac7867eb6dbe08a032949d3226bb5 原8房78演员；局部实际专项 head b961de7a8d50a5d38833d49cf5e85528c7868381 [52997534978](https://github.com/panliming666/dof100-rust/actions/runs/52997534978)/job164095270119 全绿，marker source-rooms8 actors78 filter-vectors32 live-entry=false；合入177ac6dba3e742649164a0db4a42d5559c96964b，原分支清理。原本 D116 open→component/static：仅普通map10真实目录与房间过滤生产组件及局部对照，无实际原生合法任务/公共门、入场、切房/运行、战斗、按模式专属交互、结算或活动落库；不是普通map10实战或完整D116，不升narrow；D115/D117保持。
 
 - **优先级／状态**：P1；需核对现有组件，补齐原生宿主对应玩法及独立阶段验收。
 
