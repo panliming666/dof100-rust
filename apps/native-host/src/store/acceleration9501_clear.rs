@@ -257,3 +257,7 @@ impl NativeMysqlStore {
         result
     }
 }
+
+#[path = "acceleration9507_paid.rs"]
+mod next9507;
+pub(crate) use next9507::{Verified9507Paid, Verified9507Settled};

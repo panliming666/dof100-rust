@@ -810,4 +810,6 @@ impl KnownNaturalLv2Confirmation {
 
 #[path = "acceleration9501_paid.rs"]
 mod acceleration9501_paid;
-pub(crate) use acceleration9501_paid::{Verified9501Settled, VerifiedAcceleration9501Entry};
+pub(crate) use acceleration9501_paid::{
+    Verified9501Settled, Verified9507Paid, Verified9507Settled, VerifiedAcceleration9501Entry,
+};
