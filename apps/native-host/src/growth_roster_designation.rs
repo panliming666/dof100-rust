@@ -470,3 +470,6 @@ mod tests {
         assert!(Observation::checked(&mixed, &view).is_none());
     }
 }
+
+#[path = "growth_roster_prior_zero.rs"]
+pub(crate) mod prior_zero;

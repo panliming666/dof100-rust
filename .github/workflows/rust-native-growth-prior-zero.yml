@@ -1,0 +1,220 @@
+name: Native isolated own exact growth prior-zero designation
+on:
+  push:
+    branches: ['hold/prd-a032-prior-zero-native-20261230']
+    paths:
+      - 'apps/native-host/src/game.rs'
+      - 'apps/native-host/src/game_growth_roster_designation.rs'
+      - 'apps/native-host/src/growth_roster_designation.rs'
+      - 'apps/native-host/src/growth_roster_prior_zero.rs'
+      - 'apps/native-host/src/store.rs'
+      - 'apps/native-host/src/store/growth_roster_designation.rs'
+      - 'apps/native-host/src/store/growth_roster_prior_zero.rs'
+      - 'apps/native-host/tests/growth_roster_prior_zero_tcp.rs'
+      - '.github/workflows/rust-native-growth-prior-zero.yml'
+permissions:
+  contents: read
+concurrency:
+  group: growth-prior-zero-native-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD: a3b6424d318c96f2e597dfdcf192ccf0519abc95
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN: '52780790484'
+  A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB: '163368867294'
+jobs:
+  native-growth-prior-zerouisite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 30becb3fc727b254bc73cf1f8ef2e09396f21139
+          path: .a032-prefix-proof
+          persist-credentials: false
+          sparse-checkout: |
+            apps/native-host/tests/growth_roster_prior_zero_prerequisite_tcp.rs
+            .github/workflows/rust-native-growth-prior-zero-prerequisite.yml
+          sparse-checkout-cone-mode: false
+      - name: Verify native head, prior source evidence and exact affected preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_HEAD" = a3b6424d318c96f2e597dfdcf192ccf0519abc95
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_RUN" = 52780790484
+          test "$A032_PRIOR_ZERO_SOURCE_ACTUAL_JOB" = 163368867294
+          # Original source #714 already verified/merged; this is native full exact designation.
+          # Pin its exact tested source oracle, project and workflow bytes in
+          # the current native ancestry; never rerun or import its outcome.
+          test "$(git rev-parse HEAD:tools/csharp-growth-prior-zero-oracle/Program.cs)" = 3a95c1050b6fb40595e75f27a56a7233ca8e98a8
+          test "$(git rev-parse HEAD:tools/csharp-growth-prior-zero-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-growth-prior-zero-source.yml)" = 350423226f01527c92478ecd581f18aaabea42a3
+          # Actual #729 prefix already passed; pin only, do not rerun.
+          test "$(git rev-parse HEAD:apps/native-host/tests/growth_roster_prior_zero_prerequisite_tcp.rs)" = 5245fab6aa0edb1ff5a373206c3a4262093106ba
+          test "$(git rev-parse HEAD:.github/workflows/rust-native-growth-prior-zero-prerequisite.yml)" = 7dbda47a315cdfb0ab33e6295316366f54ec5d9c
+          test "$(git -C .a032-prefix-proof rev-parse HEAD)" = 30becb3fc727b254bc73cf1f8ef2e09396f21139
+          test "$(git -C .a032-prefix-proof rev-parse HEAD:apps/native-host/tests/growth_roster_prior_zero_prerequisite_tcp.rs)" = 5245fab6aa0edb1ff5a373206c3a4262093106ba
+          test "$(git -C .a032-prefix-proof rev-parse HEAD:.github/workflows/rust-native-growth-prior-zero-prerequisite.yml)" = 43cf99e1d5c525b77d5a71a53637c0239c33da6c
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 64f948a9337fb4d6dcf74be652fe7956ff4dc683
+          test "$(git rev-parse HEAD:apps/native-host/src/game_growth_roster_designation.rs)" = a2bc10da830832e861bb9019a51850ddbb575969
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_roster_designation.rs)" = 29f50dbc24888c421dcf663d69fe05976e81a247
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_roster_prior_zero.rs)" = 64d0af3c76adcdd4b0d69e8215464ea25f95bc0e
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 31ea23fffb046f3c41697b62d57c5a14e1d3b84e
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_roster_designation.rs)" = 82658eab7f6e0ba45fdc54e59ff89fa26826e165
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_roster_prior_zero.rs)" = 2679cefe11559a2dfd8d76b116ea206f84b4d0f8
+          test "$(git rev-parse HEAD:apps/native-host/tests/growth_roster_prior_zero_tcp.rs)" = 5f454031addbc0d7d3405658f762671c13a354a5
+          git diff --check
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private="$(mktemp -d "$RUNNER_TEMP/a032-prior-zero-prereq-preflight-XXXXXX")"
+          cleanup_preflight() {
+            local status=$?
+            trap - EXIT
+            rm -rf -- "$private" || status=1
+            exit "$status"
+          }
+          trap cleanup_preflight EXIT
+          if ! rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy > "$private/toolchain.log" 2>&1 ||
+             ! cargo +1.88.0 fetch --manifest-path apps/native-host/Cargo.toml --locked > "$private/fetch.log" 2>&1; then
+            echo 'phase=growth-prior-zero-toolchain pass=0 fail=1'; exit 1
+          fi
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_growth_roster_designation.rs apps/native-host/src/growth_roster_designation.rs apps/native-host/src/growth_roster_prior_zero.rs apps/native-host/src/store.rs apps/native-host/src/store/growth_roster_designation.rs apps/native-host/src/store/growth_roster_prior_zero.rs apps/native-host/tests/growth_roster_prior_zero_tcp.rs > "$private/fmt.log" 2>&1 ||
+             ! cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --test growth_roster_prior_zero_tcp --test growth_roster_designation_tcp --locked --offline -- -D warnings > "$private/clippy.log" 2>&1; then
+            grep -hoE 'error\[E[0-9]{4}\]|(growth_roster_designation|game_growth_roster_designation|game|lib|store)\.rs:[0-9]{1,5}' "$private/fmt.log" "$private/clippy.log" | sort -u | head -8 || true
+            echo 'phase=growth-prior-zero-strict pass=0 fail=1'; exit 1
+          fi
+          target=growth_roster_designation::prior_zero::tests::exact_prior_zero_source_first_and_original_denials
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact >"$private/pure.log" 2>&1; then
+            echo 'A032 exact prior-zero pure guard failed (private log withheld)'; exit 1
+          fi
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/pure.log"
+          # Real fixture name constructor only at preflight.
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_roster_prior_zero_tcp --locked --offline actual_fixture_name_encoding -- --exact > "$private/name.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|growth_roster_prior_zero_tcp\.rs:[0-9]{1,5}' "$private/name.log" | sort -u | head -8 || true
+            echo 'phase=growth-prior-zero-name-preflight pass=0 fail=1'; exit 1
+          fi
+          grep -Fxq 'test actual_fixture_name_encoding ... ok' "$private/name.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$private/name.log"
+          echo 'A032_PRIOR_ZERO_PREREQUISITE_PREFLIGHT_PASS real_name_constructor=1 no_sql=true no_designation=true'
+      - name: Actual native current own closed-ready fresh roster designation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          # Actual service-day boundary UTC 22:00, no simulated clock/day.
+          # Conservative ten-minute real window before SQL and actual test.
+          same_day_window() {
+            local now remaining
+            now="$(date -u +%s)"
+            [[ "$now" =~ ^[0-9]+$ ]]
+            remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+            if (( remaining < 600 )); then
+              echo 'phase=same-day-window pass=0 fail=1'; return 1
+            fi
+          }
+          same_day_window
+          label="growth-prior-zero-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          native_private=''
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local target="$cid" observed
+            if [[ -z "$target" ]]; then
+              if ! target="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1; target=''
+              fi
+            fi
+            if [[ -n "$target" ]]; then
+              if [[ ! "$target" =~ ^[0-9a-f]{64}$ ]] ||
+                 [[ -n "$cid" && "$target" != "$cid" ]] ||
+                 ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$target" 2>/dev/null)" ||
+                 [[ "$observed" != "$target /$label $label" ]]; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              elif ! docker rm -fv "$target" >/dev/null 2>&1; then
+                echo 'phase=database-cleanup pass=0 fail=1'; status=1
+              fi
+            fi
+            if [[ -n "$native_private" ]]; then rm -rf -- "$native_private" || status=1; fi
+            exit "$status"
+          }
+          trap cleanup EXIT
+          native_private="$(mktemp -d "$RUNNER_TEMP/growth-prior-zero-native-XXXXXX")"
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          export A032_PRIOR_ZERO_NATIVE_DATABASE="dnf100_a032_prior_zero_native_$suffix"
+          export A032_PRIOR_ZERO_NATIVE_OWNER="fixture_$(openssl rand -hex 6)"
+          export A032_PRIOR_ZERO_NATIVE_PASSWORD="$(openssl rand -hex 24)"
+          export A032_PRIOR_ZERO_NATIVE_MAC="$(openssl rand -hex 6)"
+          export A032_PRIOR_ZERO_NATIVE_PRIVATE="$native_private"
+          for value in "$root_password" "$password" "$db_user" "$A032_PRIOR_ZERO_NATIVE_DATABASE" "$A032_PRIOR_ZERO_NATIVE_OWNER" "$A032_PRIOR_ZERO_NATIVE_PASSWORD" "$A032_PRIOR_ZERO_NATIVE_MAC"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$native_private/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$native_private/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$A032_PRIOR_ZERO_NATIVE_DATABASE" "$A032_PRIOR_ZERO_NATIVE_DATABASE" "$db_user"
+          } | sql > "$native_private/setup.log" 2>&1
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          unset MYSQL_ROOT_PASSWORD root_password
+          # Historical source test is metadata/pinned code only. Actual
+          # native independently establishes the closed-ready fresh roster
+          # prerequisite and actual source designation, no welcome or asset grant.
+          same_day_window
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test growth_roster_prior_zero_tcp --locked --offline actual_native_existing_own_zero_growth_designation -- --exact --ignored --nocapture --test-threads=1 > "$native_private/native.log" 2>&1; then
+            grep -oE 'error\[E[0-9]{4}\]|(growth_roster_prior_zero_tcp|growth_roster_designation|game_growth_roster_designation)\.rs:[0-9]{1,5}' "$native_private/native.log" | sort -u | tail -8 || true
+            echo 'Native own actual prior-zero designation failed (private log withheld)'
+            exit 1
+          fi
+          marker='NATIVE_A032_PRIOR_ZERO_PASS source_prior_run=52780790484 actual_auth=2 actual_closed_c4_ready=1 actual_same_day_adventure_login=1 prior_own_zero=1 own_designation=1 own_zero_unchanged=1 no_welcome_progress_or_asset=true'
+          grep -Eq "^(test actual_native_existing_own_zero_growth_designation \.\.\. )?$marker$" "$native_private/native.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
+          echo "$marker"
+          unset RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD A032_PRIOR_ZERO_NATIVE_OWNER A032_PRIOR_ZERO_NATIVE_PASSWORD A032_PRIOR_ZERO_NATIVE_MAC password
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="growth-prior-zero-native-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             ! observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" ||
+             [[ "$observed" != "$found /$label $label" ]]; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi
+          if ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'; exit 1
+          fi

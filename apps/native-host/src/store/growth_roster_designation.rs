@@ -406,3 +406,7 @@ impl NativeMysqlStore {
         Ok(RosterWriteOutcome::Committed(Box::new(known)))
     }
 }
+
+#[path = "growth_roster_prior_zero.rs"]
+mod prior_zero;
+pub(crate) use prior_zero::PriorZeroRead;
