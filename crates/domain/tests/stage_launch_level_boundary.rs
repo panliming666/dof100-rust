@@ -1,6 +1,6 @@
 use dof100_domain::{
-    content_stage::ContentStage,
-    native_level_progression::{LevelProgressionPlan, OriginalLevelXp},
+    content_stage::{ContentStage, StageExperiencePlan},
+    native_level_progression::OriginalLevelXp,
     stage_launch_policy::{LaunchExperienceDeferred as Deferred, StageLaunch as Launch},
 };
 
@@ -9,7 +9,7 @@ fn compare_within_launch_boundary(
     qualified: Option<ContentStage>,
     current: OriginalLevelXp,
     earned: u64,
-) -> Result<LevelProgressionPlan, Deferred> {
+) -> Result<StageExperiencePlan, Deferred> {
     launch.compare_verified_exp(qualified, current, earned)
 }
 use ContentStage::{Level86, Level90, Level95, Level100};
@@ -30,12 +30,26 @@ fn independently_qualified_or_released_86_stops_at_same_source_boundary() {
         let launch = Launch::Staged { release_highest };
         let below =
             compare_within_launch_boundary(launch, Some(qualified), current, gap - 1).unwrap();
+        assert_eq!(below.discarded_at_stage_cap, 0);
+        let below = below.original;
         assert_eq!(
             (below.after.level(), below.after.total_exp()),
             (85, 821_159_014)
         );
         assert_eq!(below.after.natural_points().sp, 10_770);
         let exact = compare_within_launch_boundary(launch, Some(qualified), current, gap).unwrap();
+        assert_eq!(exact.discarded_at_stage_cap, 0);
+        let exact = exact.original;
+        let crossed =
+            compare_within_launch_boundary(launch, Some(qualified), current, gap + 1).unwrap();
+        assert_eq!(
+            (crossed.original, crossed.discarded_at_stage_cap),
+            (exact, 1)
+        );
+        let at_cap =
+            compare_within_launch_boundary(launch, Some(qualified), exact.after, u64::MAX).unwrap();
+        assert_eq!(at_cap.original, exact.after.plan_verified_amount(0));
+        assert_eq!(at_cap.discarded_at_stage_cap, u64::MAX);
         assert_eq!(
             (exact.after.level(), exact.after.total_exp()),
             (86, 821_159_015)
@@ -46,7 +60,10 @@ fn independently_qualified_or_released_86_stops_at_same_source_boundary() {
         assert_eq!(exact, current.plan_verified_amount(gap));
         assert_eq!(
             compare_within_launch_boundary(launch, Some(qualified), exact.after, 0),
-            Ok(exact.after.plan_verified_amount(0))
+            Ok(StageExperiencePlan {
+                original: exact.after.plan_verified_amount(0),
+                discarded_at_stage_cap: 0
+            })
         );
     }
 }
@@ -63,12 +80,26 @@ fn independently_qualified_and_released_90_use_actual_source_curve() {
         let launch = Launch::Staged { release_highest };
         let below =
             compare_within_launch_boundary(launch, Some(qualified), current, gap - 1).unwrap();
+        assert_eq!(below.discarded_at_stage_cap, 0);
+        let below = below.original;
         assert_eq!(
             (below.after.level(), below.after.total_exp()),
             (89, 1_732_686_582)
         );
         assert_eq!(below.after.natural_points().sp, 11_730);
         let exact = compare_within_launch_boundary(launch, Some(qualified), current, gap).unwrap();
+        assert_eq!(exact.discarded_at_stage_cap, 0);
+        let exact = exact.original;
+        let crossed =
+            compare_within_launch_boundary(launch, Some(qualified), current, gap + 1).unwrap();
+        assert_eq!(
+            (crossed.original, crossed.discarded_at_stage_cap),
+            (exact, 1)
+        );
+        let at_cap =
+            compare_within_launch_boundary(launch, Some(qualified), exact.after, u64::MAX).unwrap();
+        assert_eq!(at_cap.original, exact.after.plan_verified_amount(0));
+        assert_eq!(at_cap.discarded_at_stage_cap, u64::MAX);
         assert_eq!(
             (exact.after.level(), exact.after.total_exp()),
             (90, 1_732_686_583)
@@ -81,7 +112,7 @@ fn independently_qualified_and_released_90_use_actual_source_curve() {
 }
 
 #[test]
-fn no_projection_for_missing_existing_or_undecided_crossing_state() {
+fn overflow_is_discarded_and_incompatible_existing_state_still_rejected() {
     let prior = OriginalLevelXp::restore(85, 821_159_014).unwrap();
     let at = OriginalLevelXp::restore(86, 821_159_015).unwrap();
     let beyond = OriginalLevelXp::restore(86, 821_159_016).unwrap();
@@ -92,14 +123,17 @@ fn no_projection_for_missing_existing_or_undecided_crossing_state() {
         compare_within_launch_boundary(launch, None, prior, 1),
         Err(Deferred::MissingQualification)
     );
-    assert_eq!(
-        compare_within_launch_boundary(launch, Some(Level86), prior, 2),
-        Err(Deferred::CrossingDecisionRequired)
-    );
-    assert_eq!(
-        compare_within_launch_boundary(launch, Some(Level86), at, 1),
-        Err(Deferred::CrossingDecisionRequired)
-    );
+    let cross = compare_within_launch_boundary(launch, Some(Level86), prior, 2).unwrap();
+    assert_eq!(cross.original, prior.plan_verified_amount(1));
+    assert_eq!(cross.discarded_at_stage_cap, 1);
+    let saturated = compare_within_launch_boundary(launch, Some(Level86), at, u64::MAX).unwrap();
+    assert_eq!(saturated.original, at.plan_verified_amount(0));
+    assert_eq!(saturated.discarded_at_stage_cap, u64::MAX);
+    // A later separately qualified and released cap cannot replay old discarded EXP.
+    let later =
+        compare_within_launch_boundary(launch, Some(Level90), cross.original.after, 0).unwrap();
+    assert_eq!(later.original, cross.original.after.plan_verified_amount(0));
+    assert_eq!(later.discarded_at_stage_cap, 0);
     assert_eq!(
         compare_within_launch_boundary(launch, Some(Level86), beyond, 0),
         Err(Deferred::ExistingBeyondLimit)
@@ -137,7 +171,10 @@ fn legacy_still_delegates_to_original_curve_without_new_caps() {
         for qualified in [None, Some(Level86), Some(Level90)] {
             assert_eq!(
                 compare_within_launch_boundary(Launch::Legacy, qualified, before, earned),
-                Ok(expected)
+                Ok(StageExperiencePlan {
+                    original: expected,
+                    discarded_at_stage_cap: 0
+                })
             );
         }
     }
