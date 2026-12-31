@@ -1,7 +1,7 @@
 name: Native isolated own first paid new Airship through ordinary combat
 on:
   push:
-    branches: ['hold/prd-a105-native-first-owned-ship']
+    branches: ['draft/prd-a105-native-first-owned-ship']
     paths:
       - 'apps/native-host/src/airship_first_battle.rs'
       - 'apps/native-host/src/airship_first_ship_build.rs'
