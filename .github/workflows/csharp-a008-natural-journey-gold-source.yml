@@ -1,7 +1,7 @@
 name: Original A008 natural Journey gold pickup source only
 on:
   push:
-    branches: ['draft/prd-a008-natural-journey-gold-source-20261231']
+    branches: ['hold/prd-a008-natural-journey-gold-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-a008-natural-journey-gold-source.yml'
