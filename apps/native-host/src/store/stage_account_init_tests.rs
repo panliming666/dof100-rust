@@ -492,5 +492,205 @@ fn actual_stage_initial86_fresh_role_private() {
     );
 }
 
+/* Account-level persistence only: two actual ordinary roles under one generated
+ * account and one under a different generated account in the same new schema.
+ * No gameplay startup, selection, stage display, or content permission. */
+#[test]
+#[ignore = "generated isolated private DB; existing registration/ordinary role creation only"]
+fn actual_stage_initial86_shared_account_roles_private() {
+    use dof100_domain::native_encoded_name::{
+        NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
+    };
+
+    let database = env("CAP_STAGE_SHARED_DATABASE");
+    let user = env("CAP_STAGE_SHARED_SQL_USER");
+    let sql_password = env("CAP_STAGE_SHARED_SQL_PASSWORD");
+    let owner1 = env("CAP_STAGE_SHARED_OWNER1");
+    let owner2 = env("CAP_STAGE_SHARED_OWNER2");
+    let pass1 = env("CAP_STAGE_SHARED_PASSWORD1");
+    let pass2 = env("CAP_STAGE_SHARED_PASSWORD2");
+    let mac = env("CAP_STAGE_SHARED_MAC");
+    assert!(generated_db(&database, "dnf100_cap_role_shared_"));
+    assert!(hex(&user, "cn100_audit_", 12) && hex(&sql_password, "", 48) && hex(&mac, "", 12));
+    assert!(
+        hex(&owner1, "cap_stage_", 8)
+            && hex(&owner2, "cap_stage_", 8)
+            && owner1 != owner2
+            && hex(&pass1, "", 48)
+            && hex(&pass2, "", 48)
+            && pass1 != pass2
+    );
+    const REALM86: &str = r#"{"schema_version":1,"rule_version":1,"release_highest":86}"#;
+    let config = parse_local_launch_config(Some(STAGED86)).unwrap();
+    assert!(config.require_live_startup_ready().is_err());
+    let (store, mut sql) = new_schema(&database, &user, &sql_password);
+    let empty = capture(&mut sql);
+    assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
+
+    // Identical reviewed test-only initial realm convention as #796/#798.
+    sql.exec_drop(
+        "INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,1,:payload)",
+        params! {"key"=>REALM_KEY,"payload"=>REALM86},
+    )
+    .unwrap();
+    assert_eq!(sql.affected_rows(), 1);
+    let start = capture(&mut sql);
+    assert!(
+        start.revision == empty.revision
+            && start.globals == empty.globals
+            && start.accounts.is_empty()
+            && start.role_count == 0
+            && start.documents == [(REALM_KEY.to_owned(), 1, REALM86.to_owned())]
+    );
+
+    fn exact_roles(sql: &mut Conn) -> Vec<CharacterRecord> {
+        let raw: Vec<(u16, String, u16, String, String)> = sql
+            .query("SELECT character_id,account_id,slot_value,character_name,snapshot_json FROM cn100_characters ORDER BY ordinal_value,character_id")
+            .unwrap();
+        raw.into_iter()
+            .map(|(id, owner, slot, name, payload)| {
+                let stored: CharacterRecord = serde_json::from_str(&payload).unwrap();
+                assert!(
+                    stored.id == id
+                        && stored.account_id == owner
+                        && stored.slot == slot
+                        && stored.name == name
+                );
+                stored
+            })
+            .collect()
+    }
+
+    let auth = AuthService::new(
+        Arc::new(IsolatedStageRepository {
+            store: store.clone(),
+            config,
+        }),
+        Arc::new(PendingLogins::default()),
+    );
+    let seconds = (SystemHostClock.unix_millis().unwrap() / 1000) as i64;
+    assert_eq!(
+        auth.register(&request(&owner1, &pass1), seconds)
+            .unwrap()
+            .status,
+        200
+    );
+    let registered1 = capture(&mut sql);
+    exact_document(&registered1, &owner1);
+    assert!(
+        registered1.revision == start.revision + 1
+            && registered1.role_count == 0
+            && registered1.accounts.len() == 1
+            && registered1.documents.len() == 2
+    );
+    assert_eq!(
+        auth.register(&request(&owner2, &pass2), seconds)
+            .unwrap()
+            .status,
+        200
+    );
+    let registered = capture(&mut sql);
+    assert!(
+        registered.revision == registered1.revision + 1
+            && registered.accounts.len() == 2
+            && registered.role_count == 0
+            && registered.documents.len() == 3
+            && registered1
+                .documents
+                .iter()
+                .all(|d| registered.documents.contains(d))
+    );
+    exact_document(&registered, &owner1);
+    exact_document(&registered, &owner2);
+    assert!(account_key(&owner1).unwrap() != account_key(&owner2).unwrap());
+
+    for (owner, password) in [(&owner1, &pass1), (&owner2, &pass2)] {
+        let login =
+            serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac})).unwrap();
+        assert_eq!(
+            auth.login(&login, SystemHostClock.unix_millis().unwrap())
+                .unwrap()
+                .status,
+            200
+        );
+        assert!(capture(&mut sql) == registered);
+    }
+
+    let profile = VerifiedNativeNameProfile::require(VERIFIED_NATIVE_NAME_PROFILE_ID).unwrap();
+    let mut expected_roles: Vec<CharacterRecord> = Vec::new();
+    let mut prior = registered.clone();
+    for (owner, role_text, slot) in [
+        (&owner1, "初档同主甲", 0),
+        (&owner1, "初档同主乙", 1),
+        (&owner2, "初档异主丙", 0),
+    ] {
+        let name = NativeEncodedRoleName::from_decoded(profile, role_text).unwrap();
+        assert_eq!(name.raw().len(), 10);
+        let created = store
+            .create_character(owner, &name, 2, 1, 50, seconds)
+            .unwrap()
+            .unwrap();
+        assert!(
+            created.account_id == *owner
+                && created.level == 1
+                && created.job == 2
+                && created.slot == slot
+                && created.effective_experience().unwrap() == 0
+        );
+        let state = created.state().unwrap();
+        assert!(state["grow_type"] == 1 && state["tutorial_finished"] == false);
+        assert!(!expected_roles.iter().any(|r| r.id == created.id));
+
+        // Only the existing normal role creation may add its row and update
+        // NextCharId / initialize a missing ordinary zero wallet from prior roles.
+        let mut expected_globals: Value = serde_json::from_str(&prior.globals).unwrap();
+        let map = expected_globals.as_object_mut().unwrap();
+        map.insert("NextCharId".into(), json!(i64::from(created.id) + 1));
+        let wallets = map
+            .entry("AccountCera")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .unwrap();
+        for existing in &expected_roles {
+            wallets
+                .entry(existing.account_id.clone())
+                .or_insert(json!(0));
+            assert_eq!(existing.state().unwrap()["cera"], 0);
+        }
+
+        expected_roles.push(created);
+        let after = capture(&mut sql);
+        assert!(
+            after.revision == prior.revision + 1
+                && serde_json::from_str::<Value>(&after.globals).unwrap() == expected_globals
+                && after.accounts == registered.accounts
+                && after.role_count == expected_roles.len() as u64
+                && after.documents == registered.documents
+                && exact_roles(&mut sql) == expected_roles
+        );
+        exact_document(&after, &owner1);
+        exact_document(&after, &owner2);
+        prior = after;
+    }
+
+    let own = store.characters(&owner1).unwrap();
+    let other = store.characters(&owner2).unwrap();
+    assert!(own.as_slice() == &expected_roles[..2] && other.as_slice() == &expected_roles[2..]);
+    assert!(own[0].id != own[1].id && own[0].slot == 0 && own[1].slot == 1 && other[0].slot == 0);
+    let first_key = account_key(&own[0].account_id).unwrap();
+    let second_key = account_key(&own[1].account_id).unwrap();
+    let foreign_key = account_key(&other[0].account_id).unwrap();
+    assert!(first_key == second_key && first_key != foreign_key);
+    // Compare the actual unique account-level stored document for each
+    // generated role's account label. This asserts storage, not selection.
+    for role in own.iter().chain(other.iter()) {
+        exact_document(&prior, &role.account_id);
+    }
+    assert!(capture(&mut sql) == prior && exact_roles(&mut sql) == expected_roles);
+    println!(
+        "NATIVE_CAP_STAGE_SHARED_ACCOUNT_ROLES_PASS actual_register=2 actual_login=2 actual_ordinary_lv1_roles=3 same_account_two_roles=1 exact_shared_doc_rev1=1 distinct_owner_doc=1 role_creation_commits=3 stage_documents_zero_write=true no_game_selection_display_or_entry=true"
+    );
+}
+
 #[path = "stage_migration_audit_tests.rs"]
 mod migration_audit;
