@@ -11840,7 +11840,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### D-110 觉醒与启迪专属场景／房间、机制与进度推进
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31）**：仅独立组件或静态证据；真实入口/整项验收未闭环。#868 固定C#与Rust专属场景目录定向比较真实专项全绿，[53006815204](https://github.com/panliming666/dof100-rust/actions/runs/53006815204)/job164126463669，CSHARP_EXCLUSIVE_SCENE_CONTENT_PASS、NATIVE_EXCLUSIVE_SCENE_CONTENT_PASS，rooms4 comparisons9 static_only=true no_entry=true，合入738990090bfd96182a5a9026ea659ada0f7e2075。仅原版100级觉醒/启迪专属场景静态房间内容，不是86/90一觉/二觉、实际入口、演员交互/进度或结算。D-110 open→component/static，D-109/D-111不变。
 
 - **优先级／状态**：P1；需核对现有组件，补齐原生宿主对应玩法及独立阶段验收。
 
