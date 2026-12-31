@@ -1,7 +1,7 @@
 name: Native isolated own original queued stale sale refusal parity
 on:
   push:
-    branches: ['draft/prd-a113-native-queued-sale']
+    branches: ['hold/prd-a113-native-queued-sale']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_airship_first_fleet.rs'

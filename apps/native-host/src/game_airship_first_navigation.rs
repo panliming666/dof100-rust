@@ -19,6 +19,8 @@ enum Stage {
     NewPortMoved,
     NewDocked,
     AutoStarted,
+    EnemyMoved,
+    Won,
 }
 
 fn exact(body: &[u8], values: &[i32]) -> bool {
@@ -37,6 +39,8 @@ fn transition(stage: Stage, body: &[u8]) -> Option<(Option<Stage>, u16)> {
         Formed if exact(body, &[2557, 13]) => Some((Some(Departed), 2072)),
         Departed if exact(body, &[2557, 21, 12, 7]) => Some((Some(Moved), 2075)),
         Moved if exact(body, &[2557, 16, 301, 12, 7]) => Some((None, 2072)),
+        Departed if exact(body, &[2557, 21, 11, 14]) => Some((Some(EnemyMoved), 2075)),
+        EnemyMoved if exact(body, &[2557, 9, 108, 11, 14]) => Some((Some(Won), 2076)),
         Departed if exact(body, &[2557, 21, 17, 0]) => Some((Some(GateMoved), 2075)),
         GateMoved if exact(body, &[2557, 14, 4, 2, 17, 23]) => Some((Some(Crossed), 2074)),
         Crossed if exact(body, &[2557, 21, 23, 22]) => Some((Some(NewPortMoved), 2075)),
@@ -54,6 +58,7 @@ pub(in crate::game::airship_first_fleet_delivery) fn exact_request(body: &[u8]) 
         Stage::Crossed,
         Stage::NewPortMoved,
         Stage::NewDocked,
+        Stage::EnemyMoved,
     ]
     .into_iter()
     .any(|stage| transition(stage, body).is_some())
@@ -149,6 +154,7 @@ impl NavigationPublished {
     }
     pub(in crate::game::airship_first_fleet_delivery) fn accepts(&self, body: &[u8]) -> bool {
         transition(self.stage, body).is_some()
+            || (self.stage == Stage::Won && exact(body, &[2557, 9, 108, 11, 14]))
     }
     pub(in crate::game::airship_first_fleet_delivery) fn due(&self, services: &Services) -> bool {
         self.stage == Stage::AutoStarted
@@ -204,6 +210,9 @@ impl NavigationWrite<'_> {
     }
     pub(crate) fn seconds(&self) -> i64 {
         self.now
+    }
+    pub(crate) fn fighting(&self) -> bool {
+        self.published.stage == Stage::EnemyMoved && exact(&self.request, &[2557, 9, 108, 11, 14])
     }
     pub(crate) fn arriving(&self) -> bool {
         self.arriving
@@ -298,10 +307,26 @@ pub(in crate::game::airship_first_fleet_delivery) fn seal_navigation<'a>(
     if day(now) != Some(published.identity.day) {
         return None;
     }
-    let plan = expected::expected_navigation(row, first.document(), now, body).ok()??;
     let opcode = transition(published.stage, body)?.1;
-    if plan.section_opcode != opcode
-        || first.document().revision.checked_add(1) != Some(plan.next_document.0)
+    let valid_plan = if published.stage == Stage::EnemyMoved {
+        let plan = crate::airship_first_fleet::battle::expected_battle_write(
+            row,
+            first.document(),
+            now,
+            body,
+        )
+        .ok()??;
+        plan.next_document
+            .as_ref()
+            .is_some_and(|(r, _)| first.document().revision.checked_add(1) == Some(*r))
+            && plan.sections.iter().map(|(op, _)| *op).eq([2076, 2074])
+            && opcode == 2076
+    } else {
+        let plan = expected::expected_navigation(row, first.document(), now, body).ok()??;
+        plan.section_opcode == opcode
+            && first.document().revision.checked_add(1) == Some(plan.next_document.0)
+    };
+    if !valid_plan
         || read_exact(session, services, &published.identity, first.document()).as_ref()
             != Some(&first)
         || !current_active(
@@ -449,6 +474,11 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_navigation(
     }
     let (opcode, section, ack) = known.packets();
     if opcode != context.opcode
+        || (if context.next == Some(Stage::Won) {
+            !matches!(known.extra_sections(), [(2074, _)])
+        } else {
+            !known.extra_sections().is_empty()
+        })
         || (if context.arriving {
             !ack.is_empty()
         } else {
@@ -458,6 +488,16 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_navigation(
         return Ok(None);
     }
     writer.write_packet(MessageKey { class: 0, opcode }, section, false)?;
+    for (extra_opcode, body) in known.extra_sections() {
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: *extra_opcode,
+            },
+            body,
+            false,
+        )?;
+    }
     if !context.arriving {
         writer.write_packet(
             MessageKey {
@@ -613,6 +653,180 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_returned_readonly(
     {
         return Ok(false);
     }
+    writer.write_packet(
+        MessageKey {
+            class: 0,
+            opcode: 2072,
+        },
+        &body,
+        false,
+    )?;
+    Ok(true)
+}
+
+// The already collected reply is a read-only replay from the actual known live Won marker.
+pub(in crate::game::airship_first_fleet_delivery) fn replay_won_battle(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    state: &State,
+    published: &NavigationPublished,
+    request: &[u8],
+) -> io::Result<bool> {
+    if published.stage != Stage::Won || !exact(request, &[2557, 9, 108, 11, 14]) {
+        return Ok(false);
+    }
+    if !current_active(
+        session,
+        services,
+        state,
+        &published.identity,
+        &published.profile,
+        false,
+    ) {
+        return Ok(false);
+    }
+    let Ok(shared) = services.auction.lock() else {
+        return Ok(false);
+    };
+    let Ok(pending) = services.pending_mail_headers.lock() else {
+        return Ok(false);
+    };
+    if !pending.is_empty() || shared.as_ref() != Some(published.evidence.document()) {
+        return Ok(false);
+    }
+    let Some(row) = session.selected.as_ref() else {
+        return Ok(false);
+    };
+    let Ok(now) = trusted_seconds(services) else {
+        return Ok(false);
+    };
+    if day(now) != Some(published.identity.day) {
+        return Ok(false);
+    }
+    let Some(plan) = crate::airship_first_fleet::battle::expected_battle_replay(
+        row,
+        published.evidence.document(),
+        now,
+        request,
+    )
+    .ok()
+    .flatten() else {
+        return Ok(false);
+    };
+    if read_exact(
+        session,
+        services,
+        &published.identity,
+        published.evidence.document(),
+    )
+    .as_ref()
+        != Some(&published.evidence)
+        || read_exact(
+            session,
+            services,
+            &published.identity,
+            published.evidence.document(),
+        )
+        .as_ref()
+            != Some(&published.evidence)
+        || !current_active(
+            session,
+            services,
+            state,
+            &published.identity,
+            &published.profile,
+            false,
+        )
+    {
+        return Ok(false);
+    }
+    for (opcode, body) in &plan.sections {
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: *opcode,
+            },
+            body,
+            false,
+        )?;
+    }
+    writer.write_packet(
+        MessageKey {
+            class: 1,
+            opcode: 681,
+        },
+        &plan.ack_body,
+        false,
+    )?;
+    Ok(true)
+}
+
+pub(in crate::game::airship_first_fleet_delivery) fn publish_battle_won_readonly(
+    writer: &mut SharedWriter,
+    session: &Session,
+    services: &Services,
+    identity: &OwnerDay,
+    profile: &Profile,
+    selected: &Selected,
+) -> io::Result<bool> {
+    let Some(prior) = selected.captured.prior.as_ref() else {
+        return Ok(false);
+    };
+    if selected.id != identity.binding.character
+        || selected.captured.profile != *profile
+        || !selected.captured.trade_exact_selection
+        || selected.trade_fresh_account.as_deref() != Some(identity.binding.account.as_str())
+        || prior.account != identity.binding.account
+        || prior.role != identity.binding.character
+        || prior.day != identity.day
+        || !formed_current(session, services, identity, profile, true)
+    {
+        return Ok(false);
+    }
+    let Ok(shared) = services.auction.lock() else {
+        return Ok(false);
+    };
+    let Ok(pending) = services.pending_mail_headers.lock() else {
+        return Ok(false);
+    };
+    let (Some(document), Some(row)) = (shared.as_ref(), session.selected.as_ref()) else {
+        return Ok(false);
+    };
+    if !pending.is_empty() {
+        return Ok(false);
+    }
+    let Some((current_binding, physical, _)) = owner(session, services, true) else {
+        return Ok(false);
+    };
+    if current_binding != identity.binding
+        || airship_first_fleet::prior_login_fact(&physical, identity.day) != Some(&prior.fact)
+    {
+        return Ok(false);
+    }
+    let Ok(now) = trusted_seconds(services) else {
+        return Ok(false);
+    };
+    if day(now) != Some(identity.day) {
+        return Ok(false);
+    }
+    let Some(body) = crate::airship_first_fleet::battle::retained_won_body(row, document, now)
+        .ok()
+        .flatten()
+    else {
+        return Ok(false);
+    };
+    let Some(first) = read_exact(session, services, identity, document) else {
+        return Ok(false);
+    };
+    if read_exact(session, services, identity, document).as_ref() != Some(&first)
+        || !stable(session, services, profile, identity, &physical, true).unwrap_or(false)
+        || !formed_current(session, services, identity, profile, true)
+    {
+        return Ok(false);
+    }
+    // This is only the original current owner full N2072 readback.
+    // No NavigationPublished, write, pending sale or next-stage grant.
     writer.write_packet(
         MessageKey {
             class: 0,

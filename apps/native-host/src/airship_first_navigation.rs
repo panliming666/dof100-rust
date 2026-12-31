@@ -243,6 +243,9 @@ pub(crate) fn expected_navigation(
         } else {
             // Only the fixed source-derived pure business calculation.
             // Existing caller admission/dispatch is unchanged.
+            if let Some(plan) = super::battle::expected_enemy_move(role, saved, now, request)? {
+                return Ok(Some(plan));
+            }
             return auto_return::expected_auto_route(role, saved, now, request);
         };
     if actual != &exact_document(&role.account_id, day, &sites, prior)? {

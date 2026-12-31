@@ -3,6 +3,8 @@
 //! default Fleet.At and Ship.Add(login). No collect/trade/sail/reward,
 //! general activity admission or later-day reset.
 //! RNG independently sampled from fixed fd72 source membership pools.
+#[path = "airship_first_battle.rs"]
+pub(crate) mod battle;
 #[path = "airship_first_formation.rs"]
 pub(crate) mod formation;
 #[path = "airship_first_navigation.rs"]
