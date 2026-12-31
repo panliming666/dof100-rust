@@ -4047,6 +4047,9 @@
       "CAP-RAID-02"
     ],
     "implementation_confirmation": "user-confirmed 86/90 raid implementation; independent full-flow acceptance pending; component or user reports do not count as actual evidence",
-    "priority_scope": "non-raid P0 only; no new P1 items for now"
+    "priority_scope": "non-raid P0 only; no new P1 items for now",
+    "original_p0_component_missing_actual": 15,
+    "original_p0_open_missing_actual": 22,
+    "latest_component_evidence": "84caa03cbbe1f2e53167cf4cbe707ac29592868a"
   }
 }
