@@ -146,6 +146,7 @@ pub struct NativeGameConfig {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NativeGamePreflightError {
     Configuration,
+    StageLaunch,
     Activity,
     Operating,
     Resource,
@@ -154,6 +155,7 @@ impl std::fmt::Display for NativeGamePreflightError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::Configuration => "native preflight: invalid game configuration",
+            Self::StageLaunch => "native preflight: stage launch configuration or realm not ready",
             Self::Activity => "native preflight: invalid activity configuration",
             Self::Operating => {
                 "native preflight: unsupported or unavailable operating configuration"
@@ -301,6 +303,13 @@ impl NativeGameServer {
         config: &NativeGameConfig,
         activity_file: Option<PathBuf>,
     ) -> Result<(), NativeGamePreflightError> {
+        store
+            .launch_config()
+            .require_live_startup_ready()
+            .map_err(|_| NativeGamePreflightError::StageLaunch)?;
+        store
+            .check_launch_realm_consistency()
+            .map_err(|_| NativeGamePreflightError::StageLaunch)?;
         startup_activity_schedule(activity_file, None)
             .map_err(|_| NativeGamePreflightError::Activity)?;
         validate_startup_config(address, config)
