@@ -72,3 +72,61 @@ fn adjacent_courtyard_groups_and_unknown_variants_are_not_extrapolated() {
         }
     }
 }
+
+#[test]
+fn dark_floor_view_uses_current_sequence_before_legacy_window() {
+    use dof100_domain::native_dark_courtyard_route_metadata::{
+        DarkObservedSequence as Seq, DarkObservedWindow as Window, ObservedDarkFloorHistory,
+        observe_dark_next_floor as display,
+    };
+    // Synthetic source table arithmetic only, not actual dungeon progress.
+    for (sequence, expected) in [
+        (0, Some(1)),
+        (19, Some(20)),
+        (20, Some(1)),
+        (-2, None),
+        (21, None),
+    ] {
+        let observed = ObservedDarkFloorHistory {
+            sequence: Seq::Current(sequence),
+            legacy_window: Some(Window::Matching { completed: 7 }),
+        };
+        assert_eq!(display(Some(observed)), expected);
+        assert_eq!(
+            display(Some(ObservedDarkFloorHistory {
+                legacy_window: None,
+                ..observed
+            })),
+            expected
+        );
+    }
+}
+
+#[test]
+fn dark_floor_legacy_fallback_requires_an_observed_window_comparison() {
+    use dof100_domain::native_dark_courtyard_route_metadata::{
+        DarkObservedSequence as Seq, DarkObservedWindow as Window, ObservedDarkFloorHistory,
+        observe_dark_next_floor as display,
+    };
+    for sequence in [Seq::KnownMissing, Seq::Current(-1)] {
+        for (legacy_window, expected) in [
+            (Some(Window::Matching { completed: 0 }), Some(1)),
+            (Some(Window::Matching { completed: 7 }), Some(8)),
+            (Some(Window::Matching { completed: 19 }), Some(20)),
+            (Some(Window::Matching { completed: 20 }), Some(1)),
+            (Some(Window::NotMatching), Some(1)),
+            (Some(Window::Matching { completed: -1 }), None),
+            (Some(Window::Matching { completed: 21 }), None),
+            (None, None),
+        ] {
+            assert_eq!(
+                display(Some(ObservedDarkFloorHistory {
+                    sequence,
+                    legacy_window,
+                })),
+                expected
+            );
+        }
+    }
+    assert_eq!(display(None), None);
+}
