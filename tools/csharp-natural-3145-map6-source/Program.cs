@@ -1283,9 +1283,9 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                             bool m6Last=m6Kills==63;int m6Ready=m6Killed.Count(m6LocalF=>m6LocalF[0]==0&&Opcode(m6LocalF)==31);m6Clears+=m6Ready;
                             Need(m6Ready==(m6Last?1:0)&&m6Actor.SettlementStarted==m6Last&&!m6Actor.SettlementPublished);
                             if(m6Kills==1||m6Last){
-                                var m6Exact=Capture();var m6Repeated=await Step("natural-map6-repeat-kill-"+m6Kills,39,m6Death,true);
+                                var m6ReplayPhysical=Capture();var m6Repeated=await Step("natural-map6-repeat-kill-"+m6Kills,39,m6Death,true);
                                 Need(!Has(m6Repeated,31)&&!Has(m6Repeated,34)&&!Has(m6Repeated,35)&&Current(Capture())?.Kills==m6Kills);
-                                m6Exact(m6Exact,Capture());
+                                m6Exact(m6ReplayPhysical,Capture());
                             }
                         }
                         Need(m6Actor.KilledByMap[m6Map].SetEquals(m6BaseActors.Select(m6LocalM=>(uint)m6LocalM.Item1)));
