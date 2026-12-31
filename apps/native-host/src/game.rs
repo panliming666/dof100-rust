@@ -41,6 +41,8 @@ pub(crate) use airship_first_fleet_delivery::{
 pub(crate) mod acceleration9501_delivery;
 #[path = "game_acceleration9502.rs"]
 pub(crate) mod acceleration9502_delivery;
+#[path = "game_acceleration9503.rs"]
+pub(crate) mod acceleration9503_delivery;
 #[path = "game_acceleration9507.rs"]
 pub(crate) mod acceleration9507_delivery;
 #[path = "game_arad_conquest_no_run_refusal.rs"]
@@ -666,6 +668,8 @@ struct Session {
     returned9501: Option<acceleration9501_delivery::Returned9501>,
     acceleration9507: Option<acceleration9507_delivery::Run9507>,
     acceleration9502: Option<acceleration9502_delivery::Run9502>,
+    returned9502: Option<acceleration9502_delivery::Returned9502>,
+    acceleration9503: Option<acceleration9503_delivery::Run9503>,
     returned9507: Option<acceleration9507_delivery::Returned9507>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
@@ -5858,6 +5862,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         returned9501: None,
         acceleration9507: None,
         acceleration9502: None,
+        returned9502: None,
+        acceleration9503: None,
         returned9507: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
@@ -6183,6 +6189,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.returned9501 = None;
                 session.acceleration9507 = None;
                 session.acceleration9502 = None;
+                session.returned9502 = None;
+                session.acceleration9503 = None;
                 session.returned9507 = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
@@ -10059,6 +10067,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     if dungeon != 9507 {
                         session.returned9501 = None;
                     }
+                    if dungeon == 9503
+                        && acceleration9503_delivery::enter(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                            now,
+                        )?
+                    {
+                        continue;
+                    }
                     if dungeon == 9502
                         && acceleration9502_delivery::enter(
                             &mut writer,
@@ -10359,6 +10378,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     )?;
                 }
                 35 | 36 | 623 | 15 => {
+                    if packet.key.opcode == 15
+                        && acceleration9503_delivery::selector(
+                            &mut writer,
+                            &session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
                     if packet.key.opcode == 15
                         && acceleration9502_delivery::selector(
                             &mut writer,
@@ -10946,6 +10975,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 39 | 43 => {
+                    if session.acceleration9503.is_some() {
+                        if packet.key.opcode == 39 {
+                            let _ = acceleration9503_delivery::report_known_death(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                            )?;
+                        }
+                        continue;
+                    }
                     if session.acceleration9502.is_some() {
                         if packet.key.opcode == 39 {
                             let _ = acceleration9502_delivery::report_known_death(
@@ -11270,6 +11310,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 46 | 117 => {
+                    if session.acceleration9503.is_some() {
+                        if packet.key.opcode == 46 {
+                            let _ = acceleration9503_delivery::settle_known_clear(
+                                &mut writer,
+                                &mut session,
+                                services,
+                                &packet.body,
+                                now,
+                            )?;
+                        }
+                        continue;
+                    }
                     if session.acceleration9502.is_some() {
                         if packet.key.opcode == 46 {
                             let _ = acceleration9502_delivery::settle_known_clear(
@@ -11354,6 +11406,45 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 37 | 42 | 45 => {
+                    if session.acceleration9503.is_some() {
+                        match packet.key.opcode {
+                            37 => {
+                                let _ = acceleration9503_delivery::first_load(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            42 => {
+                                if !acceleration9503_delivery::return_known_settled(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                    (now / 1000) as i64,
+                                )? {
+                                    let _ = acceleration9503_delivery::return_first(
+                                        &mut writer,
+                                        &mut session,
+                                        services,
+                                        &packet.body,
+                                        (now / 1000) as i64,
+                                    )?;
+                                }
+                            }
+                            45 => {
+                                let _ = acceleration9503_delivery::move_forward(
+                                    &mut writer,
+                                    &mut session,
+                                    services,
+                                    &packet.body,
+                                )?;
+                            }
+                            _ => {}
+                        }
+                        continue;
+                    }
                     if session.acceleration9502.is_some() {
                         match packet.key.opcode {
                             37 => {

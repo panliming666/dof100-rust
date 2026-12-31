@@ -558,6 +558,84 @@ pub(crate) fn plan_next9502_settled(
     plan_view(snapshot, row, body, context, true, true)
 }
 
+pub(crate) fn plan_next9503_incomplete(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+    actual: &crate::room_loading::RoomRuntime,
+    paid: &crate::store::Verified9503Paid,
+) -> Result<TownExitPlan, StoreError> {
+    if !body.is_empty()
+        || !context.selected
+        || !context.current_owner
+        || actual.dungeon_id != 9503
+        || actual.dungeon_difficulty != 2
+        || actual.phase != "Dungeon"
+        || actual.pending_room.is_some()
+        || !matches!((actual.room,actual.map_id), (0,310321)|(1,310322)|(2,310323)|(3,310324)|(4,310325)|(5,310326)|(6,310327))
+        || actual.loaded_rooms.as_slice() != &[[3,1,310321],[2,1,310322],[1,1,310323],[0,1,310324],[0,0,310325],[1,0,310326],[2,0,310327]][..usize::try_from(actual.room+1).map_err(|_|invalid())?]
+        || actual.settlement_started
+        || actual.settlement_published
+        || actual.op31_sent
+        || actual.player_dead
+        // The private run validates the exact current live killed actor ledger before
+        // calling this known paid return; no drops or settled reward exists.
+        || !actual.ground_drops.is_empty()
+        || actual.active_dungeon_route.is_some()
+        || actual.siroco_chain_quest != 0
+        || &actual.exit_view() != context.runtime
+        || !paid.matches_current_row(snapshot, row, actual.dungeon_entered_at_ticks)
+    {
+        return Err(invalid());
+    }
+    plan_view(snapshot, row, body, context, true, true)
+}
+
+/// Original completed acceleration return, consumes only the same actual
+/// settled runtime evidence from the dedicated successful source transaction.
+pub(crate) fn plan_next9503_settled(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    body: &[u8],
+    context: &TownExitContext<'_, '_>,
+    actual: &crate::room_loading::RoomRuntime,
+    settled: &crate::store::Verified9503Settled,
+) -> Result<TownExitPlan, StoreError> {
+    if !body.is_empty()
+        || !context.selected
+        || !context.current_owner
+        || actual.dungeon_id != 9503
+        || actual.dungeon_difficulty != 2
+        || actual.phase != "Dungeon"
+        || actual.map_id != 310327
+        || actual.room != 6
+        || actual.pending_room.is_some()
+        || actual.loaded_rooms.as_slice()
+            != [
+                [3, 1, 310321],
+                [2, 1, 310322],
+                [1, 1, 310323],
+                [0, 1, 310324],
+                [0, 0, 310325],
+                [1, 0, 310326],
+                [2, 0, 310327],
+            ]
+        || !actual.settlement_started
+        || !actual.settlement_published
+        || !actual.op31_sent
+        || actual.player_dead
+        || !actual.ground_drops.is_empty()
+        || actual.active_dungeon_route.is_some()
+        || actual.siroco_chain_quest != 0
+        || &actual.exit_view() != context.runtime
+        || !settled.matches_current_row(snapshot, row, actual.dungeon_entered_at_ticks)
+    {
+        return Err(invalid());
+    }
+    plan_view(snapshot, row, body, context, true, true)
+}
+
 fn plan_view(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -621,7 +699,7 @@ fn plan_view(
             runtime.dir = 5;
         }
     } else if runtime.dungeon_id == 0
-        || (acceleration9501_incomplete && matches!(runtime.dungeon_id, 9501 | 9507 | 9502))
+        || (acceleration9501_incomplete && matches!(runtime.dungeon_id, 9501 | 9507 | 9502 | 9503))
     {
         runtime.town = runtime.pre_dungeon_town;
         runtime.area = runtime.pre_dungeon_area;

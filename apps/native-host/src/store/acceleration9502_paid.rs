@@ -303,3 +303,7 @@ impl NativeMysqlStore {
         result
     }
 }
+
+#[path = "acceleration9503_paid.rs"]
+mod next9503;
+pub(crate) use next9503::{Verified9503Paid, Verified9503Settled};
