@@ -40,3 +40,63 @@ fn exact_source_examples_and_outside_observation_rejection() {
         assert!(display(outside).is_none());
     }
 }
+
+#[test]
+fn original_observed_notice_reports_current_period_then_warning_once() {
+    use dof100_domain::native_lost_land_route_metadata::{
+        ObservedLandNotice, ObservedNoticeHistory, observed_notice_delta,
+    };
+    let history = |period, warning| Some(ObservedNoticeHistory { period, warning });
+    let night = observed_notice_delta(120_000, history(0, 0)).unwrap();
+    assert_eq!(
+        night.notices,
+        [
+            Some(ObservedLandNotice::Period(display(120_000).unwrap())),
+            None,
+        ]
+    );
+    assert_eq!(night.observed_next, history(1, 0).unwrap());
+
+    let first_five = observed_notice_delta(25 * 60_000, history(1, 0)).unwrap();
+    assert_eq!(
+        first_five.notices,
+        [
+            Some(ObservedLandNotice::Period(display(25 * 60_000).unwrap())),
+            Some(ObservedLandNotice::MinuteWarning(5)),
+        ]
+    );
+    let repeated = observed_notice_delta(25 * 60_000 + 1, Some(first_five.observed_next)).unwrap();
+    assert_eq!(repeated.notices, [None, None]);
+    assert_eq!(repeated.observed_next, first_five.observed_next);
+    let skipped = observed_notice_delta(29 * 60_000, history(1, 0)).unwrap();
+    assert_eq!(
+        skipped.notices,
+        [
+            Some(ObservedLandNotice::Period(display(29 * 60_000).unwrap())),
+            Some(ObservedLandNotice::MinuteWarning(1)),
+        ]
+    ); // No invented five-minute warning.
+    let first_one = observed_notice_delta(29 * 60_000, Some(first_five.observed_next)).unwrap();
+    assert_eq!(first_one, skipped);
+    assert_eq!(
+        observed_notice_delta(29 * 60_000 + 1, Some(first_one.observed_next))
+            .unwrap()
+            .notices,
+        [None, None]
+    );
+}
+
+#[test]
+fn observed_notice_has_no_candidate_for_unknown_or_inconsistent_history() {
+    use dof100_domain::native_lost_land_route_metadata::{
+        ObservedNoticeHistory, observed_notice_delta,
+    };
+    let history = |period, warning| Some(ObservedNoticeHistory { period, warning });
+    assert!(observed_notice_delta(0, None).is_none());
+    assert!(observed_notice_delta(-1, history(0, 0)).is_none());
+    assert!(observed_notice_delta(1_800_000, history(14, 1)).is_none());
+    assert!(observed_notice_delta(120_000, history(2, 0)).is_none());
+    assert!(observed_notice_delta(120_000, history(1, 4)).is_none());
+    assert!(observed_notice_delta(24 * 60_000, history(12, 5)).is_none());
+    assert!(observed_notice_delta(25 * 60_000, history(12, 1)).is_none());
+}
