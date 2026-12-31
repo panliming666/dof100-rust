@@ -442,12 +442,8 @@ pub(crate) fn growth_welcome_packet_account(
         .get("Revision")
         .and_then(Value::as_i64)
         .ok_or_else(invalid)?;
-    if crate::growth_welcome_first::admission::expected_registration(
-        owner,
-        row.id,
-        crate::growth_welcome_first::registration_level(row, revision),
-        registered,
-        revision,
+    if crate::growth_welcome_first::admission::expected_registration_for_row(
+        row, registered, revision,
     )
     .as_ref()
         != Some(saved)

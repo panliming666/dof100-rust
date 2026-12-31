@@ -234,7 +234,8 @@ pub(super) fn capture_retained_return(
                 .own_registration
                 .get("AccelerationConfirmed")
                 .and_then(Value::as_bool)
-                == Some(true));
+                == Some(true))
+        || (!profile.is_closed() && read.observed_reward_archive(now).ok() == Some(true));
     if !retained
         || snapshot.revision != read.world_revision
         || snapshot.characters.as_slice() != std::slice::from_ref(&read.row)

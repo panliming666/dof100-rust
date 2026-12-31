@@ -531,3 +531,5 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE cn100_characters(character_id INT NOT NULL PRIMARY KEY,account_id VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,slot_value INT NOT NULL,character_name VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,ordinal_value INT NOT NULL,snapshot_json LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,UNIQUE KEY account_slot(account_id,slot_value),CONSTRAINT cn100_character_owner FOREIGN KEY(account_id) REFERENCES cn100_accounts(account_id),CHECK(character_id BETWEEN 1 AND 65535),CHECK(JSON_VALID(snapshot_json))) ENGINE=InnoDB",
     "CREATE TABLE cn100_documents(document_key VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,revision BIGINT NOT NULL,payload LONGTEXT CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,CHECK(JSON_VALID(payload))) ENGINE=InnoDB",
 ];
+
+pub(crate) use growth_welcome_first::Verified9503Reward;

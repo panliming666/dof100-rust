@@ -24,6 +24,7 @@ const EXPIRE_SECONDS: i64 = 30 * 86400;
 pub(crate) enum ArchiveKind {
     Pending,
     Retained,
+    Rewarded(level20_archive::Tier),
 }
 
 /// Immutable comparison only. This is intentionally not a writer proof.
@@ -194,6 +195,9 @@ pub(crate) fn classify(view: &OwnView<'_>, now: i64) -> Result<Option<ArchiveKin
     let Some(registered) = known_owner(view, now)? else {
         return Ok(None);
     };
+    if let Some(tier) = level20_archive::recognize(view, now)? {
+        return Ok(Some(ArchiveKind::Rewarded(tier)));
+    }
     if progressed(view.row)
         && *view.registration != canonical_confirmed_lv2(view.owner, view.row.id, registered)
     {
@@ -559,3 +563,6 @@ mod tests {
         }
     }
 }
+
+#[path = "growth_welcome_level20_archive.rs"]
+pub(crate) mod level20_archive;

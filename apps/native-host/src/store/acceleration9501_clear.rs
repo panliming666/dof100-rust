@@ -264,3 +264,5 @@ pub(crate) use next9507::{
     Verified9502Paid, Verified9502Settled, Verified9503Paid, Verified9503Settled, Verified9507Paid,
     Verified9507Settled, VerifiedLevel10Claim,
 };
+
+pub(crate) use next9507::Verified9503Reward;

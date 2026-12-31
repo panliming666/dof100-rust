@@ -675,6 +675,7 @@ struct Session {
     acceleration9502: Option<acceleration9502_delivery::Run9502>,
     returned9502: Option<acceleration9502_delivery::Returned9502>,
     acceleration9503: Option<acceleration9503_delivery::Run9503>,
+    returned9503: Option<acceleration9503_delivery::reward::Returned9503>,
     returned9507: Option<acceleration9507_delivery::Returned9507>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
@@ -5932,6 +5933,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         acceleration9502: None,
         returned9502: None,
         acceleration9503: None,
+        returned9503: None,
         returned9507: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
@@ -6301,6 +6303,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.acceleration9502 = None;
                 session.returned9502 = None;
                 session.acceleration9503 = None;
+                session.returned9503 = None;
                 session.returned9507 = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
@@ -8241,6 +8244,25 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 680 if packet.key.class == 1
+                    && session.returned9503.is_some()
+                    && acceleration9507_delivery::exact_reward_request(&packet.body) =>
+                {
+                    let mut marker = session.returned9503.take().expect("checked returned9503");
+                    let handled = acceleration9503_delivery::reward::try_next_reward(
+                        &mut marker,
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )?;
+                    if handled {
+                        session.returned9503 = Some(marker);
+                    } else {
+                        send(&mut writer, 1, 680, &[0, 19, 0, 112, 1, 0, 0])?;
+                    }
+                }
+                680 if packet.key.class == 1
                     && crate::pixel_daily_side_claim::exact_request(&packet.body)
                     && {
                         let mut pixel = std::mem::take(&mut session.pixel_entry);
@@ -8698,6 +8720,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.fruit_welfare.retire();
                         session.flower_default.retire();
                         session.jar_free_wood.retire();
+                        session.returned9503 = None;
                         session.selected = None;
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
@@ -10155,6 +10178,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 16 => {
+                    session.returned9503 = None;
                     if packet.body.len() < 5 || packet.body[4] > 4 {
                         send(&mut writer, 1, 16, &[0, 0, 0])?;
                         continue;
@@ -14353,6 +14377,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.flower_default.retire();
                     session.jar_free_wood.retire();
                     panda_delivery::clear_selection(&mut session);
+                    session.returned9503 = None;
                     session.selected = None;
                     session.selected_resume_view = None;
                     session
@@ -14366,6 +14391,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(|_| io::Error::other("online session lock"))?
                         .retain(|_, owner| *owner != peer);
                     session.purify_ready_at.clear();
+                    session.returned9503 = None;
                     session.selected = None;
                     guild_application_delivery::clear_invites(services, &session)?;
                     session.endpoint.bind(None).map_err(db)?;
