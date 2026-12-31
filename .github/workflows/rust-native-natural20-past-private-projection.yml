@@ -1,7 +1,7 @@
 name: Actual isolated natural20 past-plan physical projection
 on:
   push:
-    branches: ['prd-natural20-past-private-projection-20261231']
+    branches: ['hold/prd-natural20-past-private-projection-20261231']
     paths:
       - 'tools/csharp-natural20-past-delta-observation/Program.cs'
       - 'tools/csharp-natural20-past-delta-observation/Natural20PastDelta.cs'
