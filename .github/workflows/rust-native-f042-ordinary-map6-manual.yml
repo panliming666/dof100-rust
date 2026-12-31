@@ -2,7 +2,7 @@ name: Native ordinary map6 successful manual free card
 
 on:
   push:
-    branches: ['hold/prd-f042-normal-map6-native-20261231']
+    branches: ['prd-f042-normal-map6-native-20261231']
     paths:
       - 'tools/csharp-f042-ordinary-map6-compare/**'
       - 'apps/native-host/tests/natural_3145_map6_manual_card.rs'
