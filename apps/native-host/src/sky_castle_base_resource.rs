@@ -265,6 +265,132 @@ pub fn observe_sky_castle_base(
     }))
 }
 
+/// Exact fd72 content shared by the ordinary combat and pickup consumers.
+/// It is a static source provider, never an active run, current owner, or
+/// admission result. The dedicated map10 gate remains independent.
+pub(crate) fn combat_content() -> Result<&'static Value, StoreError> {
+    const RAW: &[u8] = include_bytes!("../resources/native-entry/sky-castle-base10-combat.json");
+    const CONTENT_PIN: &str = "fd72e69992bcdf9cf46257469944832420df8a28";
+    static DATA: OnceLock<Result<Value, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        if RAW.len() != 118214
+            || format!("{:x}", Sha256::digest(RAW))
+                != "2d321c195285a043568ff1770e9b162fabd1f2ed155210c16b1983a46632ec6a"
+        {
+            return Err(invalid());
+        }
+        let existing = load()?;
+        let value: Value = serde_json::from_slice(RAW).map_err(|_| invalid())?;
+        if value.as_object().map(|o| o.len()) != Some(14)
+            || value["Schema"] != 1
+            || value["SourceCommit"] != CONTENT_PIN
+            || value["Dungeon"] != 10
+            || value["Level"] != 20
+            || value["StoryDropWithoutAccepted"] != true
+            || value["RoomResourceSha256"] != HASH
+        {
+            return Err(invalid());
+        }
+        let actors: Vec<_> = existing
+            .rooms
+            .iter()
+            .flat_map(|room| room.cell.actors.iter().map(|actor| (room.cell.map, actor)))
+            .collect();
+        let codes: BTreeSet<_> = actors.iter().map(|(_, actor)| actor.code).collect();
+        if codes.len() != 5 || value["Monsters"] != serde_json::json!(codes) {
+            return Err(invalid());
+        }
+        let providers = value["AdditionalProviderChecks"]
+            .as_array()
+            .ok_or_else(invalid)?;
+        if providers.len() != 78 || actors.len() != 78 {
+            return Err(invalid());
+        }
+        for ((map, actor), probe) in actors.iter().zip(providers) {
+            if probe["Map"] != *map
+                || probe["Actor"] != actor.id
+                || probe["Monster"] != actor.code
+                || probe["Items"] != serde_json::json!([])
+                || probe["RandomCalls"] != serde_json::json!([])
+            {
+                return Err(invalid());
+            }
+        }
+        let rules = &value["Rules"];
+        for (name, count) in [
+            ("Rates", 7),
+            ("Rarity", 8),
+            ("Type", 20),
+            ("Difficulty", 25),
+            ("Party", 20),
+            ("Gold", 3),
+            ("Range", 3),
+            ("Gear", 525),
+            ("Stacks", 4),
+        ] {
+            if rules[name].as_array().map(Vec::len) != Some(count) {
+                return Err(invalid());
+            }
+        }
+        for (observed, count) in [
+            (&value["StackWeights"], 4),
+            (&value["WorldMaterials"], 12),
+            (&value["Independent"], 1),
+            (&value["Books"]["Sources"], 1),
+            (&value["Books"]["Pools"], 1),
+        ] {
+            if observed.as_array().map(Vec::len) != Some(count) {
+                return Err(invalid());
+            }
+        }
+        let items = value["Items"].as_array().ok_or_else(invalid)?;
+        let mut ids = BTreeSet::new();
+        if items.len() != 550 {
+            return Err(invalid());
+        }
+        for item in items {
+            let id = item["Item"]
+                .as_i64()
+                .filter(|id| *id > 0)
+                .ok_or_else(invalid)?;
+            let start = item["Start"].as_i64().ok_or_else(invalid)?;
+            let end = item["End"].as_i64().ok_or_else(invalid)?;
+            if !ids.insert(id)
+                || !matches!((start, end), (9, 64) | (65, 120) | (121, 176) | (233, 288))
+                || item["StackCapacity"].as_i64().is_none_or(|n| n <= 0)
+                || item["Durability"].as_u64().is_none_or(|n| n > 60)
+                || !matches!(item["VoucherDays"].as_i64(), Some(0 | 14))
+                || item["SharedStone"] != false
+                || item["Equipment"].as_bool().is_none()
+                || item["SeparateCopies"].as_bool().is_none()
+            {
+                return Err(invalid());
+            }
+        }
+        if items
+            .iter()
+            .filter(|item| item["VoucherDays"] == 14)
+            .count()
+            != 8
+            || items
+                .iter()
+                .filter(|item| item["Equipment"] == true)
+                .count()
+                != 265
+            || items
+                .iter()
+                .filter(|item| item["SeparateCopies"] == true)
+                .count()
+                != 533
+        {
+            return Err(invalid());
+        }
+        Ok(value)
+    })
+    .as_ref()
+    .map_err(|error| *error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

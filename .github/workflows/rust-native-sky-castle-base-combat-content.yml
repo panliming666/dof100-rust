@@ -1,0 +1,68 @@
+name: Native Sky Castle base combat and pickup source content
+
+on:
+  push:
+    branches: ['hold/prd-sky-castle-base-combat-content-20261231']
+    paths:
+      - 'apps/native-host/src/ordinary3_combat.rs'
+      - 'apps/native-host/src/ordinary3_pickup.rs'
+      - 'apps/native-host/src/sky_castle_base_resource.rs'
+      - 'apps/native-host/resources/native-entry/sky-castle-base10-combat.json'
+      - 'tools/csharp-sky-castle-base-combat/**'
+      - '.github/workflows/rust-native-sky-castle-base-combat-content.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: sky-castle-base-combat-content-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  combat-content:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact fixed public combat content and shared consumers
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_combat.rs)" = ce1dea4f4476d333f21e4de612156d28c0e048fe
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_pickup.rs)" = 321c150524c1de28b5fa26e6b9b170ae2e520239
+          test "$(git rev-parse HEAD:apps/native-host/src/sky_castle_base_resource.rs)" = 4d4b0185a7c585d657c69968617679b9ec2688c5
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_room.rs)" = 4c35b285e3cc25dd071fd61904a164dd93019f28
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-content.json)" = 010ea068b01ac7867eb6dbe08a032949d3226bb5
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-resource.json)" = a926bcf7b2bdd4ba797910b76fbd5acaf1d7d318
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary-source-directory.json)" = 0f2902cb038fa1eae6f351e4cbe19769519767b0
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-combat.json)" = 8fc72970e464f8fdb5cea518e7b2e954b536d823
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-combat/Program.cs)" = bb9c5ef110ed6914854f230bef6f39ae73f77429
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-combat/Oracle.csproj)" = baf181bfa8658f19e8e3c96f17ae2b01a1827626
+          test "$(wc -c < apps/native-host/resources/native-entry/sky-castle-base10-combat.json)" = 118214
+          echo '2d321c195285a043568ff1770e9b162fabd1f2ed155210c16b1983a46632ec6a  apps/native-host/resources/native-entry/sky-castle-base10-combat.json' | sha256sum --check --status
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary3_combat.rs apps/native-host/src/ordinary3_pickup.rs apps/native-host/src/sky_castle_base_resource.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
+      - name: Test only the two shared map10 source providers
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/sky-castle-combat.XXXXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          for test_name in ordinary3_combat::sky_castle_base_combat_content_tests::current_source_map10_shared_combat_catalog_keeps_exact_base_placements ordinary3_pickup::sky_castle_base_pickup_content_tests::current_source_map10_shared_pickup_catalog_uses_only_original_rows; do
+            status=0
+            cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib "$test_name" -- --exact --test-threads=1 >"$log" 2>&1 || status=$?
+            grep -Ex "test $test_name \.\.\. ok|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s" "$log" || true
+            test "$status" = 0
+            grep -qxF "test $test_name ... ok" "$log"
+            grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          done
+          echo 'NATIVE_SKY_CASTLE_BASE_COMBAT_CONTENT_PASS actors=78 source-providers=234 source-items=550 shared-combat=1 shared-pickup=1 live-entry=false'
