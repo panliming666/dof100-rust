@@ -1,7 +1,7 @@
 name: Native isolated own first ordinary same-region Airship battle source parity
 on:
   push:
-    branches: ['draft/prd-a112-native-first-ordinary-airship-battle']
+    branches: ['hold/prd-a112-native-first-ordinary-airship-battle']
     paths:
       - 'apps/native-host/src/airship_first_fleet.rs'
       - 'apps/native-host/src/airship_first_navigation.rs'
