@@ -2,7 +2,7 @@ name: Native exclusive awakening scene source content
 
 on:
   push:
-    branches: ['hold/prd-d109-d111-exclusive-scene-content']
+    branches: ['prd-d109-d111-exclusive-scene-content']
     paths:
       - 'apps/native-host/src/awakening_scene_room.rs'
       - 'apps/native-host/src/lib.rs'
