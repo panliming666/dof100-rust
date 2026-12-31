@@ -167,6 +167,61 @@ pub(super) fn audit_initial_stage_record(
     }
 }
 
+/// A restriction only, tied to the transaction's exclusive borrow.
+/// No session proof, qualification, route requirement or permission.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Initial86Ceiling<'locked> {
+    _locked: std::marker::PhantomData<&'locked mut ()>,
+}
+
+impl Initial86Ceiling<'_> {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn max_level(&self) -> u8 {
+        86
+    }
+}
+
+/// Still requires the existing independent genuine current-session proof at
+/// any future gameplay caller. The stored row is not an authentication proof.
+/// This is never called by a listener, a client dispatch or an XP writer.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn restrict_initial86<'locked>(
+    tx: &'locked mut Transaction<'_>,
+    config: &LaunchConfig,
+    expected_world_revision: i64,
+    expected_owner: &str,
+    expected_role: &CharacterRecord,
+) -> Result<Initial86Ceiling<'locked>, StoreError> {
+    // Original exact world/account/role/initial-document audit obtains the
+    // world lock first; both durable realm records are then locked and
+    // checked before a restrictive value can be produced.
+    audit_initial_stage_record(
+        tx,
+        config,
+        expected_world_revision,
+        expected_owner,
+        expected_role,
+    )?;
+    if expected_role.level > 86 {
+        return Err(StoreError::InvalidRecord);
+    }
+    let realm = read_document(tx, REALM_KEY, 4_096)?;
+    let manifest = read_document(
+        tx,
+        crate::stage_launch_config::continuity::COMPANION_KEY,
+        4_096,
+    )?;
+    crate::stage_launch_config::continuity::verify_new_realm_continuity(
+        config,
+        parts(&realm),
+        parts(&manifest),
+    )
+    .map_err(|_| StoreError::InvalidConfig)?;
+    Ok(Initial86Ceiling {
+        _locked: std::marker::PhantomData,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

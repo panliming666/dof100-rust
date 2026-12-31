@@ -498,25 +498,28 @@ fn actual_stage_initial86_fresh_role_private() {
 #[test]
 #[ignore = "generated isolated private DB; existing registration/ordinary role creation only"]
 fn actual_stage_initial86_shared_account_roles_private() {
-    shared_account_roles_fixture(false, false);
+    shared_account_roles_fixture(false, false, false);
 }
 
 #[test]
 #[ignore = "generated isolated private DB; stored-role offline codec only, without game selection"]
 fn actual_stage_initial86_stored_roles_codec_private() {
-    shared_account_roles_fixture(true, false);
+    shared_account_roles_fixture(true, false, false);
 }
 
 #[test]
 #[ignore = "generated isolated private DB; transaction-local stored stage audit only"]
 fn actual_stage_initial86_locked_record_audit_private() {
-    shared_account_roles_fixture(false, true);
+    shared_account_roles_fixture(false, true, false);
 }
 
-#[path = "stage_initial_role_audit.rs"]
-mod stage_initial_role_audit;
+#[test]
+#[ignore = "generated isolated new staged realm; transaction-bound restrictive cap only"]
+fn actual_stage_initial86_locked_cap_restriction_private() {
+    shared_account_roles_fixture(false, false, true);
+}
 
-fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
+fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool, ceiling: bool) {
     use dof100_domain::native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     };
@@ -543,25 +546,60 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
     let config = parse_local_launch_config(Some(STAGED86)).unwrap();
     assert!(config.require_live_startup_ready().is_err());
     let audit_config = config.clone();
-    let (store, mut sql) = new_schema(&database, &user, &sql_password);
-    let empty = capture(&mut sql);
-    assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
+    let (store, mut sql, start) = if ceiling {
+        let local = NativeMysqlConfig::local(
+            "127.0.0.1:33360".parse().unwrap(),
+            &database,
+            &user,
+            sql_password.clone(),
+        )
+        .unwrap();
+        let store = Arc::new(
+            NativeMysqlStore::initialize_empty_with_staged_realm(local, config.clone()).unwrap(),
+        );
+        assert_eq!(store.check_staged_realm_manifest_continuity(), Ok(()));
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database.as_str()))
+                .user(Some(user.as_str()))
+                .pass(Some(sql_password.as_str())),
+        )
+        .unwrap();
+        let start = capture(&mut sql);
+        assert!(
+            start.revision == 0
+                && start.globals == "{}"
+                && start.accounts.is_empty()
+                && start.role_count == 0
+                && start.documents.len() == 2
+        );
+        (store, sql, start)
+    } else {
+        let (store, mut sql) = new_schema(&database, &user, &sql_password);
+        let empty = capture(&mut sql);
+        assert!(empty.accounts.is_empty() && empty.role_count == 0 && empty.documents.is_empty());
 
-    // Identical reviewed test-only initial realm convention as #796/#798.
-    sql.exec_drop(
-        "INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,1,:payload)",
-        params! {"key"=>REALM_KEY,"payload"=>REALM86},
-    )
-    .unwrap();
-    assert_eq!(sql.affected_rows(), 1);
-    let start = capture(&mut sql);
-    assert!(
-        start.revision == empty.revision
-            && start.globals == empty.globals
-            && start.accounts.is_empty()
-            && start.role_count == 0
-            && start.documents == [(REALM_KEY.to_owned(), 1, REALM86.to_owned())]
-    );
+        // Identical reviewed test-only initial realm convention as #796/#798.
+        sql.exec_drop(
+            "INSERT INTO cn100_documents(document_key,revision,payload) VALUES(:key,1,:payload)",
+            params! {"key"=>REALM_KEY,"payload"=>REALM86},
+        )
+        .unwrap();
+        assert_eq!(sql.affected_rows(), 1);
+        let start = capture(&mut sql);
+        assert!(
+            start.revision == empty.revision
+                && start.globals == empty.globals
+                && start.accounts.is_empty()
+                && start.role_count == 0
+                && start.documents == [(REALM_KEY.to_owned(), 1, REALM86.to_owned())]
+        );
+
+        (store, sql, start)
+    };
 
     fn exact_roles(sql: &mut Conn) -> Vec<CharacterRecord> {
         let raw: Vec<(u16, String, u16, String, String)> = sql
@@ -601,7 +639,7 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
         registered1.revision == start.revision + 1
             && registered1.role_count == 0
             && registered1.accounts.len() == 1
-            && registered1.documents.len() == 2
+            && registered1.documents.len() == start.documents.len() + 1
     );
     assert_eq!(
         auth.register(&request(&owner2, &pass2), seconds)
@@ -614,7 +652,7 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
         registered.revision == registered1.revision + 1
             && registered.accounts.len() == 2
             && registered.role_count == 0
-            && registered.documents.len() == 3
+            && registered.documents.len() == start.documents.len() + 2
             && registered1
                 .documents
                 .iter()
@@ -707,6 +745,96 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
         exact_document(&prior, &role.account_id);
     }
     assert!(capture(&mut sql) == prior && exact_roles(&mut sql) == expected_roles);
+    if ceiling {
+        use stage_initial_role_audit::restrict_initial86;
+        let before = capture(&mut sql);
+        let indexed = exact_roles(&mut sql);
+        let mut tx = sql.start_transaction(TxOpts::default()).unwrap();
+        for role in &indexed {
+            let restriction = restrict_initial86(
+                &mut tx,
+                &audit_config,
+                before.revision,
+                &role.account_id,
+                role,
+            )
+            .unwrap();
+            assert_eq!(restriction.max_level(), 86);
+        }
+        assert!(matches!(
+            restrict_initial86(
+                &mut tx,
+                &audit_config,
+                before.revision,
+                &owner1,
+                &indexed[2]
+            ),
+            Err(StoreError::RevisionConflict)
+        ));
+        assert!(matches!(
+            restrict_initial86(
+                &mut tx,
+                &audit_config,
+                before.revision - 1,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::RevisionConflict)
+        ));
+        for bad in [
+            parse_local_launch_config(Some(STAGED90)).unwrap(),
+            parse_local_launch_config(None).unwrap(),
+        ] {
+            assert!(
+                restrict_initial86(&mut tx, &bad, before.revision, &owner1, &indexed[0]).is_err()
+            );
+        }
+        tx.rollback().unwrap();
+        assert!(capture(&mut sql) == before && exact_roles(&mut sql) == indexed);
+        // Test-only negative record observations in rolled-back transactions on
+        // the generated fixture, never persist a missing/progressed state.
+        let mut tx = sql.start_transaction(TxOpts::default()).unwrap();
+        let world: Option<i64> = tx
+            .query_first("SELECT revision FROM cn100_world WHERE singleton=1 FOR UPDATE")
+            .unwrap();
+        assert_eq!(world, Some(before.revision));
+        tx.exec_drop("DELETE FROM cn100_documents WHERE document_key=:key AND BINARY document_key=BINARY :key",params!{"key"=>crate::stage_launch_config::continuity::COMPANION_KEY}).unwrap();
+        assert_eq!(tx.affected_rows(), 1);
+        assert!(matches!(
+            restrict_initial86(
+                &mut tx,
+                &audit_config,
+                before.revision,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::InvalidConfig)
+        ));
+        tx.rollback().unwrap();
+        assert!(capture(&mut sql) == before && exact_roles(&mut sql) == indexed);
+        let mut tx = sql.start_transaction(TxOpts::default()).unwrap();
+        let world: Option<i64> = tx
+            .query_first("SELECT revision FROM cn100_world WHERE singleton=1 FOR UPDATE")
+            .unwrap();
+        assert_eq!(world, Some(before.revision));
+        tx.exec_drop("UPDATE cn100_documents SET revision=2 WHERE document_key=:key AND revision=1 AND BINARY document_key=BINARY :key",params!{"key"=>&first_key}).unwrap();
+        assert_eq!(tx.affected_rows(), 1);
+        assert!(matches!(
+            restrict_initial86(
+                &mut tx,
+                &audit_config,
+                before.revision,
+                &owner1,
+                &indexed[0]
+            ),
+            Err(StoreError::InvalidRecord)
+        ));
+        tx.rollback().unwrap();
+        assert!(capture(&mut sql) == before && exact_roles(&mut sql) == indexed);
+        println!(
+            "NATIVE_CAP_STAGE_INITIAL86_CEILING_PASS actual_new_realm_pair=1 actual_stored_roles=3 initial86_restriction=3 wrong_owner_rejected=1 stale_world_rejected=1 wrong_release_rejected=1 historical_reinterpretation_rejected=1 missing_companion_rollback=1 unsupported_revision_rollback=1 whole_physical_zero_write=true no_game_selection_or_xp=true"
+        );
+    }
     if audit_locked {
         use stage_initial_role_audit::audit_initial_stage_record;
         let observed = capture(&mut sql);
@@ -844,7 +972,7 @@ fn shared_account_roles_fixture(observe_codec: bool, audit_locked: bool) {
         println!(
             "NATIVE_CAP_STAGE_STORED_ROLE_CODEC_PASS actual_stored_roles=3 same_account_two_role_projection=1 exact_initial86_both_chains=1 distinct_owner_document=1 wrong_document_rejected=2 wrong_owner_rejected=1 whole_physical_zero_write=true no_game_selection_client_display_or_entry=true"
         );
-    } else {
+    } else if !ceiling {
         println!(
             "NATIVE_CAP_STAGE_SHARED_ACCOUNT_ROLES_PASS actual_register=2 actual_login=2 actual_ordinary_lv1_roles=3 same_account_two_roles=1 exact_shared_doc_rev1=1 distinct_owner_doc=1 role_creation_commits=3 stage_documents_zero_write=true no_game_selection_display_or_entry=true"
         );
