@@ -616,6 +616,76 @@ fn add_exp(row: &CharacterRecord, amount: u32) -> Result<CharacterRecord, StoreE
         .saturating_add(u64::from(amount));
     crate::premium_reconcile::grant_growth_experience(row, total, level_for_experience(total))
 }
+// The original floor is resolved only for a nonempty original reward,
+// after the ordinary award has updated the reached level.
+fn has_source_reward(award: &Award) -> bool {
+    award.exp != 0 || award.gold != 0 || !award.items.is_empty()
+}
+
+fn apply_original_award_growth(
+    mut candidate: CharacterRecord,
+    row_level: u8,
+    award: &mut Award,
+    quests: &NativeQuestCatalog,
+    id: u32,
+) -> Result<CharacterRecord, StoreError> {
+    if award.exp > 0 && row_level < 100 {
+        candidate = add_exp(&candidate, award.exp)?;
+    }
+    if has_source_reward(award) {
+        let floor = quests.story_catch_up_floor(&candidate, id)?;
+        if floor > candidate.level {
+            let total = experience_for_level(floor).map_err(|_| invalid())?;
+            let current = candidate.effective_experience()?;
+            if total > current {
+                award.exp =
+                    (u64::from(award.exp) + total - current).min(u64::from(u32::MAX)) as u32;
+                candidate =
+                    crate::premium_reconcile::grant_growth_experience(&candidate, total, floor)?;
+            }
+        }
+    }
+    Ok(candidate)
+}
+
+// Detached restriction-only calculation for a previously resolved original
+// reward; not an account qualification, current-role witness or save candidate.
+#[allow(dead_code)] // Held until the verified staged transaction can supply source inputs.
+fn plan_restricted_award_growth(
+    mut award: Award,
+    launch: dof100_domain::stage_launch_policy::StageLaunch,
+    qualified: Option<dof100_domain::content_stage::ContentStage>,
+    current: dof100_domain::native_level_progression::OriginalLevelXp,
+    resolve_floor: impl FnOnce(
+        dof100_domain::native_level_progression::OriginalLevelXp,
+    ) -> Result<
+        u8,
+        dof100_domain::stage_launch_policy::LaunchExperienceDeferred,
+    >,
+) -> Result<
+    (
+        Award,
+        dof100_domain::native_level_progression::OriginalLevelXp,
+    ),
+    dof100_domain::stage_launch_policy::LaunchExperienceDeferred,
+> {
+    use dof100_domain::stage_launch_policy::{LaunchExperienceDeferred as D, StageLaunch};
+    if matches!(launch, StageLaunch::Legacy) {
+        return Err(D::LaterStagePolicy);
+    }
+    let earned = launch.compare_verified_exp(qualified, current, u64::from(award.exp))?;
+    let reached = earned.original.after;
+    let floor = if has_source_reward(&award) {
+        resolve_floor(reached)?
+    } else {
+        0
+    };
+    let after = launch.compare_verified_quest_floor(qualified, reached, floor)?;
+    award.exp = u32::try_from(after.original.after.total_exp() - current.total_exp())
+        .map_err(|_| D::InvalidSourceQuestFloor)?;
+    Ok((award, after.original.after))
+}
+
 struct Candidate {
     next: CharacterRecord,
     exp: u32,
@@ -914,22 +984,7 @@ fn plan(
     }
     let mut candidate = row.clone();
     candidate.state_json = next.to_string();
-    if award.exp > 0 && row.level < 100 {
-        candidate = add_exp(&candidate, award.exp)?;
-    }
-    if award.exp != 0 || award.gold != 0 || !award.items.is_empty() {
-        let floor = quests.story_catch_up_floor(&candidate, id)?;
-        if floor > candidate.level {
-            let total = experience_for_level(floor).map_err(|_| invalid())?;
-            let current = candidate.effective_experience()?;
-            if total > current {
-                award.exp =
-                    (u64::from(award.exp) + total - current).min(u64::from(u32::MAX)) as u32;
-                candidate =
-                    crate::premium_reconcile::grant_growth_experience(&candidate, total, floor)?;
-            }
-        }
-    }
+    candidate = apply_original_award_growth(candidate, row.level, &mut award, quests, id)?;
     if candidate.level >= 100
         && !capped_daily
         && (!ordinary_title || row.level != 100 || award.exp != 0 || award.gold != 0)
@@ -1573,3 +1628,104 @@ mod ordinary_class_side_reward_tests {
 mod title_awakening;
 #[cfg(test)]
 mod title_skill_reset;
+
+#[cfg(test)]
+mod restricted_ordinary_quest_award_tests {
+    use super::*;
+    use dof100_domain::{
+        content_stage::ContentStage::{Level86, Level90},
+        native_level_progression::OriginalLevelXp,
+        stage_launch_policy::{LaunchExperienceDeferred as D, StageLaunch},
+    };
+
+    #[test]
+    fn source_award_and_later_floor_share_one_effective_86_or_90_ceiling() {
+        for stage in [Level86, Level90] {
+            let cap = experience_for_level(stage.max_level()).unwrap();
+            let before = OriginalLevelXp::restore(stage.max_level() - 1, cap - 10).unwrap();
+            let award = Award {
+                exp: 4,
+                gold: 317,
+                items: vec![(1, 2), (3, 1)],
+            };
+            let (after, level) = plan_restricted_award_growth(
+                award,
+                StageLaunch::Staged {
+                    release_highest: Level90,
+                },
+                Some(stage),
+                before,
+                |reached| {
+                    assert_eq!(reached.total_exp(), cap - 6);
+                    // Original BoardAirship successor floor (not a simulated
+                    // completed quest or authorized character).
+                    Ok(96)
+                },
+            )
+            .unwrap();
+            assert_eq!(after.exp, 10);
+            assert_eq!(after.gold, 317);
+            assert_eq!(after.items, vec![(1, 2), (3, 1)]);
+            assert_eq!(level.total_exp(), cap);
+            assert_eq!(level.level(), stage.max_level());
+        }
+    }
+
+    #[test]
+    fn at_cap_nonexperience_reward_still_has_its_original_fields() {
+        let cap = experience_for_level(86).unwrap();
+        let before = OriginalLevelXp::restore(86, cap).unwrap();
+        let launch = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        for exp in [0, 11] {
+            let (after, level) = plan_restricted_award_growth(
+                Award {
+                    exp,
+                    gold: 317,
+                    items: vec![(1, 1)],
+                },
+                launch,
+                Some(Level86),
+                before,
+                |reached| {
+                    assert_eq!(reached, before);
+                    Ok(96)
+                },
+            )
+            .unwrap();
+            assert_eq!(after.exp, 0);
+            assert_eq!(after.gold, 317);
+            assert_eq!(after.items, vec![(1, 1)]);
+            assert_eq!(level, before);
+        }
+        let (empty, level) = plan_restricted_award_growth(
+            Award {
+                exp: 0,
+                gold: 0,
+                items: Vec::new(),
+            },
+            launch,
+            Some(Level86),
+            before,
+            |_| panic!("an empty source reward does not resolve a floor"),
+        )
+        .unwrap();
+        assert!(!has_source_reward(&empty));
+        assert_eq!(level, before);
+        assert!(matches!(
+            plan_restricted_award_growth(
+                Award {
+                    exp: 1,
+                    gold: 0,
+                    items: Vec::new(),
+                },
+                launch,
+                None,
+                before,
+                |_| panic!("unknown qualification must defer before floor"),
+            ),
+            Err(D::MissingQualification)
+        ));
+    }
+}
