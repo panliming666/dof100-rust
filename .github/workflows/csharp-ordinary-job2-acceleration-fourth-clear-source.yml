@@ -1,7 +1,7 @@
 name: Original ordinary job2 natural fourth 9503 acceleration clear source only
 on:
   push:
-    branches: ['hold/prd-ordinary-job2-acceleration-fourth-clear-source-20261231']
+    branches: ['prd-ordinary-job2-acceleration-fourth-clear-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-acceleration-fourth-clear-source.yml'
