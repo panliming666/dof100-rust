@@ -615,3 +615,6 @@ pub mod stage_launch_policy;
 
 /// Pure observed waiting-lobby layout; no admission, network, or live room lifecycle.
 pub mod native_free_duel_lobby;
+
+/// Pure comparisons of already-observed ordinary party scenes; no live combat or admission.
+pub mod native_ordinary_party_scene_observation;
