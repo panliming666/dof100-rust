@@ -189,6 +189,77 @@ fn local_backup_mysql(destination: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn local_restore_generated_mysql(
+    input: &str,
+    target: &str,
+    owner: &str,
+) -> Result<(), Box<dyn Error>> {
+    const INVALID: &str = "native isolated empty restore: invalid generated local scope";
+    let suffix = target
+        .strip_prefix("dnf100_o010_native_target_")
+        .filter(|s| !s.is_empty() && s.len() <= 32 && s.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or(INVALID)?;
+    if !owner.strip_prefix("fixture_").is_some_and(|s| {
+        s.len() == 12
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) {
+        return Err(INVALID.into());
+    }
+    let (address, selected) = local_storage_target().map_err(|_| INVALID)?;
+    if address
+        != "127.0.0.1:33360"
+            .parse::<SocketAddr>()
+            .map_err(|_| INVALID)?
+        || selected != target
+    {
+        return Err(INVALID.into());
+    }
+    let user = setting("DNF100_DB_USER").map_err(|_| INVALID)?;
+    if !user.strip_prefix("audit_").is_some_and(|s| {
+        s.len() == 12
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    }) {
+        return Err(INVALID.into());
+    }
+    let runtime = env::var_os("DNF100_RUNTIME_DIR").ok_or(INVALID)?;
+    let runtime = std::path::Path::new(&runtime);
+    let input = std::path::Path::new(input);
+    let parent = runtime.parent().ok_or(INVALID)?;
+    let archive_dir = parent.join("source-archive");
+    if !runtime.is_absolute()
+        || runtime.file_name().and_then(|n| n.to_str()) != Some("target-runtime")
+        || !parent
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("o010-native-"))
+        || input.as_os_str() != archive_dir.join("source-backup.zip").as_os_str()
+    {
+        return Err(INVALID.into());
+    }
+    NativeMysqlStore::validate_private_backup_runtime(parent).map_err(|_| INVALID)?;
+    NativeMysqlStore::validate_private_backup_runtime(runtime).map_err(|_| INVALID)?;
+    NativeMysqlStore::validate_private_backup_runtime(&archive_dir).map_err(|_| INVALID)?;
+    let lock = runtime_lock::acquire_configured()
+        .map_err(|_| INVALID)?
+        .ok_or(INVALID)?;
+    let config = local_database_config().map_err(|_| INVALID)?;
+    let source = format!("dnf100_o010_native_source_{suffix}");
+    NativeMysqlStore::restore_generated_empty_backup(
+        config,
+        runtime,
+        &lock,
+        &archive_dir,
+        &source,
+        target,
+        owner,
+    )?;
+    println!("Native isolated empty restore: ok (one generated local target)");
+    Ok(())
+}
+
 fn local_operating_profile_read() -> Result<(), Box<dyn Error>> {
     const INVALID: &str = "native operating profile: unsupported or invalid factory profile";
     let config = local_database_config()
@@ -361,7 +432,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "Local create-account <account> (new ordinary account only; password via redirected stdin, not arguments)."
         );
         println!(
-            "Local backup-mysql --output <absolute private new .zip> (Linux; existing local schema and private runtime lock; no restore)."
+            "Local backup-mysql --output <absolute private new .zip> (Linux; existing local schema and private runtime lock)."
+        );
+        println!(
+            "Local restore-mysql --input <generated private source-backup.zip> --empty-target <explicit generated target> --source-owner <generated owner> (Linux; isolated local test scope only, never over existing data)."
         );
         println!(
             "Local --quest-ticket-list (supported static completion-ticket catalogue; no database or item issuance)."
@@ -372,6 +446,29 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Ok(());
     }
     match args.as_slice() {
+        [
+            command,
+            input_flag,
+            input,
+            target_flag,
+            target,
+            owner_flag,
+            owner,
+        ] if command == "restore-mysql"
+            && input_flag == "--input"
+            && target_flag == "--empty-target"
+            && owner_flag == "--source-owner" =>
+        {
+            #[cfg(target_os = "linux")]
+            {
+                return local_restore_generated_mysql(input, target, owner);
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (input, target, owner);
+                return Err("native isolated empty restore: unsupported platform".into());
+            }
+        }
         [command, flag, destination] if command == "backup-mysql" && flag == "--output" => {
             #[cfg(target_os = "linux")]
             {

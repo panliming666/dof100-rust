@@ -49,15 +49,15 @@ impl std::error::Error for PrivateBackupError {}
 type Result<T> = std::result::Result<T, PrivateBackupError>;
 use PrivateBackupError::*;
 
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct AccountImage {
     id: String,
     ordinal: i32,
     json: String,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct CharacterImage {
     id: u16,
     account_id: String,
@@ -66,15 +66,15 @@ struct CharacterImage {
     ordinal: i32,
     json: String,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct DocumentImage {
     key: String,
     revision: i64,
     json: String,
 }
-#[derive(Serialize)]
-#[serde(rename_all = "PascalCase")]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Image {
     format: u8,
     schema: u8,
@@ -551,3 +551,6 @@ impl NativeMysqlStore {
         publish(&image, &dir, name)
     }
 }
+
+mod restore_generated;
+pub use restore_generated::PrivateRestoreError;
