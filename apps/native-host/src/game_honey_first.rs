@@ -83,6 +83,7 @@ struct Identity {
 enum ReadyKind {
     EarnCurrentSession,
     ClaimedOnly,
+    PartialResume,
 }
 #[derive(Default)]
 pub(super) struct State {
@@ -338,6 +339,7 @@ pub(super) fn observe_ready(
     session: &Session,
     services: &Services,
     state: &mut State,
+    exact_ready: bool,
 ) -> io::Result<()> {
     let Some(initial) = capture_profile(services) else {
         state.retire();
@@ -373,17 +375,40 @@ pub(super) fn observe_ready(
                 }
                 let (snapshot, document) = current_image(session, services, &identity, &shared)?;
                 let candidate = scope(&snapshot, session.selected.as_ref()?)?;
-                if !honey_first_claim::already_claimed(
+                let claimed = honey_first_claim::already_claimed(
                     &candidate,
                     &document,
                     services.clock.as_ref(),
                 )
-                .ok()?
+                .ok()?;
+                if !current(session, services, &initial, &identity, false) {
+                    return None;
+                }
+                if claimed {
+                    return Some(ReadyKind::ClaimedOnly);
+                }
+                // An actual successful fresh C4/ready and exact current
+                // canonical unclaimed timer can start only a time segment.
+                // The new sample's start is now, not the persisted Through.
+                if !exact_ready
+                    || !unchanged(session, services, &identity, &snapshot, &document)
                     || !current(session, services, &initial, &identity, false)
                 {
                     return None;
                 }
-                Some(ReadyKind::ClaimedOnly)
+                let active = initial.active.as_ref()?;
+                if state
+                    .clock
+                    .begin_partial_resume(&candidate, active, services.clock.as_ref(), &document)
+                    .ok()?
+                    && current(session, services, &initial, &identity, false)
+                    && unchanged(session, services, &identity, &snapshot, &document)
+                {
+                    Some(ReadyKind::PartialResume)
+                } else {
+                    state.clock.clear();
+                    None
+                }
             })()
         };
         state.ready = ready_kind.map(|mode| (identity.clone(), mode));
@@ -438,14 +463,30 @@ fn credit_locked(
         state.clock.clear();
         return Ok(None);
     };
-    let credit = match state.clock.prepare_credit(
-        &candidate,
-        active,
-        services.clock.as_ref(),
-        document,
-        leaving,
-        flush,
-    ) {
+    let partial = state
+        .ready
+        .as_ref()
+        .is_some_and(|(_, mode)| *mode == ReadyKind::PartialResume);
+    let prepared = if partial {
+        state.clock.prepare_partial_credit(
+            &candidate,
+            active,
+            services.clock.as_ref(),
+            document,
+            leaving,
+            flush,
+        )
+    } else {
+        state.clock.prepare_credit(
+            &candidate,
+            active,
+            services.clock.as_ref(),
+            document,
+            leaving,
+            flush,
+        )
+    };
+    let credit = match prepared {
         Ok(Some(credit)) => credit,
         Ok(None) => return Ok(Some(document.clone())),
         Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => {
@@ -515,8 +556,10 @@ pub(super) fn record_current(
         state.clock.clear();
         return Ok(());
     };
-    if mode != ReadyKind::EarnCurrentSession
-        || !current(session, services, &initial, &identity, false)
+    if !matches!(
+        mode,
+        ReadyKind::EarnCurrentSession | ReadyKind::PartialResume
+    ) || !current(session, services, &initial, &identity, false)
     {
         state.clock.clear();
         return Ok(());
@@ -605,7 +648,13 @@ pub(super) fn try_request(
     let Some(candidate) = scope(&before, row) else {
         return Ok(true);
     };
-    let document = if mode == ReadyKind::EarnCurrentSession {
+    if mode == ReadyKind::PartialResume && body != [57, 1, 0, 0, 0, 0, 0, 0] {
+        return Ok(false);
+    }
+    let document = if matches!(
+        mode,
+        ReadyKind::EarnCurrentSession | ReadyKind::PartialResume
+    ) {
         let Some(saved) = credit_locked(
             state,
             &mut shared,
@@ -654,6 +703,19 @@ pub(super) fn try_request(
         state.clock.clear();
         return Ok(true);
     }
+    if mode == ReadyKind::PartialResume
+        && !honey_first_claim::verified_partial_window(
+            &candidate,
+            active,
+            services.clock.as_ref(),
+            &document,
+            &state.clock,
+        )
+        .unwrap_or(false)
+    {
+        state.clock.clear();
+        return Ok(true);
+    }
     let plan = match honey_first_claim::claim(
         &candidate,
         active,
@@ -674,6 +736,13 @@ pub(super) fn try_request(
             ReadyKind::ClaimedOnly => {
                 honey_first_claim::already_claimed(&candidate, &document, services.clock.as_ref())
             }
+            ReadyKind::PartialResume => honey_first_claim::verified_partial_window(
+                &candidate,
+                active,
+                services.clock.as_ref(),
+                &document,
+                &state.clock,
+            ),
             ReadyKind::EarnCurrentSession => honey_first_claim::verified_current_window(
                 &candidate,
                 active,

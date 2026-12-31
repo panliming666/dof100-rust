@@ -8412,6 +8412,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 3 => {
+                    if packet.key.class == 1 && packet.body == [0] {
+                        let mut honey = std::mem::take(&mut session.honey_first);
+                        let result = honey_first_delivery::record_current(
+                            &session, services, &mut honey, true, true,
+                        );
+                        session.honey_first = honey;
+                        result?;
+                    }
                     session.assault_attachment.clear();
                     session.epic_choice_refusal.retire();
                     if packet.body.first() == Some(&1)
@@ -13679,8 +13687,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     session.elf_song_default = song;
                     result?;
                     let mut honey = std::mem::take(&mut session.honey_first);
-                    let result =
-                        honey_first_delivery::observe_ready(&session, services, &mut honey);
+                    let result = honey_first_delivery::observe_ready(
+                        &session,
+                        services,
+                        &mut honey,
+                        packet.key.class == 1
+                            && packet.body == [0u8; 16]
+                            && heartbeat_ack == [1u8, 0, 0, 0, 0],
+                    );
                     session.honey_first = honey;
                     result?;
                     if packet.key.class == 1
