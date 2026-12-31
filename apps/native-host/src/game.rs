@@ -639,6 +639,7 @@ struct Session {
     jar_free_wood: jar_free_wood_delivery::State,
     growth_roster_designation: growth_roster_designation_delivery::State,
     growth_welcome_pending: Option<crate::growth_welcome_first::admission::Admission>,
+    growth_lv2_confirmation: Option<growth_welcome_delivery::ConfirmationOrigin>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
@@ -3283,9 +3284,20 @@ fn try_staged_selection(
                     && packet.opcode == 1605
                     && let Some(body) = growth_welcome
                         .as_ref()
-                        .and_then(|growth| growth.natural_lv2_unconfirmed_prompt())
+                        .and_then(|growth| growth.natural_lv2_prompt())
                 {
                     packet.body = body;
+                }
+                if packet.class == 0
+                    && packet.opcode == 2
+                    && packet.body.len() >= 99
+                    && packet.body[0] == 0
+                    && packet.body[95..99] == [0; 4]
+                    && growth_welcome
+                        .as_ref()
+                        .is_some_and(|growth| growth.natural_lv2_confirmed_projection())
+                {
+                    packet.body[95..99].copy_from_slice(&100i32.to_le_bytes());
                 }
                 if packet.class == 0
                     && packet.opcode == 1605
@@ -5775,6 +5787,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         jar_free_wood: Default::default(),
         growth_roster_designation: Default::default(),
         growth_welcome_pending: None,
+        growth_lv2_confirmation: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
@@ -6094,6 +6107,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 };
             if matches!(packet.key.opcode, 1..=7) {
                 session.growth_welcome_pending = None;
+                session.growth_lv2_confirmation = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
@@ -6992,6 +7006,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 // Existing ordinary owners receive only the original unavailable
                 // response. No registration, conversion or preference is handled.
                 1593 | 1594 => {
+                    if packet.key.class == 1
+                        && packet.key.opcode == 1593
+                        && growth_welcome_delivery::try_confirm_natural_lv2(
+                            &mut writer,
+                            &mut session,
+                            services,
+                            &packet.body,
+                        )?
+                    {
+                        continue;
+                    }
                     if session.room_runtime.phase == "Town"
                         && current_town_owner(&session, services)?
                         && let Some(row) = session.selected.as_ref()
@@ -13480,6 +13505,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let heartbeat_ack = [1, packet.body[13], packet.body[14], packet.body[15], 0];
                     send(&mut writer, 1, 1715, &heartbeat_ack)?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
+                    if packet.key.class == 1 && packet.body == [0; 16] {
+                        growth_welcome_delivery::observe_confirmation_ready(&mut session, services);
+                    }
                     let activity_current = current_town_owner(&session, services)?
                         && matches!(
                             session.room_runtime.phase.as_str(),

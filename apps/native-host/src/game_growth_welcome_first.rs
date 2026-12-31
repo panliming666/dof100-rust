@@ -298,7 +298,220 @@ pub(super) fn publish_actual(
         info.registration(),
     )
     .map_err(db)?;
+    if read.row.level == 2
+        && !admission.profile().is_closed()
+        && current_owner(s, v, &admission).as_ref() == Some(&owner)
+    {
+        s.growth_lv2_confirmation = Some(ConfirmationOrigin {
+            admission,
+            owner,
+            revision: info.revision(),
+            registration: info.registration().clone(),
+            ready: false,
+        });
+    }
     drop(pending);
     drop(shared);
     Ok(())
+}
+
+/** Actual first welcome publication and committed info only; private session
+ * marker, never reconstructed from a persisted row or another peer. */
+pub(crate) struct ConfirmationOrigin {
+    admission: Admission,
+    owner: OwnerBinding,
+    revision: i64,
+    registration: Value,
+    ready: bool,
+}
+impl ConfirmationOrigin {
+    fn current(&self, s: &Session, v: &Services) -> bool {
+        current_owner(s, v, &self.admission).as_ref() == Some(&self.owner)
+            && !self.admission.profile().is_closed()
+            && self.admission.prior().row.level == 2
+            && self.registration["Revision"] == 3
+            && self.registration["AccelerationConfirmed"] == false
+            && s.owner_snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot.revision == self.revision
+                    && snapshot
+                        .globals
+                        .get("BladeSong")
+                        .and_then(|v| v.get(&self.owner.account))
+                        == Some(&self.registration)
+            })
+    }
+}
+pub(super) fn observe_confirmation_ready(s: &mut Session, v: &Services) {
+    if let Some(mut mark) = s.growth_lv2_confirmation.take()
+        && mark.current(s, v)
+    {
+        mark.ready = true;
+        s.growth_lv2_confirmation = Some(mark);
+    }
+}
+pub(crate) struct ConfirmationCurrent<'a> {
+    session: &'a Session,
+    services: &'a Services,
+    origin: &'a ConfirmationOrigin,
+    prior: &'a OwnRead,
+}
+impl ConfirmationCurrent<'_> {
+    pub(crate) fn prior(&self) -> &OwnRead {
+        self.prior
+    }
+    pub(crate) fn still_current(&self) -> bool {
+        self.origin.ready
+            && self.origin.current(self.session, self.services)
+            && self.prior.row == self.origin.admission.prior().row
+            && self.prior.world_revision == self.origin.revision
+            && self.prior.own_registration == self.origin.registration
+    }
+}
+
+pub(super) fn try_confirm_natural_lv2(
+    writer: &mut SharedWriter,
+    s: &mut Session,
+    v: &Services,
+    body: &[u8],
+) -> io::Result<bool> {
+    if body != [1] {
+        return Ok(false);
+    }
+    let Some(origin) = s.growth_lv2_confirmation.take() else {
+        return Ok(false);
+    };
+    if !origin.ready || !origin.current(s, v) {
+        return Ok(false);
+    }
+    let at = now(v).map_err(db)?;
+    let Ok(prior) =
+        v.store
+            .growth_welcome_current_read(&origin.owner.account, origin.owner.character, at)
+    else {
+        return Ok(false);
+    };
+    if prior.world_revision != origin.revision
+        || prior.own_registration != origin.registration
+        || prior.row != origin.admission.prior().row
+        || prior.row.level != 2
+    {
+        return Ok(false);
+    }
+    let expected_doc = crate::journey::NativeJourneyCatalog::pinned()
+        .and_then(|catalog| catalog.document(prior.document.document.as_ref()))
+        .map_err(db)?;
+    let shared = v
+        .auction
+        .lock()
+        .map_err(|_| io::Error::other("growth confirmation cache"))?;
+    let pending = v
+        .pending_mail_headers
+        .lock()
+        .map_err(|_| io::Error::other("growth confirmation headers"))?;
+    if !pending.is_empty()
+        || !shared.as_ref().is_some_and(|doc| {
+            doc.revision == prior.document.revision && doc.document.as_ref() == Some(&expected_doc)
+        })
+    {
+        return Ok(false);
+    }
+    let Some(row) = s.selected.clone() else {
+        return Ok(false);
+    };
+    // Existing source-shaped owner actor getters, from the actual selected
+    // owner. No synthetic actor or capture replay.
+    let mut summary = super::initial_town_ready_actor(s, v, &row, false).map_err(db)?;
+    let detail = super::initial_town_ready_actor(s, v, &row, true).map_err(db)?;
+    if summary.len() < 151 || detail.len() < 36 || summary[0] != 0 || summary[95..99] != [0; 4] {
+        return Ok(false);
+    }
+    let mut feedback = Vec::new();
+    crate::mailbox_commands::activity(
+        &mut feedback,
+        "成长加速 · 已转换。请重新打开当前等级的地下城选图，若提示转职请先完成转职。",
+        false,
+    )
+    .map_err(db)?;
+    let current = ConfirmationCurrent {
+        session: s,
+        services: v,
+        origin: &origin,
+        prior: &prior,
+    };
+    let known = match v.store.commit_natural_lv2_confirmation(&current) {
+        Ok(known) => known,
+        Err(StoreError::RevisionConflict | StoreError::Unavailable | StoreError::InvalidRecord) => {
+            return Ok(false);
+        }
+        Err(error) => return Err(db(error)),
+    };
+    adopt(
+        s,
+        &origin.owner,
+        prior.world_revision,
+        known.revision(),
+        &prior.own_registration,
+        known.registration(),
+    )
+    .map_err(db)?;
+    let fresh = v
+        .store
+        .growth_welcome_current_read(
+            &origin.owner.account,
+            origin.owner.character,
+            now(v).map_err(db)?,
+        )
+        .map_err(db)?;
+    if !known.matches_retained(&prior, &fresh)
+        || current_owner(s, v, &origin.admission).as_ref() != Some(&origin.owner)
+    {
+        return Ok(true);
+    }
+    let mut prompt = vec![0; 14];
+    prompt[1] = 1;
+    for offset in [2, 6, 10] {
+        prompt[offset..offset + 4].copy_from_slice(&1i32.to_le_bytes());
+    }
+    // Fixed original UserInfo637For mode0 client-facing limit. This is
+    // presentation only, not authorization or server dungeon entry.
+    summary[95..99].copy_from_slice(&100i32.to_le_bytes());
+    writer.write_packet(
+        MessageKey {
+            class: 1,
+            opcode: 1593,
+        },
+        &[1],
+        false,
+    )?;
+    packets(
+        writer,
+        &[
+            EntryPacket {
+                class: 0,
+                opcode: 1605,
+                body: prompt,
+                compressed: false,
+            },
+            EntryPacket {
+                class: 0,
+                opcode: 2,
+                body: summary,
+                compressed: false,
+            },
+            EntryPacket {
+                class: 0,
+                opcode: 2,
+                body: detail,
+                compressed: false,
+            },
+            EntryPacket {
+                class: 0,
+                opcode: 1606,
+                body: vec![0; 12],
+                compressed: false,
+            },
+        ],
+    )?;
+    packets(writer, &feedback)?;
+    Ok(true)
 }
