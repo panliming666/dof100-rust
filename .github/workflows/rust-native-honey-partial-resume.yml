@@ -59,6 +59,7 @@ jobs:
           test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Program.cs)" = 9084668e6adf641104d7b44d72430caccfb1aaeb
           test "$(git rev-parse HEAD:tools/csharp-honey-partial-resume-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
           test "$(git rev-parse HEAD:.github/workflows/csharp-honey-partial-resume-source.yml)" = 425515472632235192413a81fc3ad36f61a7fc8b
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = a648b985ec5acc5e3014fe9d99221e91fd41933a
           test "$(git rev-parse HEAD:apps/native-host/src/honey_first_claim.rs)" = 1bfaa44de6a0cf78dec67674f9b3040443dd11d1
           test "$(git rev-parse HEAD:apps/native-host/src/game_honey_first.rs)" = 12817e060c1ec84b8b2b0f30bbd42382f5c4d73d
           test "$(git rev-parse HEAD:apps/native-host/tests/honey_partial_resume_tcp.rs)" = 15b5193f4163048513626cf65b731c5123f0f06e
