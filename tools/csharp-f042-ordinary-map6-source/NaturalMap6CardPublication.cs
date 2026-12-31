@@ -94,22 +94,35 @@ internal static class NaturalMap6CardPublication
             live.DungeonId == 6 && live.SirocoChainQuest == 0 &&
             live.SpecialRunKind == 0 && live.PartyId == 0 &&
             !live.FreeCardClaimed && live.FreeCardIndex < 0 &&
-            !live.CardLayoutReady && round.Members.Length == 1 &&
+            !live.CardScrollReady && !live.CardLayoutReady && live.AutoCardDue == default &&
+            round.Deadline == default && round.Members.Length == 1 &&
             ReferenceEquals(round.Members[0], live) &&
             round.FreeOwners.Count == 0 && round.PaidOwners.Count == 0 &&
             round.Rewards.Count == 1 && round.Rewards.GetValueOrDefault(0) == frozenItem &&
             round.Gold.Count == 1 && round.Gold.GetValueOrDefault(0) == frozenGold &&
             DungeonRewards.OrdinaryCardItem(frozenItem) && frozenGold is >= 170 and <= 23000);
+        // The original normal card UI first requests C69. It only opens the
+        // live scroll; C70 is guarded by this real preceding action.
+        var scroll = await step("f042-ordinary-map6-scroll", 69, [], true);
+        var afterScroll = capture();
+        Require(SingleReply(scroll, 69).SequenceEqual(new byte[] { 1 }) &&
+            SamePhysical(before, afterScroll) && ReferenceEquals(current(afterScroll), live) &&
+            ReferenceEquals(live.CardRound, round) && live.CardScrollReady &&
+            !live.CardLayoutReady && !live.FreeCardClaimed && live.FreeCardIndex < 0 &&
+            round.FreeOwners.Count == 0 && round.PaidOwners.Count == 0 &&
+            !round.PublishedFree.ContainsKey(live) && !round.PublishedPaid.ContainsKey(live) &&
+            live.AutoCardDue == default && round.Deadline == default);
         var started = Environment.TickCount64;
         var layout = await step("f042-ordinary-map6-layout", 70, [], true);
         var afterLayout = capture();
         Require(SingleReply(layout, 70).SequenceEqual(new byte[] {
             1, (byte)CharStore.GetFatigue(row), (byte)(CharStore.GetFatigue(row) >> 8),
             255,255,255,255,255,255,255,255,255,255,255,255,255,255
-        }) && layout.Any(f => f.Length > 16 && f[0] == 0 && Opcode(f) == 261) &&
+        }) && layout.Count(f => f.Length == 17 && f[0] == 0 && Opcode(f) == 261 &&
+            f[16] == 9) == 1 && layout.Count(f => f[0] == 0 && Opcode(f) == 261) == 1 &&
             SamePhysical(before, afterLayout) &&
             ReferenceEquals(current(afterLayout), live) && ReferenceEquals(live.CardRound, round) &&
-            live.CardLayoutReady && !live.FreeCardClaimed && live.FreeCardIndex < 0 &&
+            live.CardScrollReady && live.CardLayoutReady && !live.FreeCardClaimed && live.FreeCardIndex < 0 &&
             !round.PublishedFree.ContainsKey(live) && !round.PublishedPaid.ContainsKey(live) &&
             round.FreeOwners.Count == 0 && round.PaidOwners.Count == 0 &&
             live.AutoCardDue == round.Deadline && DateTimeOffset.UtcNow < live.AutoCardDue &&

@@ -44,7 +44,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
           test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/Program.cs)" = 2f22d0709d9894bc63f0a502f89f7f0dd89e9b10
-          test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/NaturalMap6CardPublication.cs)" = 63f1a96bf97daa091000e1e5f113d2ec5a135935
+          test "$(git rev-parse HEAD:tools/csharp-f042-ordinary-map6-source/NaturalMap6CardPublication.cs)" = eabc4877141f65d274a95c06ec4d7371eb82d691
           # Actual original #827: run52979190289/job164033871493, one genuine map6 round Lv6 to Lv9.
           test "$(git rev-parse HEAD:tools/csharp-natural-job9-growth-prerequisite-source/Program.cs)" = a9b9cb3515ddd9501ddbfa585950246fbc20507a
           test "$(git rev-parse HEAD:tools/csharp-natural-job9-growth-prerequisite-source/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
