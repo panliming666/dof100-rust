@@ -1,0 +1,95 @@
+//! Fixed-source A012 free first/fresh C4 page image planning only.
+//! This does not establish a current owner, activity profile, selection,
+//! persistence permission, packet publication or a claim.
+use super::*;
+use crate::town_entry::EntryPacket;
+
+pub(crate) struct FirstFreePagePlan {
+    prior: Option<Value>,
+    image: Value,
+    view: ViewPlan,
+}
+impl FirstFreePagePlan {
+    pub(crate) fn prior(&self) -> Option<&Value> {
+        self.prior.as_ref()
+    }
+    pub(crate) fn image(&self) -> &Value {
+        &self.image
+    }
+    pub(crate) fn marker(&self) -> &ViewMarker {
+        &self.view.marker
+    }
+    pub(crate) fn packet(&self, index: usize) -> Result<EntryPacket, StoreError> {
+        self.view.packet(index)
+    }
+    pub(crate) fn isolated_source_hints(&self) -> Result<Vec<EntryPacket>, StoreError> {
+        // The independently verified activity profile isolates 2520; no
+        // Neo Dimension hint can confer an activity or claim entitlement.
+        self.view.hint_packets(false)
+    }
+}
+
+/// Source #728 only: missing current owned pass or exact canonical free
+/// same-day Rev1. The caller must prove the actual current owner and fresh
+/// C4/profile independently, and the store must recheck the indexed prior.
+/// No whole-world payload or generic SaveBattlePass operation is exposed.
+pub(crate) fn first_free_page(
+    owner: &str,
+    character: u16,
+    seconds: i64,
+    prior: Option<&Value>,
+) -> Result<Option<FirstFreePagePlan>, StoreError> {
+    if owner.is_empty() || character == 0 || seconds <= 0 || seconds > i64::MAX - 7200 {
+        return Ok(None);
+    }
+    let today = day(seconds);
+    if today <= 0 {
+        return Ok(None);
+    }
+    let mut state = State {
+        account_id: Some(owner.to_owned()),
+        ..State::default()
+    };
+    if !refresh(&mut state, today)? {
+        return Err(StoreError::InvalidRecord);
+    }
+    let daily = row_refs(&state.daily)?;
+    let weekly = row_refs(&state.weekly)?;
+    let seasonal = row_refs(&state.seasonal)?;
+    if (daily.len(), weekly.len(), seasonal.len()) != (6, 6, 32)
+        || daily
+            .iter()
+            .chain(&weekly)
+            .chain(&seasonal)
+            .any(|row| row.id == 23 || row.count != 0 || row.ready || row.claimed)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    state.revision = 1;
+    let first = serde_json::to_value(&state).map_err(|_| StoreError::InvalidRecord)?;
+    if let Some(observed) = prior {
+        if observed != &first {
+            return Ok(None);
+        }
+        state.revision = 2;
+    }
+    let image = serde_json::to_value(&state).map_err(|_| StoreError::InvalidRecord)?;
+    let marker = ViewMarker {
+        character,
+        day: today,
+        revision: state.revision,
+    };
+    Ok(Some(FirstFreePagePlan {
+        prior: prior.cloned(),
+        image,
+        // Packet encoders use only state. Never supply a generic world
+        // candidate from this private owned-page image.
+        view: ViewPlan {
+            globals: Value::Null,
+            needs_save: true,
+            marker,
+            first: true,
+            state,
+        },
+    }))
+}

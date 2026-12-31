@@ -13,6 +13,7 @@ pub(crate) mod arad_conquest_no_run_refusal;
 mod assault_gift;
 #[cfg(target_os = "linux")]
 mod backup;
+pub(crate) mod battlepass_first_page_evidence;
 mod entry;
 pub(crate) mod epic_choice_refusal;
 pub(crate) mod forest_display_evidence;
