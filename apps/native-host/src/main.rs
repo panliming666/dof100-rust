@@ -8,6 +8,7 @@ use dof100_native_host::{
     auth_http::{AuthHttpServer, HostClock, SystemHostClock},
     game::{NativeGameConfig, NativeGameServer},
     journey_schedule::JourneySchedule,
+    stage_launch_config::load_local_launch_config,
     store::{NativeMysqlConfig, NativeMysqlStore, StoreError},
 };
 use std::{
@@ -569,6 +570,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     if !args.is_empty() && args != ["run"] && !managed_child {
         return Err("use --help for native host configuration".into());
     }
+    // Only the trusted local startup path chooses the policy. A failed
+    // explicit config is never historical. Validate before DB or listeners;
+    // valid staged mode is still intentionally not live-ready.
+    let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
+    let stage_config = load_local_launch_config(stage_path.as_deref())
+        .map_err(|_| "native stage launch configuration invalid or unavailable")?;
+    stage_config
+        .require_live_startup_ready()
+        .map_err(|_| "native staged launch runtime not yet ready")?;
     #[cfg(not(target_os = "linux"))]
     if managed_child {
         return Err("native managed runtime: unsupported platform".into());
@@ -585,7 +595,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         runtime_lock::acquire_configured()?
     };
     let config = local_database_config()?;
-    let store = Arc::new(NativeMysqlStore::open(config)?);
+    let store = Arc::new(NativeMysqlStore::open_with_launch_config(
+        config,
+        stage_config,
+    )?);
     let (auth_address, game_address, game_config) = local_game_config()?;
     let pending = Arc::new(PendingLogins::default());
     let auth_listener = TcpListener::bind(auth_address)?;

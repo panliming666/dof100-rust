@@ -56,6 +56,10 @@ mod role_order;
 mod roles;
 mod selection;
 mod session;
+mod stage_account_init;
+pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
+#[cfg(test)]
+mod stage_account_init_tests;
 mod validation;
 mod weekly_mission_login;
 mod world_tree_closed_refusal;
@@ -169,15 +173,36 @@ impl NativeMysqlConfig {
 /// Actual cn100_* storage. It does not use synthetic adapter fixtures or fall back to memory.
 pub struct NativeMysqlStore {
     config: NativeMysqlConfig,
+    launch_config: crate::stage_launch_config::LaunchConfig,
 }
 impl NativeMysqlStore {
     fn connection(config: &NativeMysqlConfig) -> Result<Conn, StoreError> {
         Conn::new(config.options.clone()).map_err(|_| StoreError::Unavailable)
     }
+    /// Existing historical callers retain the exact original configuration.
     pub fn open(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        Self::open_with_launch_config(
+            config,
+            crate::stage_launch_config::LaunchConfig::historical(),
+        )
+    }
+
+    /// Keep the already parsed immutable local launch policy, without enabling
+    /// any route or account initialization. No database write is added here.
+    pub fn open_with_launch_config(
+        config: NativeMysqlConfig,
+        launch_config: crate::stage_launch_config::LaunchConfig,
+    ) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
         Self::require_schema(&mut connection)?;
-        Ok(Self { config })
+        Ok(Self {
+            config,
+            launch_config,
+        })
+    }
+
+    pub fn launch_config(&self) -> &crate::stage_launch_config::LaunchConfig {
+        &self.launch_config
     }
     fn require_schema(connection: &mut Conn) -> Result<(), StoreError> {
         let version: Option<i32> = connection
@@ -342,6 +367,21 @@ impl AccountRepository for NativeMysqlStore {
         hash: &str,
         now_seconds: i64,
     ) -> Result<bool, StoreError> {
+        // Existing live path remains historical, exactly as before.
+        self.create_account_inner(account, hash, now_seconds, None)
+    }
+}
+
+impl NativeMysqlStore {
+    // No live staged caller. Only the future separately reviewed local
+    // startup wiring or private isolated test may supply validated config.
+    fn create_account_inner(
+        &self,
+        account: &str,
+        hash: &str,
+        now_seconds: i64,
+        stage: Option<&crate::stage_launch_config::LaunchConfig>,
+    ) -> Result<bool, StoreError> {
         if account.is_empty()
             || account.len() > 30
             || !account.bytes().all(|b| (b'!'..=b'~').contains(&b))
@@ -369,6 +409,11 @@ impl AccountRepository for NativeMysqlStore {
         if existing.is_some() {
             return Ok(false);
         }
+        // An explicit reviewed mode is validated against persisted realm
+        // and exact own absent stage key before any original writes.
+        let staged = stage
+            .map(|config| stage_account_init::prepare(&mut tx, config, account, revision))
+            .transpose()?;
         let next = revision.checked_add(1).ok_or(StoreError::InvalidRecord)?;
         let mut globals: Value =
             serde_json::from_str(&globals).map_err(|_| StoreError::InvalidRecord)?;
@@ -409,6 +454,7 @@ impl AccountRepository for NativeMysqlStore {
         let ordinal: Option<i32> = tx
             .query_first("SELECT COALESCE(MAX(ordinal_value),-1)+1 FROM cn100_accounts")
             .map_err(|_| StoreError::Unavailable)?;
+        let ordinal = ordinal.ok_or(StoreError::InvalidRecord)?;
         let record = AccountRecord {
             id: account.to_owned(),
             created: now_seconds,
@@ -416,10 +462,29 @@ impl AccountRepository for NativeMysqlStore {
             other: BTreeMap::new(),
         };
         let snapshot = serde_json::to_string(&record).map_err(|_| StoreError::InvalidRecord)?;
-        tx.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)", params! {"id"=>account,"ordinal"=>ordinal.ok_or(StoreError::InvalidRecord)?,"snapshot"=>snapshot}).map_err(|_| StoreError::Unavailable)?;
+        tx.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:id,:ordinal,:snapshot)", params! {"id"=>account,"ordinal"=>ordinal,"snapshot"=>snapshot}).map_err(|_| StoreError::Unavailable)?;
+        let inserted_rows = tx.affected_rows();
         tx.exec_drop("UPDATE cn100_world SET revision=:next,globals_json=:globals WHERE singleton=1 AND revision=:old", params! {"next"=>next,"old"=>revision,"globals"=>globals.to_string()}).map_err(|_| StoreError::Unavailable)?;
         if tx.affected_rows() != 1 {
             return Err(StoreError::RevisionConflict);
+        }
+        if let (Some(config), Some(prepared)) = (stage, staged) {
+            if let Err(error) = stage_account_init::complete(
+                &mut tx,
+                config,
+                prepared,
+                inserted_rows,
+                ordinal,
+                now_seconds,
+                next,
+            ) {
+                // Stage doc and the original owner/world writes are one
+                // transaction. No retry on an uncertain outcome.
+                return match tx.rollback() {
+                    Ok(()) => Err(error),
+                    Err(_) => Err(StoreError::CommitOutcomeUnknown),
+                };
+            }
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
         Ok(true)
