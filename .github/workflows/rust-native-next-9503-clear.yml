@@ -140,7 +140,7 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_clear.rs)" = 029eed6e873506363956e595be6dba39bbb04aa1
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_paid.rs)" = 43b556b22721735c440baab18ab64a8a3a707291
           test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_first.rs)" = f5c2766bceb627b5bd82af1f702ae0ee729baf6f
-          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = dd34bde0f5fc0b2fad193bcd1828da9a5b39aea0
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 5ec7bc6132d07cc39159cffcbdeb4a157d5385c9
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_paid.rs)" = 12cc26804aa3931f61e6ec6da74efa6277a9da1f
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_role.rs)" = 133d7e8f52a2aba892c6b1b0e66b155e87c75133
           test "$(git rev-parse HEAD:apps/native-host/src/town_exit.rs)" = 68d7ebe96d0ad163c69a947be607b9925b25af33
