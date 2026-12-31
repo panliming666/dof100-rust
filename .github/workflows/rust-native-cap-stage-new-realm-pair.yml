@@ -1,7 +1,7 @@
 name: Native isolated CAP new realm pair initializer
 on:
   push:
-    branches: ['cap-stage-new-realm-pair-native']
+    branches: ['hold/cap-stage-new-realm-pair-native']
     paths:
       - 'apps/native-host/src/stage_launch_config.rs'
       - 'apps/native-host/src/stage_realm_continuity.rs'
