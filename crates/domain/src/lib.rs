@@ -282,6 +282,7 @@ pub use roger_production::{
 };
 
 pub mod native_acceleration_9501_metadata;
+pub mod native_acceleration_9504_metadata;
 pub mod native_hunts;
 
 // Native charm bag projection only; no live C19 or persistence path.
