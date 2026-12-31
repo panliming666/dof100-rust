@@ -3,7 +3,7 @@ name: Original ordinary job2 natural Lv20 past quests source only
 # Actual run 52923497769 / job 163848979190. No prior state is imported.
 on:
   push:
-    branches: ['hold/ordinary-job2-natural20-past-source']
+    branches: ['ordinary-job2-natural20-past-source']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-natural20-past-source.yml'
