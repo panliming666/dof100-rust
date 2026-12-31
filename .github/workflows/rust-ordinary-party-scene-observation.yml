@@ -3,7 +3,7 @@ name: Pure ordinary party scene observation
 on:
   push:
     branches:
-      - 'hold/prd-f047-ordinary-party-scene-observation'
+      - 'prd-f047-ordinary-party-scene-observation'
     paths:
       - '.github/workflows/rust-ordinary-party-scene-observation.yml'
       - 'crates/domain/src/lib.rs'
