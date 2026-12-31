@@ -1002,6 +1002,19 @@ mod natural20_readonly_plan_tests {
                 header.state_json = candidate.state_json.clone();
                 assert!(header == candidate);
                 assert!(delta(&before, &candidate.state().unwrap()) == expected);
+                let projected = unchanged_commit_projection(&fresh, physical, &candidate, now)
+                    .unwrap()
+                    .expect("existing ordinary physical projection");
+                assert!(projected.id == physical.id && projected.account_id == physical.account_id);
+                let mut projected_header = physical.clone();
+                projected_header.state_json = projected.state_json.clone();
+                assert!(projected_header == projected);
+                let round_trip =
+                    crate::selection_switch::source_selected_runtime(&fresh, &projected).unwrap();
+                assert!(round_trip == candidate);
+                let reread = store.account_snapshot(&prior.account_id).unwrap();
+                assert!(reread.revision == revision);
+                assert!(same_physical_authority(&fresh, &reread, physical));
                 assert!(manual_past_preview::plan(&candidate).unwrap().is_empty());
                 assert!(plan(&candidate, now).unwrap().is_none());
                 assert!(store.account_snapshot(&prior.account_id).unwrap().revision == revision);
@@ -1009,6 +1022,9 @@ mod natural20_readonly_plan_tests {
         );
         println!(
             "NATIVE_NATURAL20_PAST_PRIVATE_PLAN_PASS source_delta_exact=true actual_fresh_owner=true candidate_repeat_empty=true whole_physical_zero=true no_task_skip_or_entry=true"
+        );
+        println!(
+            "NATIVE_NATURAL20_PAST_PRIVATE_PROJECTION_PASS existing_projection=true complete_roundtrip=true owner_and_revision_unchanged=true whole_physical_zero=true no_write=true"
         );
     }
 }
