@@ -1,7 +1,7 @@
 name: Original own naturally earned Journey first daily reward
 on:
   push:
-    branches: ['hold/prd-a077-natural-first-daily-source']
+    branches: ['prd-a077-natural-first-daily-source']
     paths:
       - 'tools/csharp-a077-natural-first-daily-source-oracle/**'
       - '.github/workflows/csharp-a077-natural-first-daily-source.yml'
