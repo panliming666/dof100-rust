@@ -2,7 +2,7 @@ name: Native natural 3145 earned coat continuation
 
 on:
   push:
-    branches: ['prd-natural-3145-earned-coat-native']
+    branches: ['hold/prd-natural-3145-earned-coat-native']
     paths:
       - 'tools/csharp-natural-3145-earned-coat-compare/**'
       - 'apps/native-host/tests/natural_3145_earned_coat.rs'
