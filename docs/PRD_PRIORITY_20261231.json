@@ -3983,9 +3983,9 @@
     "parity": {
       "P0": {
         "total": 201,
-        "actual": 163,
+        "actual": 164,
         "component": 10,
-        "open": 28
+        "open": 27
       },
       "P2": {
         "total": 175,
@@ -4007,8 +4007,8 @@
     },
     "parity_total": 613,
     "extension_total": 35,
-    "actual_scope_evidence": 315,
-    "baseline_dev": "df822744b4e81ece24b09906f0910d27d7f558ca"
+    "actual_scope_evidence": 316,
+    "baseline_dev": "71705a3d07ce26d00f8c8464f56eea7d314d1e1e"
   },
   "extension_spec": "PRD_STAGE_86_100.md"
 }
