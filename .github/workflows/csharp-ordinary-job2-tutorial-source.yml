@@ -1,7 +1,7 @@
 name: Original ordinary job2 natural tutorial source only
 on:
   push:
-    branches: ['draft/prd-ordinary-job2-tutorial-source-20261231']
+    branches: ['hold/prd-ordinary-job2-tutorial-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-tutorial-source.yml'
