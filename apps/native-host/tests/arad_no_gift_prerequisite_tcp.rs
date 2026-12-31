@@ -246,7 +246,7 @@ fn no_gift_roster(frames: &[Vec<u8>], snap: &Snapshot, row: &CharacterRecord, ow
     );
     assert_eq!(data["Coins"], 0);
     let now = (SystemHostClock.unix_millis().unwrap() / 1000) as i64;
-    let day = dof100_native_host::journey::service_day(now).unwrap();
+    let day = i32::try_from((now + 7200) / 86400).unwrap();
     assert_eq!(state.campaign.day, day);
     assert_eq!(state.campaign.week, day / 7);
     let traits = &state.campaign.daily_attributes[&1];
