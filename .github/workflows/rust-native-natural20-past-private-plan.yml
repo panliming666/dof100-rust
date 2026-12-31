@@ -386,7 +386,7 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/src/growth_welcome_first.rs)" = 79610bb37a1f21fd5b25dc6903e6074708c5d822
           test "$(git rev-parse HEAD:apps/native-host/src/town_entry.rs)" = 4405982ce7418deff28fa3979d2aba89abead9a2
           test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_natural20_past_preview_native.rs)" = 42ba4a18aedf614b66e9f3835d2cface5abccca8
-          test "$(git rev-parse HEAD:apps/native-host/src/manual_past_skip.rs)" = e5835670b12112cdcdf60eca0b5d9c1cf7fafb3c
+          test "$(git rev-parse HEAD:apps/native-host/src/manual_past_skip.rs)" = 6fdc316c3b5b28e429ccf6be94d4b0a37fcaf5b0
           test "$(git rev-parse HEAD:apps/native-host/src/manual_past_skip/transfer_table.rs)" = 76d6bc5fedd2aea0f30770296e01f4cec7845504
           test "$(git rev-parse HEAD:apps/native-host/src/selection_switch.rs)" = b91c1d091e67ccffd143ca062862d0650b80d92d
           test "$(git rev-parse HEAD:apps/native-host/src/lib.rs)" = 10621eeb1bbc0615cfd7ab0e48475d386dc6f334

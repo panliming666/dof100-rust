@@ -985,9 +985,19 @@ mod natural20_readonly_plan_tests {
                     crate::selection_switch::source_selected_runtime(&fresh, physical).unwrap();
                 let before = logical.state().unwrap();
                 let actual_plan = manual_past_preview::plan(&logical).unwrap();
-                assert!([3156, 3161, 3167, 3168, 3169].iter().all(|q| actual_plan.contains(q)));
-                assert!([3170, 3171, 3172, 3173].iter().all(|q| !actual_plan.contains(q)));
-                let candidate = plan(&logical, now).unwrap().expect("source-compatible candidate");
+                assert!(
+                    [3156, 3161, 3167, 3168, 3169]
+                        .iter()
+                        .all(|q| actual_plan.contains(q))
+                );
+                assert!(
+                    [3170, 3171, 3172, 3173]
+                        .iter()
+                        .all(|q| !actual_plan.contains(q))
+                );
+                let candidate = plan(&logical, now)
+                    .unwrap()
+                    .expect("source-compatible candidate");
                 let mut header = logical.clone();
                 header.state_json = candidate.state_json.clone();
                 assert!(header == candidate);
@@ -997,6 +1007,8 @@ mod natural20_readonly_plan_tests {
                 assert!(store.account_snapshot(&prior.account_id).unwrap().revision == revision);
             },
         );
-        println!("NATIVE_NATURAL20_PAST_PRIVATE_PLAN_PASS source_delta_exact=true actual_fresh_owner=true candidate_repeat_empty=true whole_physical_zero=true no_task_skip_or_entry=true");
+        println!(
+            "NATIVE_NATURAL20_PAST_PRIVATE_PLAN_PASS source_delta_exact=true actual_fresh_owner=true candidate_repeat_empty=true whole_physical_zero=true no_task_skip_or_entry=true"
+        );
     }
 }
