@@ -4,8 +4,10 @@
 //! The exact fifteen items and both whitelists are absent and remain unresolved.
 
 use crate::{
+    content_stage::{ContentStage, StageExperiencePlan},
     native_awakening_source_metadata::raw_awakening_profile,
     native_level_progression::{LevelProgressionError, OriginalLevelXp, experience_for_level},
+    stage_launch_policy::{LaunchExperienceDeferred, StageLaunch, StageLimit},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -231,6 +233,61 @@ pub fn observe_level86(level: u8, exp: u64) -> Level86Observation {
     } else {
         Level86Observation::BelowCap
     }
+}
+
+/// Pure target calculation for the user-declared future 498000006 only.
+/// It says nothing about product availability, ownership, inventory, expiry,
+/// consumption, qualification or the right to perform an actual use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level86TargetProjection {
+    AtOrAboveTargetNoConsumption,
+    ExactTarget(StageExperiencePlan),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level86TargetError {
+    HistoricalUnchanged,
+    InconsistentOriginalPair,
+    Stage(LaunchExperienceDeferred),
+}
+
+/// Always target the original CN100 level86 threshold, even after a real
+/// later qualification to90. No remainder is banked and this does not
+/// repair any store, invent a product or grant an arbitrary amount.
+pub fn compare_level86_product_target(
+    launch: StageLaunch,
+    qualified: Option<ContentStage>,
+    current_level: u8,
+    current_exp: u64,
+) -> Result<Level86TargetProjection, Level86TargetError> {
+    use Level86TargetError as E;
+    if launch.effective_limit(qualified) == StageLimit::Legacy {
+        return Err(E::HistoricalUnchanged);
+    }
+    let current = OriginalLevelXp::restore(current_level, current_exp)
+        .map_err(|_| E::InconsistentOriginalPair)?;
+    // Verify the current stage pair even for an already-targeted product.
+    // A missing stage or a preexisting incompatible row is never repaired.
+    launch
+        .compare_verified_exp(qualified, current, 0)
+        .map_err(E::Stage)?;
+    if current.level() >= 86 {
+        return Ok(Level86TargetProjection::AtOrAboveTargetNoConsumption);
+    }
+    let target = source_level86_experience().map_err(|_| E::InconsistentOriginalPair)?;
+    let amount = target
+        .checked_sub(current.total_exp())
+        .ok_or(E::InconsistentOriginalPair)?;
+    let plan = launch
+        .compare_verified_exp(qualified, current, amount)
+        .map_err(E::Stage)?;
+    if plan.original.after.level() != 86
+        || plan.original.after.total_exp() != target
+        || plan.discarded_at_stage_cap != 0
+    {
+        return Err(E::InconsistentOriginalPair);
+    }
+    Ok(Level86TargetProjection::ExactTarget(plan))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -485,6 +542,67 @@ mod tests {
         assert_eq!(observe_level86(86, 821159015), AtOrAboveCapNoConsumption);
         assert_eq!(observe_level86(87, 1026701515), AtOrAboveCapNoConsumption);
         assert_eq!(observe_level86(86, 1), InconsistentOriginalPair);
+    }
+
+    #[test]
+    fn level86_product_exact_target_is_unchanged_when_release_or_qualification_advances() {
+        use ContentStage::{Level86, Level90};
+        use Level86TargetError as E;
+        use Level86TargetProjection as P;
+        let target = source_level86_experience().unwrap();
+        assert_eq!(target, 821159015);
+        let released90 = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        let released86 = StageLaunch::Staged {
+            release_highest: Level86,
+        };
+        let at85 = experience_for_level(85).unwrap();
+        let expected = compare_level86_product_target(released86, Some(Level86), 85, at85).unwrap();
+        assert_eq!(
+            compare_level86_product_target(released90, Some(Level86), 85, at85),
+            Ok(expected)
+        );
+        assert_eq!(
+            compare_level86_product_target(released86, Some(Level90), 85, at85),
+            Ok(expected)
+        );
+        assert_eq!(
+            compare_level86_product_target(released90, Some(Level90), 85, at85),
+            Ok(expected)
+        );
+        let P::ExactTarget(plan) = expected else {
+            panic!("exact target");
+        };
+        assert_eq!(plan.original.applied_character_exp, target - at85);
+        assert_eq!(plan.original.after.level(), 86);
+        assert_eq!(plan.original.after.total_exp(), target);
+        assert_eq!(plan.discarded_at_stage_cap, 0);
+        assert_eq!(
+            compare_level86_product_target(released90, Some(Level90), 86, target),
+            Ok(P::AtOrAboveTargetNoConsumption)
+        );
+        let higher = experience_for_level(90).unwrap();
+        assert_eq!(
+            compare_level86_product_target(released90, Some(Level90), 90, higher),
+            Ok(P::AtOrAboveTargetNoConsumption)
+        );
+        assert_eq!(
+            compare_level86_product_target(released86, Some(Level86), 86, target + 1),
+            Err(E::Stage(LaunchExperienceDeferred::ExistingBeyondLimit))
+        );
+        assert_eq!(
+            compare_level86_product_target(released90, None, 85, at85),
+            Err(E::Stage(LaunchExperienceDeferred::MissingQualification))
+        );
+        assert_eq!(
+            compare_level86_product_target(StageLaunch::Legacy, None, 85, at85),
+            Err(E::HistoricalUnchanged)
+        );
+        assert_eq!(
+            compare_level86_product_target(released90, Some(Level90), 86, 0),
+            Err(E::InconsistentOriginalPair)
+        );
     }
 
     #[test]
