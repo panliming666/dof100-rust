@@ -1,7 +1,7 @@
 name: Original own Airship first paid new ship through ordinary combat
 on:
   push:
-    branches: ['draft/prd-a105-first-owned-ship-source']
+    branches: ['hold/prd-a105-first-owned-ship-source']
     paths:
       - 'tools/csharp-a105-first-owned-ship-build-oracle/**'
       - '.github/workflows/csharp-a105-first-owned-ship-source.yml'
