@@ -1,7 +1,7 @@
 name: Native isolated own naturally earned Journey first daily reward
 on:
   push:
-    branches: ['prd-a077-native-journey-first-daily']
+    branches: ['hold/prd-a077-native-journey-first-daily']
     paths:
       - 'apps/native-host/tests/journey_first_earned_daily_tcp.rs'
       - '.github/workflows/rust-a077-journey-first-daily.yml'
