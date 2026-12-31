@@ -3,7 +3,10 @@
 //! defined here. The actual store path must supply it before integration.
 use super::{MessageKey, Services, Session, SharedWriter, db, send};
 use crate::{room_loading::RoomRuntime, store::VerifiedAcceleration9501Entry};
-use dof100_domain::native_acceleration_9501_metadata::FIRST_SOURCE_ROUTE as ROUTE;
+use dof100_domain::native_acceleration_9501_metadata::{
+    FIRST_SOURCE_ROUTE as ROUTE, source_door_link,
+};
+use std::collections::BTreeSet;
 use std::io;
 
 fn index(map: u32) -> Option<usize> {
@@ -53,42 +56,177 @@ fn first_room_body(map: u32) -> Option<Vec<u8>> {
 enum Stage {
     Pending(usize),
     Loaded(usize),
+    Terminal,
 }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Death {
+    First { terminal: bool },
+    Replay,
+}
+
+/// Private, incomplete stage core. No public constructor, no deserialize,
+/// no route registration, no entry witness constructor. The genuine paid
+/// store path must bind actual physical owner and entry tick before adoption.
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StageCore {
     stage: Stage,
+    confirmed: [BTreeSet<u16>; 3],
+}
+#[derive(Debug)]
+struct NextCell {
+    from: usize,
+    to: usize,
+    entry_tick: i64,
 }
 impl StageCore {
     fn cell(i: usize) -> Option<[u32; 3]> {
-        let room = ROUTE.rooms.get(i)?;
-        Some([u32::from(room.x), u32::from(room.y), room.map])
+        let r = ROUTE.rooms.get(i)?;
+        Some([u32::from(r.x), u32::from(r.y), r.map])
     }
     fn route_shape(r: &RoomRuntime) -> bool {
-        r.dungeon_id == 9501
-            && r.dungeon_difficulty == 2
+        r.dungeon_id == ROUTE.dungeon
+            && r.dungeon_difficulty == ROUTE.difficulty
             && r.active_dungeon_route.is_none()
             && r.siroco_chain_quest == 0
             && !r.player_dead
-            && !r.settlement_started
             && !r.settlement_published
-            && !r.op31_sent
-            && r.killed_by_map.is_empty()
-            && r.room_kills.is_empty()
             && r.ground_drops.is_empty()
     }
+    fn loaded(r: &RoomRuntime, i: usize) -> bool {
+        Self::cell(i).is_some_and(|c| {
+            r.phase == "Dungeon"
+                && r.map_id == c[2]
+                && usize::try_from(r.room).ok() == Some(i)
+                && r.pending_room.is_none()
+                && r.loaded_rooms.iter().filter(|v| **v == c).count() == 1
+        })
+    }
+    fn ledger_matches(&self, r: &RoomRuntime, i: usize) -> bool {
+        let Some(c) = Self::cell(i) else { return false };
+        let expected = self.confirmed[i]
+            .iter()
+            .copied()
+            .map(u32::from)
+            .collect::<BTreeSet<_>>();
+        r.killed_by_map.get(&c[2]).cloned().unwrap_or_default() == expected
+    }
+    fn all_ledger_matches(&self, r: &RoomRuntime) -> bool {
+        r.killed_by_map.keys().all(|map| index(*map).is_some())
+            && (0..ROUTE.rooms.len()).all(|i| self.ledger_matches(r, i))
+    }
+    fn full(&self, i: usize) -> bool {
+        ROUTE
+            .rooms
+            .get(i)
+            .and_then(|r| source_actors(r.map))
+            .is_some_and(|ids| self.confirmed[i] == ids.into_iter().collect::<BTreeSet<_>>())
+    }
+    // The private paid-run wrapper must verify the actual current owner and
+    // exact paid-entry token FIRST, then call this only after real C37 adoption.
     fn observe_loaded(&mut self, r: &RoomRuntime) -> Option<()> {
-        if self.stage != Stage::Pending(0)
-            || !Self::route_shape(r)
-            || r.phase != "Dungeon"
-            || r.map_id != 310307
-            || r.room != 0
-            || r.pending_room.is_some()
-            || r.loaded_rooms.as_slice() != [[0, 0, 310307]]
+        let Stage::Pending(i) = self.stage else {
+            return None;
+        };
+        if !Self::route_shape(r)
+            || !Self::loaded(r, i)
+            || !self.all_ledger_matches(r)
+            || r.settlement_started
+            || r.op31_sent
         {
             return None;
         }
-        self.stage = Stage::Loaded(0);
+        self.stage = Stage::Loaded(i);
         Some(())
+    }
+    fn next_cell(&self, r: &RoomRuntime, x: u8, y: u8) -> Option<NextCell> {
+        let Stage::Loaded(i) = self.stage else {
+            return None;
+        };
+        let current = ROUTE.rooms.get(i)?;
+        let next = ROUTE.rooms.get(i + 1)?;
+        if !Self::route_shape(r)
+            || !Self::loaded(r, i)
+            || !self.full(i)
+            || !self.all_ledger_matches(r)
+            || r.settlement_started
+            || r.op31_sent
+            || r.dungeon_entered_at_ticks <= 0
+            || (next.x, next.y) != (x, y)
+            || !source_door_link(current.map, next.map)
+        {
+            return None;
+        }
+        Some(NextCell {
+            from: i,
+            to: i + 1,
+            entry_tick: r.dungeon_entered_at_ticks,
+        })
+    }
+    // Consumes the private pre-movement observation, only after the real
+    // original movement has installed its exact current pending room.
+    fn observe_move(&mut self, r: &RoomRuntime, next: NextCell) -> Option<()> {
+        let Stage::Loaded(i) = self.stage else {
+            return None;
+        };
+        let c = Self::cell(next.to)?;
+        if !Self::route_shape(r)
+            || next.from != i
+            || next.to != i.checked_add(1)?
+            || next.entry_tick != r.dungeon_entered_at_ticks
+            || r.phase != "Dungeon"
+            || r.map_id != c[2]
+            || usize::try_from(r.room).ok() != Some(next.to)
+            || r.pending_room != Some(c)
+            || r.loaded_rooms.contains(&c)
+            || r.settlement_started
+            || r.op31_sent
+            || !self.full(i)
+            || !self.all_ledger_matches(r)
+        {
+            return None;
+        }
+        self.stage = Stage::Pending(next.to);
+        Some(())
+    }
+    // Pre-mutation validated own actor report. No physical mutation, XP,
+    // source notification, authority or runtime kill flag is created here.
+    fn observe_death(&mut self, r: &RoomRuntime, id: u16) -> Option<Death> {
+        let i = match self.stage {
+            Stage::Loaded(i) => i,
+            Stage::Terminal => 2,
+            Stage::Pending(_) => return None,
+        };
+        if !Self::route_shape(r)
+            || !Self::loaded(r, i)
+            || !self.all_ledger_matches(r)
+            || !source_actors(r.map_id)?.contains(&id)
+        {
+            return None;
+        }
+        if self.confirmed[i].contains(&id) {
+            if self.stage == Stage::Terminal && (!r.settlement_started || !r.op31_sent) {
+                return None;
+            }
+            return Some(Death::Replay);
+        }
+        if self.stage == Stage::Terminal || r.settlement_started || r.op31_sent {
+            return None;
+        }
+        self.confirmed[i].insert(id);
+        let terminal = i == 2 && (0..ROUTE.rooms.len()).all(|j| self.full(j));
+        if terminal {
+            self.stage = Stage::Terminal;
+        }
+        Some(Death::First { terminal })
+    }
+    fn terminal(&self, r: &RoomRuntime) -> bool {
+        self.stage == Stage::Terminal
+            && Self::route_shape(r)
+            && Self::loaded(r, 2)
+            && r.op31_sent
+            && r.settlement_started
+            && self.all_ledger_matches(r)
+            && (0..ROUTE.rooms.len()).all(|i| self.full(i))
     }
 }
 
@@ -109,13 +247,16 @@ mod tests {
 pub(super) struct Run9501 {
     witness: VerifiedAcceleration9501Entry,
     core: StageCore,
+    settled: Option<crate::store::Verified9501Settled>,
 }
 impl Run9501 {
     fn from_paid(witness: VerifiedAcceleration9501Entry) -> Self {
         Self {
             witness,
+            settled: None,
             core: StageCore {
                 stage: Stage::Pending(0),
+                confirmed: std::array::from_fn(|_| BTreeSet::new()),
             },
         }
     }
@@ -127,6 +268,7 @@ impl Run9501 {
             return Ok(false);
         };
         if !StageCore::route_shape(&s.room_runtime)
+            || !self.core.all_ledger_matches(&s.room_runtime)
             || !super::ordinary_card_owner(s, v)?
             || !self.witness.matches_current_row(
                 cached,
@@ -339,10 +481,16 @@ pub(super) fn first_load(
     };
     let mut next = s.room_runtime.clone();
     let valid = request.is_empty()
-        && next.phase == "DungeonSelect"
-        && run.core.stage == Stage::Pending(0)
-        && next.pending_room == StageCore::cell(0)
-        && next.loaded_rooms.is_empty()
+        && match run.core.stage {
+            Stage::Pending(i) => {
+                let expected_phase = if i == 0 { "DungeonSelect" } else { "Dungeon" };
+                next.phase == expected_phase
+                    && next.pending_room == StageCore::cell(i)
+                    && next.loaded_rooms.len() == i
+                    && StageCore::cell(i).is_some_and(|c| next.map_id == c[2])
+            }
+            _ => false,
+        }
         && run.matches(s, v)?;
     if !valid {
         s.acceleration9501 = Some(run);
@@ -376,7 +524,11 @@ pub(super) fn return_first(
     let Some(run) = s.acceleration9501.take() else {
         return Ok(false);
     };
-    if !request.is_empty() || run.core.stage != Stage::Loaded(0) || !run.matches(s, v)? {
+    if !request.is_empty()
+        || !matches!(run.core.stage, Stage::Loaded(_))
+        || s.room_runtime.settlement_started
+        || !run.matches(s, v)?
+    {
         s.acceleration9501 = Some(run);
         return Ok(false);
     }
@@ -453,6 +605,417 @@ pub(super) fn return_first(
     }
     // Source C42 ACK then original current confirmed view, no write or
     // new entry marker. Same active profile already verified by run.matches.
+    let mut prompt = [0u8; 14];
+    prompt[1] = 1;
+    for n in [2, 6, 10] {
+        prompt[n..n + 4].copy_from_slice(&1i32.to_le_bytes());
+    }
+    send(writer, 0, 1605, &prompt)?;
+    send(writer, 0, 1606, &[0; 12])?;
+    for packet in crate::growth_welcome_first::info_packets(false) {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
+    Ok(true)
+}
+
+// Future-only handlers. Do not add the dispatch arms without the actual
+// settled return and fresh retained read path installed as one candidate.
+pub(super) fn move_forward(
+    writer: &mut SharedWriter,
+    s: &mut Session,
+    v: &Services,
+    request: &[u8],
+) -> io::Result<bool> {
+    let Some(mut run) = s.acceleration9501.take() else {
+        return Ok(false);
+    };
+    let outcome: io::Result<Option<Vec<u8>>> = (|| {
+        let &[x, y] = request else {
+            return Ok(None);
+        };
+        if !run.matches(s, v)? {
+            return Ok(None);
+        }
+        let Some(step) = run.core.next_cell(&s.room_runtime, x, y) else {
+            return Ok(None);
+        };
+        let Some(cell) = StageCore::cell(step.to) else {
+            return Ok(None);
+        };
+        let mut next = s.room_runtime.clone();
+        next.map_id = cell[2];
+        next.room =
+            i32::try_from(step.to).map_err(|_| db(crate::store::StoreError::InvalidRecord))?;
+        next.pending_room = Some(cell);
+        next.room_kills.clear();
+        next.special_peer_ready_map = 0;
+        next.special_peer_published_map = 0;
+        let room =
+            first_room_body(cell[2]).ok_or_else(|| db(crate::store::StoreError::InvalidRecord))?;
+        if run.core.observe_move(&next, step).is_none() {
+            return Ok(None);
+        }
+        s.room_runtime = next;
+        Ok(Some(room))
+    })();
+    s.acceleration9501 = Some(run);
+    let Some(room) = outcome? else {
+        send(writer, 1, 45, &[0, 20, 0])?;
+        return Ok(true);
+    };
+    send(writer, 1, 45, &[1])?;
+    send(writer, 0, 29, &room)?;
+    send(writer, 0, 36, &fatigue_body())?;
+    Ok(true)
+}
+
+fn fixed_exp37(level: u8, total: u64, sp: u16) -> Vec<u8> {
+    let mut out = vec![0u8; 91];
+    out[0] = level;
+    out[1..9].copy_from_slice(&total.to_le_bytes());
+    out[13..15].copy_from_slice(&sp.to_le_bytes());
+    out[15..17].copy_from_slice(&sp.to_le_bytes());
+    out
+}
+
+pub(super) fn report_known_death(
+    writer: &mut SharedWriter,
+    s: &mut Session,
+    v: &Services,
+    request: &[u8],
+) -> io::Result<bool> {
+    let Some(mut run) = s.acceleration9501.take() else {
+        return Ok(false);
+    };
+    let outcome: io::Result<Option<(u16, Death)>> = (|| {
+        let Ok(body) = <&[u8; 4]>::try_from(request) else {
+            return Ok(None);
+        };
+        let Ok(id) = u16::try_from(u32::from_le_bytes(*body)) else {
+            return Ok(None);
+        };
+        if !run.matches(s, v)? {
+            return Ok(None);
+        }
+        let mut core = run.core.clone();
+        let Some(death) = core.observe_death(&s.room_runtime, id) else {
+            return Ok(None);
+        };
+        if let Death::First { terminal } = death {
+            let mut next = s.room_runtime.clone();
+            if !next.room_kills.insert(u32::from(id))
+                || !next
+                    .killed_by_map
+                    .entry(next.map_id)
+                    .or_default()
+                    .insert(u32::from(id))
+            {
+                return Ok(None);
+            }
+            next.kills = next
+                .kills
+                .checked_add(1)
+                .ok_or_else(|| db(crate::store::StoreError::InvalidRecord))?;
+            if terminal {
+                next.settlement_started = true;
+                next.op31_sent = true;
+            }
+            if !core.all_ledger_matches(&next) || (terminal && !core.terminal(&next)) {
+                return Ok(None);
+            }
+            s.room_runtime = next;
+            run.core = core;
+        }
+        Ok(Some((id, death)))
+    })();
+    s.acceleration9501 = Some(run);
+    let Some((id, death)) = outcome? else {
+        return Ok(true);
+    };
+    let mut ground = [0u8; 9];
+    ground[..2].copy_from_slice(&id.to_le_bytes());
+    ground[6] = 255;
+    send(writer, 0, 38, &ground)?;
+    if let Death::First { terminal } = death {
+        // Exact paid source Lv2/1000/30; fixed source run no per-kill XP/drop.
+        send(writer, 0, 37, &fixed_exp37(2, 1000, 30))?;
+        if terminal {
+            send(writer, 0, 31, &[0])?;
+        }
+    }
+    Ok(true)
+}
+
+// Paste inside exact game_acceleration9501.rs only after replacing StageCore
+// with the reviewed full actual private stage; no public constructor.
+pub(crate) struct ClearCurrent<'a> {
+    session: &'a Session,
+    services: &'a Services,
+    run: &'a Run9501,
+}
+impl<'a> ClearCurrent<'a> {
+    fn observe(
+        session: &'a Session,
+        services: &'a Services,
+        run: &'a Run9501,
+    ) -> io::Result<Option<Self>> {
+        if !run.core.terminal(&session.room_runtime) || !run.matches(session, services)? {
+            return Ok(None);
+        }
+        let scope = Self {
+            session,
+            services,
+            run,
+        };
+        Ok(scope.still_current().then_some(scope))
+    }
+
+    pub(crate) fn paid(&self) -> &VerifiedAcceleration9501Entry {
+        &self.run.witness
+    }
+
+    // Called only after observe, before the session's cached row can change.
+    pub(crate) fn snapshot(&self) -> &crate::store::NativeAccountSnapshot {
+        self.session
+            .owner_snapshot
+            .as_ref()
+            .expect("verified immutable current scope")
+    }
+
+    // No database queries while the existing store transaction holds locks.
+    // Original actor lifecycle remains bound by command serialization.
+    pub(crate) fn still_current(&self) -> bool {
+        let Some(row) = self.session.selected.as_ref() else {
+            return false;
+        };
+        let Some(cached) = self.session.owner_snapshot.as_ref() else {
+            return false;
+        };
+        let runtime = &self.session.room_runtime;
+        self.run.core.terminal(runtime)
+            && self
+                .run
+                .witness
+                .matches_current_row(cached, row, runtime.dungeon_entered_at_ticks)
+            && super::ordinary_card_owner(self.session, self.services).unwrap_or(false)
+            && super::growth_roster_designation_delivery::capture_profile(self.services)
+                .is_some_and(|profile| !profile.is_closed())
+    }
+}
+
+pub(super) fn settle_known_clear(
+    writer: &mut SharedWriter,
+    s: &mut Session,
+    v: &Services,
+    request: &[u8],
+    now_ms: u64,
+) -> io::Result<bool> {
+    let Some(mut run) = s.acceleration9501.take() else {
+        return Ok(false);
+    };
+    if run.settled.is_some() || request != [0; 16] {
+        s.acceleration9501 = Some(run);
+        return Ok(true);
+    }
+    let Some(scope) = ClearCurrent::observe(s, v, &run)? else {
+        s.acceleration9501 = Some(run);
+        return Ok(true);
+    };
+    let ticks = crate::room_session::entered_at_ticks(now_ms).map_err(db)?;
+    let elapsed = ticks
+        .saturating_sub(s.room_runtime.dungeon_entered_at_ticks)
+        .div_euclid(10_000)
+        .clamp(0, i64::from(i32::MAX)) as u32;
+    let saved = v.store.commit_first9501_clear(&scope);
+    let known = match saved {
+        Ok(known) => known,
+        Err(crate::store::StoreError::CommitOutcomeUnknown) => {
+            return Err(db(crate::store::StoreError::CommitOutcomeUnknown));
+        }
+        Err(_) => {
+            s.acceleration9501 = Some(run);
+            return Ok(true);
+        }
+    };
+    let (saved, settled) = known.into_parts();
+    let row = saved.character.clone();
+    let snapshot = saved.snapshot.clone();
+    s.adopt_roster_snapshot(&saved.snapshot);
+    s.selected = Some(saved.character);
+    s.owner_snapshot = Some(saved.snapshot);
+    s.room_runtime.settlement_published = true;
+    run.settled = Some(settled);
+    s.acceleration9501 = Some(run);
+    // The genuine committed settlement is adopted once before any send.
+    let after_state = row.state().map_err(db)?;
+    if row.level != 5 || after_state["exp"] != 6260 {
+        return Err(db(crate::store::StoreError::InvalidRecord));
+    }
+    let at = (now_ms / 1000) as i64;
+    let premium =
+        crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id).map_err(db)?;
+    let skill = crate::skills::skill19_body(
+        &row,
+        crate::skills::NativeTpCatalog::pinned().map_err(db)?,
+        premium.skill_contract(at),
+    )
+    .map_err(db)?;
+    let quests = crate::quests::NativeQuestCatalog::pinned().map_err(db)?;
+    let source = crate::inventory::runtime_row(&snapshot, &row, at).map_err(db)?;
+    let events = BTreeSet::new();
+    let environment = crate::quests::QuestEnvironment {
+        visible_events: &events,
+        sanctuary_week: -1,
+    };
+    let available = quests
+        .entry_view(&source, &environment)
+        .map_err(db)?
+        .available_quest21()
+        .to_vec();
+    let mut reward35 = vec![0u8; 261];
+    reward35[..4].copy_from_slice(&5260u32.to_le_bytes());
+    for at in [4, 139, 195] {
+        reward35[at] = 1;
+    }
+    send(
+        writer,
+        0,
+        34,
+        &crate::ordinary3_settlement::play_result(row.id, elapsed, 0),
+    )?;
+    send(writer, 0, 37, &fixed_exp37(5, 6260, 120))?;
+    send(writer, 0, 35, &reward35)?;
+    send(writer, 0, 19, &skill)?;
+    send(writer, 0, 21, &available)?;
+    send(writer, 0, 36, &fatigue_body())?;
+    send(writer, 0, 261, &[1])?;
+    Ok(true)
+}
+
+pub(super) fn return_known_settled(
+    writer: &mut SharedWriter,
+    s: &mut Session,
+    v: &Services,
+    request: &[u8],
+    now: i64,
+) -> io::Result<bool> {
+    let Some(run) = s.acceleration9501.take() else {
+        return Ok(false);
+    };
+    let valid: io::Result<bool> = (|| {
+        let Some(settled) = run.settled.as_ref() else {
+            return Ok(false);
+        };
+        let Some(row) = s.selected.as_ref() else {
+            return Ok(false);
+        };
+        let Some(snapshot) = s.owner_snapshot.as_ref() else {
+            return Ok(false);
+        };
+        let runtime = &s.room_runtime;
+        if !request.is_empty()
+            || run.core.stage != Stage::Terminal
+            || !runtime.settlement_published
+            || !runtime.settlement_started
+            || !runtime.op31_sent
+            || !StageCore::loaded(runtime, 2)
+            || !run.core.all_ledger_matches(runtime)
+            || !(0..3).all(|i| run.core.full(i))
+            || !settled.matches_current_row(snapshot, row, runtime.dungeon_entered_at_ticks)
+            || !super::ordinary_card_owner(s, v)?
+        {
+            return Ok(false);
+        }
+        Ok(v.store
+            .verify_first9501_settled(&run.witness, settled)
+            .map_err(db)?
+            && super::ordinary_card_owner(s, v)?)
+    })();
+    if !valid? {
+        s.acceleration9501 = Some(run);
+        return Ok(false);
+    }
+    let row = s
+        .selected
+        .as_ref()
+        .ok_or_else(|| db(crate::store::StoreError::InvalidRecord))?;
+    let snapshot = s
+        .owner_snapshot
+        .as_ref()
+        .ok_or_else(|| db(crate::store::StoreError::InvalidRecord))?;
+    let profile =
+        crate::adventure::NativeAdventureProfile::from_snapshot(snapshot, now).map_err(db)?;
+    let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &snapshot.account.id)
+        .map_err(db)?;
+    let actor = crate::entry_actor::ActorContext {
+        region: 99,
+        channel: 14,
+        adventure_name: &profile.name,
+        adventure_level: profile.level,
+        has_room: true,
+        black_diamond: false,
+        skill_contract: premium.skill_contract(now),
+        speech_standing: crate::social_state::standing(
+            &snapshot.globals,
+            &snapshot.account.id,
+            i32::from(row.id),
+        )
+        .map_err(db)?,
+        guild_id: s.scene_guild,
+        guild_group: s.scene_circle,
+    };
+    let view = s.room_runtime.exit_view();
+    let context = crate::town_exit::TownExitContext {
+        selected: true,
+        current_owner: true,
+        now,
+        runtime: &view,
+        actor: &actor,
+    };
+    let settled = run
+        .settled
+        .as_ref()
+        .ok_or_else(|| db(crate::store::StoreError::InvalidRecord))?;
+    let plan = crate::town_exit::plan_first9501_settled(
+        snapshot,
+        row,
+        request,
+        &context,
+        &s.room_runtime,
+        settled,
+    )
+    .map_err(db)?;
+    if plan.character != *row {
+        return Err(db(crate::store::StoreError::InvalidRecord));
+    }
+    s.room_runtime.apply_exit(plan.runtime);
+    s.room_runtime.map_id = 0;
+    s.room_runtime.room = 0;
+    s.room_runtime.pending_room = None;
+    s.room_runtime.loaded_rooms.clear();
+    s.room_runtime.room_kills.clear();
+    s.room_runtime.killed_by_map.clear();
+    s.room_runtime.ground_drops.clear();
+    s.room_runtime.settlement_started = false;
+    s.room_runtime.settlement_published = false;
+    s.room_runtime.op31_sent = false;
+    for packet in plan.packets {
+        writer.write_packet(
+            MessageKey {
+                class: packet.class,
+                opcode: packet.opcode,
+            },
+            &packet.body,
+            packet.compressed,
+        )?;
+    }
     let mut prompt = [0u8; 14];
     prompt[1] = 1;
     for n in [2, 6, 10] {

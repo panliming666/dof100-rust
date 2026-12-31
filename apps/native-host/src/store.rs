@@ -24,7 +24,9 @@ mod growth_welcome_first;
 pub(crate) use growth_roster_designation::{
     KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
-pub(crate) use growth_welcome_first::{KnownWelcomeFirst, VerifiedAcceleration9501Entry};
+pub(crate) use growth_welcome_first::{
+    KnownWelcomeFirst, Verified9501Settled, VerifiedAcceleration9501Entry,
+};
 mod honey_first;
 mod jar_free_wood;
 pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};
