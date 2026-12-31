@@ -2,7 +2,7 @@ name: Native Sky Castle base room source content
 
 on:
   push:
-    branches: ['prd-sky-castle-base-room-content-20261231']
+    branches: ['hold/prd-sky-castle-base-room-content-20261231']
     paths:
       - 'apps/native-host/src/ordinary3_room.rs'
       - 'apps/native-host/resources/native-entry/sky-castle-base10-content.json'
