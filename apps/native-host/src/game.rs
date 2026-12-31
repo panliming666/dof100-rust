@@ -2095,6 +2095,52 @@ fn sole_ordinary_hero_owner(
     sole_bound_adventure_owner(session, services, snapshot)
 }
 
+// Keep the shared ordinary suffix closed to retained story routes. The
+// one actual earned-coat C19 has a distinct historical 3145 archive scope;
+// its old layout is not a live dungeon, and cannot admit another command.
+fn sole_equipment_hero_owner(
+    session: &Session,
+    services: &Services,
+    snapshot: Option<&crate::store::NativeAccountSnapshot>,
+    earned_coat: bool,
+) -> Option<crate::online_delivery::OwnerBinding> {
+    if let Some(binding) = sole_ordinary_hero_owner(session, services, snapshot) {
+        return Some(binding);
+    }
+    if !earned_coat
+        || session.arad_region != 0
+        || session.arad_refresh_at != 0
+        || !crate::story3145_combat::earned_coat_hero_route_is_inactive(&session.room_runtime)
+            .ok()?
+    {
+        return None;
+    }
+    let selected = session.selected.as_ref()?;
+    let row = if let Some(snapshot) = snapshot {
+        let physical = snapshot
+            .characters
+            .iter()
+            .find(|row| row.id == selected.id && row.account_id == selected.account_id)?;
+        if selected != physical
+            && crate::selection_switch::source_selected_physical(snapshot, selected)
+                .ok()
+                .as_ref()
+                != Some(physical)
+        {
+            return None;
+        }
+        physical
+    } else {
+        selected
+    };
+    if crate::story3145_exit::validate_reselect_archive(row).is_err()
+        || !crate::ordinary_gear_wear::earned_coat_scope(row, &row.state().ok()?).ok()?
+    {
+        return None;
+    }
+    sole_bound_adventure_owner(session, services, snapshot)
+}
+
 // Only registry identity and same-account peer isolation are shared by the
 // two read-side suffixes. Their route-specific scope remains separate.
 fn sole_bound_adventure_owner(
@@ -2154,10 +2200,13 @@ fn post_ordinary_gear_hero(
     services: &Services,
     before: &crate::store::NativeAccountSnapshot,
     after: &crate::store::NativeAccountSnapshot,
-    binding: &crate::online_delivery::OwnerBinding,
+    scope: (&crate::online_delivery::OwnerBinding, bool),
     now: i64,
 ) -> io::Result<()> {
-    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+    let (binding, earned_coat) = scope;
+    if sole_equipment_hero_owner(session, services, Some(after), earned_coat).as_ref()
+        != Some(binding)
+    {
         return Ok(());
     }
     let Ok(Some(cache)) = session.endpoint.adventure() else {
@@ -2195,7 +2244,9 @@ fn post_ordinary_gear_hero(
     let catalog = crate::arad_catalog::AradCatalog::pinned().map_err(db)?;
     let members = view.members(catalog, true, false).map_err(db)?;
     let presets = view.presets().map_err(db)?;
-    if sole_ordinary_hero_owner(session, services, Some(after)).as_ref() != Some(binding) {
+    if sole_equipment_hero_owner(session, services, Some(after), earned_coat).as_ref()
+        != Some(binding)
+    {
         return Ok(());
     }
     let saved = match services
@@ -9583,14 +9634,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 services,
                                 &before,
                                 &after,
-                                &binding,
+                                (&binding, false),
                                 (now / 1000) as i64,
                             )?;
                         }
                         continue;
                     }
                     if let Some(request) = crate::ordinary_gear_wear::parse(&packet.body) {
-                        let hero_binding = sole_ordinary_hero_owner(&session, services, None);
+                        let earned_coat = crate::ordinary_gear_wear::earned_coat_request(request);
+                        let hero_binding =
+                            sole_equipment_hero_owner(&session, services, None, earned_coat);
                         let context = crate::ordinary_gear_wear::Context {
                             current: session.selected.as_ref().is_some_and(|row| {
                                 session.account.as_deref() == Some(row.account_id.as_str())
@@ -9639,7 +9692,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 services,
                                 &before,
                                 &after,
-                                &binding,
+                                (&binding, earned_coat),
                                 (now / 1000) as i64,
                             )?;
                         }

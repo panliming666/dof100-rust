@@ -163,6 +163,43 @@ pub(crate) fn loot_monsters(level: u8) -> Result<BTreeSet<u32>, StoreError> {
 
 /// True only for the authenticated caller's exact latest physical role and
 /// the actual existing paid, loaded, unmodified source story route.
+/// The original completed 3145 route identity survives C7/C4. It is
+/// historical only: this exact inactive shape may support the separate
+/// earned-coat hero display suffix, never combat or a new entry.
+pub(crate) fn earned_coat_hero_route_is_inactive(
+    runtime: &RoomRuntime,
+) -> Result<bool, StoreError> {
+    if runtime.phase != "Town"
+        || !runtime.backpack_init_sent
+        || !runtime.in_login_room
+        || runtime.town != 38
+        || runtime.area != 1
+        || runtime.siroco_chain_quest != QUEST
+        || runtime.dungeon_id != 0
+        || runtime.map_id != 0
+        || runtime.room != 0
+        || runtime.kills != 0
+        || runtime.op43_count != 0
+        || runtime.op31_sent
+        || runtime.room_load
+        || runtime.player_dead
+        || runtime.settlement_started
+        || runtime.pending_room.is_some()
+        || runtime.pending_story_object.is_some()
+        || runtime.pending_story_walk.is_some()
+        || !runtime.destroyed_quest_objects.is_empty()
+        || !runtime.loaded_rooms.is_empty()
+        || !runtime.killed_by_map.is_empty()
+        || !runtime.room_kills.is_empty()
+        || !runtime.picked_drops.is_empty()
+        || runtime.accepted_quests.as_slice() != [4873]
+    {
+        return Ok(false);
+    }
+    Ok(runtime.active_dungeon_route.as_ref()
+        == Some(&serde_json::to_value(layout(catalog()?)?).map_err(|_| invalid())?))
+}
+
 pub(crate) fn route_supported(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -369,6 +406,34 @@ pub(crate) fn exit_ready(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn original_earned_coat_hero_route_is_retained_but_not_live() {
+        // Detached route shape only, not a player, combat or reward record.
+        let mut route = RoomRuntime {
+            phase: "Town".into(),
+            backpack_init_sent: true,
+            in_login_room: true,
+            town: 38,
+            area: 1,
+            siroco_chain_quest: QUEST,
+            active_dungeon_route: Some(
+                serde_json::to_value(layout(catalog().unwrap()).unwrap()).unwrap(),
+            ),
+            settlement_published: true,
+            accepted_quests: vec![4873],
+            ..Default::default()
+        };
+        assert!(earned_coat_hero_route_is_inactive(&route).unwrap());
+        route.dungeon_id = DUNGEON;
+        assert!(!earned_coat_hero_route_is_inactive(&route).unwrap());
+        route.dungeon_id = 0;
+        route.accepted_quests = vec![QUEST];
+        assert!(!earned_coat_hero_route_is_inactive(&route).unwrap());
+        route.accepted_quests = vec![4873];
+        route.active_dungeon_route = None;
+        assert!(!earned_coat_hero_route_is_inactive(&route).unwrap());
+    }
 
     #[test]
     fn original_story_layout_scope_is_exact() {
