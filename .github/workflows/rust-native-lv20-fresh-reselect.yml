@@ -1,7 +1,7 @@
 name: Native isolated ordinary Lv20 fresh reselect continuity diagnostic
 on:
   push:
-    branches: ['hold/prd-native-lv20-fresh-reselect-20261231']
+    branches: ['prd-native-lv20-fresh-reselect-20261231']
     paths:
       - 'apps/native-host/tests/ordinary_job2_lv20_fresh_reselect_native.rs'
       - '.github/workflows/rust-native-lv20-fresh-reselect.yml'
