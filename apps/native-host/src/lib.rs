@@ -367,3 +367,5 @@ pub mod growth_equip_ticket;
 
 pub mod ordinary_stage_projection;
 pub mod stage_cap_account_view;
+
+pub mod stage_launch_config;

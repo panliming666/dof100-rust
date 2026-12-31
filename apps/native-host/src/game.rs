@@ -504,6 +504,10 @@ impl NativeGameServer {
         peer_counter: Arc<AtomicU32>,
         activity: NativeActivityInput,
     ) -> io::Result<Self> {
+        store
+            .launch_config()
+            .require_live_startup_ready()
+            .map_err(|_| io::Error::other("native staged launch runtime not yet ready"))?;
         let NativeActivityInput {
             file: activity_file,
             journey: journey_schedule_override,

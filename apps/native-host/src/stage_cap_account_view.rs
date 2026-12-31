@@ -622,3 +622,6 @@ mod tests {
         );
     }
 }
+
+#[path = "stage_cap_new_account.rs"]
+pub mod new_account;
