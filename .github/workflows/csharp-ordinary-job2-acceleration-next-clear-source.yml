@@ -97,7 +97,7 @@ jobs:
           4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
           79f0f9459fcd32aa157a1eb94c78d3702bb3981d GameServer.ElfTree.cs
           BLOBS
-          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = e6a4b6ad76e443c0361cd95243ba09c6f38d3155
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 78ec38d95d88c2a52d6a749d751f9729b6af4b9c
           git diff --check
       - name: Full build and actual original ordinary job2 natural tutorial only
         shell: bash
