@@ -1,7 +1,7 @@
 name: Native isolated first earned Lv10 current-session growth reward
 on:
   push:
-    branches: ['prd-a022-earned-level10-native-20261231']
+    branches: ['hold/prd-a022-earned-level10-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_acceleration9507.rs'
