@@ -14,7 +14,8 @@ const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
 bool journeyGold=args.Length==2&&args[1]=="--a008-natural-journey-gold-source";
 bool accelerationLevelReward=args.Length==2&&args[1]=="--ordinary-job2-acceleration-first-level-reward-source";
-bool natural20Past=args.Length==2&&args[1]=="--ordinary-job2-natural20-past-source";
+bool natural20Map10=args.Length==2&&args[1]=="--ordinary-job2-natural20-map10-source";
+bool natural20Past=natural20Map10||args.Length==2&&args[1]=="--ordinary-job2-natural20-past-source";
 bool accelerationFourth=natural20Past||args.Length==2&&args[1]=="--ordinary-job2-acceleration-fourth-clear-source";
 bool accelerationThird=accelerationFourth||args.Length==2&&args[1]=="--ordinary-job2-acceleration-third-clear-source";
 bool accelerationNext=accelerationThird||accelerationLevelReward||args.Length==2&&args[1]=="--ordinary-job2-acceleration-next-clear-source";
@@ -633,6 +634,148 @@ try
                 async Task Ready(NativeClient peer){var accBefore=Capture();var readyActor=Current(accBefore)??throw new InvalidOperationException();Need(readyActor.Selected?.Id==actual.Id&&readyActor.Phase=="Town"&&readyActor.Town==38&&readyActor.PartyId==0&&readyActor.SpecialRunKind==0&&readyActor.AccelerationRun==null&&readyActor.GrowthRun==null&&readyActor.MiangRun==null);var accReply=await peer.Exchange(1715,new byte[16]);Need(accReply.Any(f=>Key(f,1,1715)&&Body(f).SequenceEqual(new byte[]{1,0,0,0,0}))&&ReferenceEquals(Current(Capture()),readyActor)&&readyActor.BackpackInitSent&&!readyActor.EntryQuestSyncPending);Same(accBefore,Capture());}
                 // New original-only continuation. All inputs are the genuine prior
                 // same-owner natural Lv20 selection above; no state is installed by the oracle.
+                // Deliberately detached source fixture continuation, not a standalone oracle.
+// Insert only after actual natural 9503 and actual OrdinaryPastNatural20 success.
+// Existing fixture supplies Need, Capture, Role, Current, account, game,
+// NativeClient, Opcode/Has/Reply. No persistent or runtime fields assigned.
+async Task<Physical> OrdinaryMap10AfterPast(NativeClient peer,Physical past)
+{
+    void ExactPhysical(Physical a,Physical b)=>Need(a.Revision==b.Revision&&a.Globals==b.Globals&&a.Accounts.SequenceEqual(b.Accounts)&&a.Characters.SequenceEqual(b.Characters)&&a.Documents.SequenceEqual(b.Documents));
+    CharRow Own(Physical p)=>Role(p)??throw new InvalidOperationException("source ordinary owner missing");
+    GameSession Actor()=>Current(Capture())??throw new InvalidOperationException("source ordinary actor missing");
+    byte[] Payload(byte[] f)=>f[15]==1?Wire.ZlibDecompress(f[16..]):f[16..];
+    byte[] Only(byte[][] frames,ushort op){
+        var group=frames.Where(f=>f[0]==0&&Opcode(f)==op).ToArray();Need(group.Length==1);
+        return Payload(group[0]);
+    }
+    string Bag(CharRow row,uint omit=0)=>JsonSerializer.Serialize(CharStore.GetInventory(row).Where(x=>omit==0||x.ItemId!=omit).GroupBy(x=>x.ItemId).OrderBy(g=>g.Key).Select(g=>new{Item=g.Key,Count=g.Sum(x=>(long)x.Count)}));
+    long Held(CharRow row,uint item)=>CharStore.GetInventory(row).Where(x=>x.ItemId==item).Sum(x=>(long)x.Count);
+    ExactPhysical(past,Capture());
+    var initial=Own(past);var gate=Actor();
+    Need(initial.AccountId==account&&initial.Level==20&&initial.Job==2&&CharStore.GetGrowType(initial)==1&&
+         CharStore.GetCompletedQuests(initial).Contains(3161u)&&CharStore.GetCompletedQuests(initial).Contains(3167u)&&
+         !CharStore.GetAcceptedQuests(initial).Any(q=>q is 3163u or 3164u)&&
+         CharStore.IsTutorialFinished(initial)&&TownResume.RegionAccessAllowed(initial,40,7)&&
+         gate.Phase=="Town"&&gate.Town==38&&gate.Area==1&&gate.BackpackInitSent&&!gate.EntryQuestSyncPending);
+    // Exact public source gate movement already independently actual in #574;
+    // now only after genuine natural Lv20 and genuine original prior quest save.
+    phase="natural20-map10-public-gate";
+    byte[] exit=new byte[7];BitConverter.GetBytes((ushort)450).CopyTo(exit,0);BitConverter.GetBytes((ushort)340).CopyTo(exit,2);exit[4]=5;
+    Need(Has(await peer.Exchange(35,exit),23));
+    gate=Actor();Need(gate.Phase=="Town"&&gate.Town==38&&gate.Area==0&&gate.X==622&&gate.Y==196);
+    const ushort targetX=300,targetY=200;
+    Need(new TownResume(40,7,targetX,targetY,5).Allowed(Own(Capture())));
+    byte[] precheck=new byte[17];BitConverter.GetBytes(40u).CopyTo(precheck,0);precheck[4]=7;precheck[16]=3;
+    Need(Reply(await peer.Exchange(745,precheck),745));
+    byte[] move=new byte[20];BitConverter.GetBytes(40u).CopyTo(move,0);move[4]=7;BitConverter.GetBytes(targetX).CopyTo(move,5);BitConverter.GetBytes(targetY).CopyTo(move,7);move[9]=5;
+    BitConverter.GetBytes(gate.Town).CopyTo(move,10);move[14]=(byte)gate.Area;
+    Need(Has(await peer.Exchange(36,move),23));gate=Actor();
+    Need(gate.Town==40&&gate.Area==7&&gate.X==targetX&&gate.Y==targetY&&gate.Phase=="Town");
+    var select=await peer.Exchange(15,[]);Need(Reply(select,15)&&Has(select,27));
+    var preEntry=Own(Capture());int fatigue=CharStore.GetFatigue(preEntry);
+    phase="natural20-map10-entry";
+    byte[] enter=new byte[5];BitConverter.GetBytes(10u).CopyTo(enter,0);
+    var entered=await peer.Exchange(16,enter);var actor=Actor();var paid=Own(Capture());
+    Need(Reply(entered,16)&&Has(entered,29)&&actor.Phase=="DungeonSelect"&&actor.DungeonId==10&&actor.MapId==58597&&
+         actor.SpecialRunKind==0&&actor.SirocoChainQuest==0&&(actor.ActiveDungeonRoute?.Quest??0)==0&&
+         CharStore.GetFatigue(paid)==fatigue-1&&CharStore.GetExp(paid)==CharStore.GetExp(preEntry)&&Bag(paid)==Bag(preEntry));
+    int paidFatigue=fatigue-1;var entry=actor.DungeonEnteredAt;Need(entry!=default);
+    uint[] maps=[58597,58598,58599,58601,58602,58603,58604,58605];
+    byte[] xs=[0,1,1,2,1,1,1,2],ys=[4,4,3,3,2,1,0,0];
+    int[] counts=[4,7,11,8,6,12,20,10],firstIds=[402,406,413,424,432,438,450,470];
+    int[] visits=[0,1,2,3,2,4,5,6,7];
+    Need(Packets.DungeonRooms(10).SequenceEqual(maps)&&Packets.DungeonFirstRoom(10)==maps[0]&&counts.Sum()==78);
+    var roomMethod=typeof(GameServer).GetMethod("RoomMonstersFor",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+    var visited=new HashSet<uint>();int kills=0,clears=0;
+    for(int visit=0;visit<visits.Length;visit++){
+        int index=visits[visit];uint map=maps[index];bool revisit=!visited.Add(map);
+        phase="natural20-map10-room-"+visit;
+        Physical? revisitPhysical=revisit?Capture():null;
+        if(revisit)Need(actor.LoadedRooms.TryGetValue((xs[index],ys[index]),out uint loadedMap)&&loadedMap==map);
+        byte[][] roomFrames=entered;
+        if(visit>0){
+            int prior=visits[visit-1];
+            Need(Math.Abs(xs[prior]-xs[index])+Math.Abs(ys[prior]-ys[index])==1&&actor.Phase=="Dungeon"&&!actor.SettlementStarted);
+            roomFrames=await peer.Exchange(45,[xs[index],ys[index]]);Need(Reply(roomFrames,45)&&Has(roomFrames,29));
+        }
+        actor=Actor();Need(actor.MapId==map&&actor.DungeonId==10&&actor.DungeonEnteredAt==entry&&(visit==0?actor.Phase=="DungeonSelect":actor.Phase is "DungeonSelect" or "Dungeon"));
+        var baseActors=Packets.BaseRoomMonsters(map);
+        Need(baseActors.Length==counts[index]&&baseActors.Select(x=>(int)x.Item1).SequenceEqual(Enumerable.Range(firstIds[index],counts[index]))&&
+             baseActors.All(x=>x.Item2!=0&&x.Item3==20&&x.Item4!=5&&x.Item5!=1&&!Packets.IsExtendedFriend(map,x.Item1)));
+        var panel=Only(roomFrames,29);int alive=counts[index];
+        if(revisit){
+            // Source RoomVisitPacket compresses a previously C37-loaded cell
+            // into the exact mode-0 cached room body (no map/actor/drop list).
+            phase="natural20-map10-revisit-panel";
+            byte[] cached=new byte[16];
+            Array.Copy(Packets.StartMap(map,523124044u),cached,13);
+            cached[15]=byte.MaxValue;
+            Need(panel.SequenceEqual(cached)&&panel[0]==xs[index]&&panel[1]==ys[index]&&panel[13]==0);
+        }else Need(panel.Length>=23+22*alive&&panel[0]==xs[index]&&panel[1]==ys[index]&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(14))==map&&panel[18]==alive);
+        if(!revisit)for(int n=0;n<baseActors.Length;n++){
+            var expected=baseActors[n];int off=19+22*n;
+            Need(BinaryPrimitives.ReadUInt16LittleEndian(panel.AsSpan(off+6))==expected.Item1&&BinaryPrimitives.ReadUInt32LittleEndian(panel.AsSpan(off+8))==expected.Item2&&panel[off+12]==expected.Item3&&panel[off+13]==expected.Item4);
+        }
+        if(revisit)phase="natural20-map10-revisit-load";
+        var loaded=await peer.Exchange(37,[]);actor=Actor();
+        Need(Reply(loaded,37)&&Has(loaded,30)&&actor.Phase=="Dungeon"&&actor.MapId==map&&actor.DungeonEnteredAt==entry&&CharStore.GetFatigue(Own(Capture()))==paidFatigue);
+        if(revisit){
+            Need(map==58599&&actor.LoadedRooms.TryGetValue((xs[index],ys[index]),out uint loadedMapAfter)&&loadedMapAfter==map&&actor.KilledByMap[map].SetEquals(baseActors.Select(x=>(uint)x.Item1))&&actor.Kills==30);
+            ExactPhysical(revisitPhysical!,Capture());
+            continue;
+        }
+        var actualActors=((ushort,uint,byte,byte,byte,byte)[])roomMethod.Invoke(game,[actor])!;
+        Need(actualActors.SequenceEqual(baseActors));
+        for(int n=0;n<actualActors.Length;n++){
+            var mob=actualActors[n];var prior=Own(Capture());
+            Need(actor.Phase=="Dungeon"&&actor.MapId==map&&actor.DungeonEnteredAt==entry&&!actor.SettlementStarted&&
+                 actor.KilledByMap.GetValueOrDefault(map)?.Contains(mob.Item1)!=true);
+            var existing=actor.GroundDrops.ToDictionary(x=>x.Key,x=>x.Value);
+            byte[] death=new byte[38];BitConverter.GetBytes((uint)mob.Item1).CopyTo(death,0);
+            var response=await peer.Exchange(39,death);actor=Actor();kills++;
+            var after=Own(Capture());var exp=Only(response,37);
+            Need(Has(response,38)&&exp.Length>=9&&exp[0]==after.Level&&BinaryPrimitives.ReadUInt64LittleEndian(exp.AsSpan(1))==Packets.ClientExperience(after.Level,CharStore.GetExp(after))&&
+                 CharStore.GetExp(after)>CharStore.GetExp(prior)&&CharStore.GetFatigue(after)==paidFatigue&&
+                 CharStore.GetGold(after)==CharStore.GetGold(prior)&&CharStore.GetCera(after)==CharStore.GetCera(prior)&&Bag(after)==Bag(prior)&&
+                 actor.KilledByMap[map].Contains(mob.Item1)&&actor.Kills==kills);
+            var spawned=actor.GroundDrops.Where(x=>!existing.ContainsKey(x.Key)).ToArray();
+            Need(existing.All(x=>actor.GroundDrops.TryGetValue(x.Key,out var retained)&&retained==x.Value)&&spawned.All(x=>x.Value.Count>0&&x.Value.Map==map));
+            bool last=visit==visits.Length-1&&n==actualActors.Length-1;
+            int n31=response.Count(f=>f[0]==0&&Opcode(f)==31);Need(n31==(last?1:0));clears+=n31;
+            Need(actor.SettlementStarted==last&&!actor.SettlementPublished);
+            if(kills==1||last){
+                var stable=Capture();var repeated=await peer.Exchange(39,death);
+                Need(!Has(repeated,31)&&!Has(repeated,34)&&!Has(repeated,35)&&Actor().Kills==kills);
+                ExactPhysical(stable,Capture());
+            }
+        }
+        Need(actor.KilledByMap[map].SetEquals(baseActors.Select(x=>(uint)x.Item1)));
+    }
+    Need(kills==78&&clears==1&&actor.Kills==78&&actor.MapId==58605&&actor.SettlementStarted&&!actor.SettlementPublished&&actor.KilledByMap.Count==8);
+    phase="natural20-map10-settlement";
+    var beforeClear=Own(Capture());var clear=await peer.Exchange(46,new byte[16]);actor=Actor();var settled=Own(Capture());
+    Need(Has(clear,34)&&Has(clear,35)&&!Reply(clear,46)&&actor.SettlementPublished&&CharStore.GetFatigue(settled)==paidFatigue&&
+         CharStore.GetGold(settled)==CharStore.GetGold(beforeClear)&&CharStore.GetCera(settled)==CharStore.GetCera(beforeClear)&&Bag(settled)==Bag(beforeClear));
+    var reward=Only(clear,35);
+    // N35 original fixed prefix L12765–12789. Free group 0, actual source
+    // random card from packet; no target item or gold supplied to any handler.
+    Need(reward.Length>=176&&reward[159]==2&&BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(160))==0);
+    uint clearExp=BinaryPrimitives.ReadUInt32LittleEndian(reward),gold=BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(164)),
+         item=BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(168)),count=BinaryPrimitives.ReadUInt32LittleEndian(reward.AsSpan(172));
+    Need(clearExp>0&&CharStore.GetExp(settled)==CharStore.GetExp(beforeClear)+clearExp&&gold>0&&item>0&&count==1&&DungeonRewards.OrdinaryCardItem(item));
+    var settledPhysical=Capture();var duplicate=await peer.Exchange(46,new byte[16]);
+    Need(!Has(duplicate,34)&&!Has(duplicate,35));ExactPhysical(settledPhysical,Capture());
+    phase="natural20-map10-return";
+    var returned=await peer.Exchange(42,[]);var home=Actor();var final=Capture();var saved=Own(final);
+    Need(Reply(returned,42)&&home.Phase=="Town"&&home.Town==40&&home.Area==7&&
+         CharStore.GetFatigue(saved)==paidFatigue&&CharStore.GetExp(saved)==CharStore.GetExp(settled)&&
+         CharStore.GetGold(saved)==CharStore.GetGold(settled)+gold&&CharStore.GetCera(saved)==CharStore.GetCera(settled)&&
+         Held(saved,item)==Held(settled,item)+1&&Bag(saved,item)==Bag(settled,item)&&
+         CharStore.GetCompletedQuests(saved).SequenceEqual(CharStore.GetCompletedQuests(settled)));
+    // Caller must normally exit/re-authenticate and demonstrate exact retained
+    // ordinary role, quest, fatigue and award on the same service day.
+    return final;
+}
                 async Task<Physical> OrdinaryPastNatural20(NativeClient peer,Physical natural20){
                     phase="natural20-past-preview";
                     Same(natural20,Capture());
@@ -1030,7 +1173,21 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
             await ConnectNormal(fxFresh);Same(terminalPhysical,Capture());var selectedFourth=await fxFresh.Exchange(4,[0,0]);Need(Reply(selectedFourth,4));Prompt(selectedFourth,true);View(selectedFourth,false);Same(terminalPhysical,Capture());await Ready(fxFresh);
             var roleFourth=Role(terminalPhysical)!;var memberFourth=store.GetBladeSong(account);Need(roleFourth.Level==20&&CharStore.GetExp(roleFourth)==expected+1218958UL&&CharStore.GetFatigue(roleFourth)==144&&CharStore.GetAcceptedQuests(roleFourth).Count==0&&CharStore.GetCompletedQuests(roleFourth).Count==0&&memberFourth.HasAcceleration(actual.Id)&&memberFourth.InitialLevel==2&&memberFourth.ClaimedLevelReward==0&&Day()==accDay&&Environment.TickCount64-accMono<240000);
             if(natural20Past){terminalPhysical=await OrdinaryPastNatural20(fxFresh,terminalPhysical);Need(Day()==accDay&&Environment.TickCount64-accMono<240000);}
-            Configure(false);await Exit(fxFresh);Same(terminalPhysical,Capture());
+            Configure(false);
+             if(natural20Map10){terminalPhysical=await OrdinaryMap10AfterPast(fxFresh,terminalPhysical);Need(Day()==accDay&&Environment.TickCount64-accMono<480000);}
+             await Exit(fxFresh);Same(terminalPhysical,Capture());
+        }
+        if(natural20Map10){
+            phase="natural20-map10-fresh";
+            using(var mapFresh=new NativeClient()){
+                await ConnectNormal(mapFresh);Same(terminalPhysical,Capture());
+                var frames=await mapFresh.Exchange(4,[0,0]);Need(Reply(frames,4));Same(terminalPhysical,Capture());await Ready(mapFresh);
+                var row=Role(terminalPhysical)??throw new InvalidDataException();
+                Need(row.Id==actual.Id&&row.AccountId==account&&CharStore.GetCompletedQuests(row).Contains(3161u)&&CharStore.GetCompletedQuests(row).Contains(3167u)&&TownResume.Read(row) is {Town:40,Area:7}&&CharStore.GetFatigue(row)==143&&Day()==accDay);
+                await Exit(mapFresh);Same(terminalPhysical,Capture());
+            }
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,ActualNatural20=true,ActualPast=true,ActualMap10Entry=true,DistinctRooms=8,ActualEnemies=78,FinalFatigue=143,ActualSettlement=true,ActualFreeCard=true,FreshRetained=true,DuplicateNoWrite=true,NoLevelRewardClaim=true,NoAttachmentClaim=true}));
+            Console.WriteLine("CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_PASS natural-level20=1 actual-past=1 actual-map10=1 rooms=8 enemies=78 fatigue=143 settlement=1 actual-free-card=1 fresh-retained=1 duplicate-no-write=1 no-level-reward-claim=true no-attachment-claim=true");return;
         }
         if(natural20Past){
             File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Level=20,ActualNatural20=true,ActualFreshBeforePast=true,ActualPreview=true,ActualPastOnce=true,ExactRoleAndSourceCarry=true,Actual3156=true,Actual3161=true,Actual3167=true,ActualGateEligibility=true,RepeatNoWrite=true,NoMapEntry=true,NoLevelRewardClaim=true,NoAttachmentClaim=true}));
@@ -1409,7 +1566,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((natural20Map10?"CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_FAIL phase=":natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
