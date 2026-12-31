@@ -1,0 +1,61 @@
+name: Native Sky Castle base room source content
+
+on:
+  push:
+    branches: ['hold/prd-sky-castle-base-room-content-20261231']
+    paths:
+      - 'apps/native-host/src/ordinary3_room.rs'
+      - 'apps/native-host/resources/native-entry/sky-castle-base10-content.json'
+      - 'tools/csharp-sky-castle-base-room-content/**'
+      - '.github/workflows/rust-native-sky-castle-base-room-content.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: sky-castle-base-room-content-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  room-content:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact fixed public source content and shared Rust loader
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_room.rs)" = 4c35b285e3cc25dd071fd61904a164dd93019f28
+          test "$(git rev-parse HEAD:apps/native-host/src/sky_castle_base_resource.rs)" = 4e1722845aa2d6b4595238bfc4ad96cfe94a1217
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-resource.json)" = a926bcf7b2bdd4ba797910b76fbd5acaf1d7d318
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary-source-directory.json)" = 0f2902cb038fa1eae6f351e4cbe19769519767b0
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-content.json)" = 010ea068b01ac7867eb6dbe08a032949d3226bb5
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-room-content/Program.cs)" = a953f86cb895352c33b318f964c46ffdd7ae7480
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-room-content/Oracle.csproj)" = d4f408742bbc3df680a76914a4cdeddbfb8e43ae
+          test "$(wc -c < apps/native-host/resources/native-entry/sky-castle-base10-content.json)" = 10023
+          echo '866cf20a4ecea11d5def974febcecffcbdfa3849fcf16933580ebfda5a267442  apps/native-host/resources/native-entry/sky-castle-base10-content.json' | sha256sum --check --status
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary3_room.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
+      - name: Test only shared map10 source room filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/sky-castle-room.XXXXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib ordinary3_room::sky_castle_base_content_tests::current_source_map10_shared_room_filter_preserves_original_rows -- --exact --test-threads=1 >"$log" 2>&1 || status=$?
+          grep -Ex 'test ordinary3_room::sky_castle_base_content_tests::current_source_map10_shared_room_filter_preserves_original_rows \.\.\. ok|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$log" || true
+          test "$status" = 0
+          grep -qxE 'test ordinary3_room::sky_castle_base_content_tests::current_source_map10_shared_room_filter_preserves_original_rows \.\.\. ok' "$log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          echo 'NATIVE_SKY_CASTLE_BASE_ROOM_CONTENT_PASS source-rooms=8 actors=78 filter-vectors=32 live-entry=false'
