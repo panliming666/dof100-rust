@@ -331,7 +331,9 @@ fn actual_native_growth_confirm_natural_lv2() {
     let roster = client.exchange(8, &[]);
     assert!(roster.iter().any(|f| f[0] == 0 && op(f) == 2));
     client.select();
+    eprintln!("NATIVE_A019_DIAG stage=natural_begin");
     assert_job2_natural(&mut client, &mut sql, &owner, row.id);
+    eprintln!("NATIVE_A019_DIAG stage=natural_pass");
     let natural = own_job2(&capture(&mut sql), &owner, row.id);
     let ns = natural.state().unwrap();
     assert_eq!(natural.level, 2);
@@ -394,6 +396,8 @@ fn actual_native_growth_confirm_natural_lv2() {
     let ended = (SystemHostClock.unix_millis().unwrap() / 1000) as i64;
     let after = capture(&mut sql);
     first_registration(&baseline, &after, &owner, row.id, began, ended);
+    eprintln!("NATIVE_A019_DIAG stage=registration_pass");
+    eprintln!("NATIVE_A019_DIAG stage=first_welcome_begin");
     let welcome_start = (SystemHostClock.unix_millis().unwrap() / 1000) as i64;
     welcome_select(&mut fresh, row.id, true, true, false, &mut sql);
     let retained = capture(&mut sql);
@@ -405,7 +409,51 @@ fn actual_native_growth_confirm_natural_lv2() {
         welcome_start,
         (SystemHostClock.unix_millis().unwrap() / 1000) as i64,
     );
+    eprintln!("NATIVE_A019_DIAG stage=welcome_ready_physical_pass");
+    eprintln!("NATIVE_A019_DIAG stage=confirm_begin");
     let confirmed_frames = fresh.exchange(1593, &[1]);
+    eprintln!("NATIVE_A019_DIAG stage=confirm_returned");
+    eprintln!(
+        "NATIVE_A019_DIAG check=ack1593_present pass={}",
+        confirmed_frames.iter().any(|f| f[0] == 1 && op(f) == 1593)
+    );
+    eprintln!(
+        "NATIVE_A019_DIAG check=ack1593_exact pass={}",
+        confirmed_frames
+            .iter()
+            .any(|f| f[0] == 1 && op(f) == 1593 && f[15] == 0 && f[16..] == [1])
+    );
+    for (label, opcode) in [
+        ("n1605_present", 1605),
+        ("n2_present", 2),
+        ("n1606_present", 1606),
+        ("n488_present", 488),
+    ] {
+        eprintln!(
+            "NATIVE_A019_DIAG check={label} pass={}",
+            confirmed_frames
+                .iter()
+                .any(|f| f[0] == 0 && op(f) == opcode)
+        );
+    }
+    // Read-only diagnostic observation, preserving the later complete strict physical assertion.
+    let observed = capture(&mut sql);
+    eprintln!(
+        "NATIVE_A019_DIAG check=world_step pass={}",
+        observed.world.0 == retained.world.0 + 1
+    );
+    eprintln!(
+        "NATIVE_A019_DIAG check=other_physical_same pass={}",
+        observed.accounts == retained.accounts
+            && observed.roles == retained.roles
+            && observed.docs == retained.docs
+    );
+    let observed_world: Value = serde_json::from_str(&observed.world.1).unwrap();
+    let member = &observed_world["BladeSong"][&owner];
+    eprintln!(
+        "NATIVE_A019_DIAG check=member_rev4 pass={}",
+        member["Revision"] == 4 && member["AccelerationConfirmed"] == true
+    );
     let replies: Vec<_> = confirmed_frames
         .iter()
         .filter(|f| (f[0] == 1 && op(f) == 1593) || (f[0] == 0 && matches!(op(f), 1605 | 2 | 1606)))
@@ -414,8 +462,11 @@ fn actual_native_growth_confirm_natural_lv2() {
         replies.iter().map(|f| (f[0], op(f))).collect::<Vec<_>>(),
         [(1, 1593), (0, 1605), (0, 2), (0, 2), (0, 1606)]
     );
+    eprintln!("NATIVE_A019_DIAG stage=confirm_reply_order_pass");
     assert_eq!(plain_body(replies[0], 1), [1]);
+    eprintln!("NATIVE_A019_DIAG stage=confirm_ack_pass");
     assert_eq!(plain_body(replies[1], 14), confirmed_prompt());
+    eprintln!("NATIVE_A019_DIAG stage=confirm_prompt_pass");
     let summary = decoded_actor_body(replies[2]);
     assert_eq!(i32::from_le_bytes(summary[95..99].try_into().unwrap()), 100);
     assert_eq!(
@@ -424,12 +475,15 @@ fn actual_native_growth_confirm_natural_lv2() {
     );
     let name_len = u32::from_le_bytes(summary[147..151].try_into().unwrap()) as usize;
     assert_eq!(&summary[151 + name_len..154 + name_len], &[2, 1, 2]);
+    eprintln!("NATIVE_A019_DIAG stage=confirm_summary_pass");
     let detail = decoded_actor_body(replies[3]);
     assert_eq!(
         u16::from_le_bytes(detail[26..28].try_into().unwrap()),
         row.id
     );
+    eprintln!("NATIVE_A019_DIAG stage=confirm_detail_pass");
     assert_eq!(plain_body(replies[4], 12), [0; 12]);
+    eprintln!("NATIVE_A019_DIAG stage=confirm_n1606_pass");
     let profile = dof100_domain::native_encoded_name::VerifiedNativeNameProfile::require(
         dof100_domain::native_encoded_name::VERIFIED_NATIVE_NAME_PROFILE_ID,
     )
@@ -458,6 +512,7 @@ fn actual_native_growth_confirm_natural_lv2() {
         expected_notice
     );
 
+    eprintln!("NATIVE_A019_DIAG stage=confirm_text_pass");
     let confirmed = capture(&mut sql);
     assert_eq!(confirmed.world.0, retained.world.0 + 1);
     assert!(
@@ -473,6 +528,7 @@ fn actual_native_growth_confirm_natural_lv2() {
     member["Revision"] = json!(4);
     member["AccelerationConfirmed"] = json!(true);
     assert!(expected == serde_json::from_str::<Value>(&confirmed.world.1).unwrap());
+    eprintln!("NATIVE_A019_DIAG stage=confirm_physical_pass");
     configure(&control, false);
     assert!(capture(&mut sql) == confirmed);
     exit(&mut fresh);
@@ -487,16 +543,21 @@ fn actual_native_growth_confirm_natural_lv2() {
         .status,
         200
     );
+    eprintln!("NATIVE_A019_DIAG stage=fresh_auth_pass");
     let mut reopened = Client::connect(address);
     reopened.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
     assert!(job2_ack(&reopened.exchange(1, &login), 1));
     assert!(job2_notices(&reopened.exchange(8, &[]), 2) > 0);
     assert!(capture(&mut sql) == confirmed);
+    eprintln!("NATIVE_A019_DIAG stage=fresh_closed_begin");
     welcome_select(&mut reopened, row.id, false, false, true, &mut sql);
+    eprintln!("NATIVE_A019_DIAG stage=fresh_closed_pass");
     assert!(capture(&mut sql) == confirmed);
     configure(&control, true);
     welcome_return(&mut reopened, &mut sql, &confirmed);
+    eprintln!("NATIVE_A019_DIAG stage=fresh_active_begin");
     welcome_select(&mut reopened, row.id, true, false, true, &mut sql);
+    eprintln!("NATIVE_A019_DIAG stage=fresh_active_pass");
     assert!(capture(&mut sql) == confirmed);
     configure(&control, false);
     exit(&mut reopened);
@@ -816,11 +877,13 @@ fn welcome_select(
     sql: &mut Conn,
 ) {
     let selected = client.exchange(4, &[0, 0]);
+    eprintln!("NATIVE_A019_DIAG stage=welcome_c4_returned");
     assert!(
         selected
             .iter()
             .any(|f| f[0] == 1 && op(f) == 4 && f[16] == 1)
     );
+    eprintln!("NATIVE_A019_DIAG stage=welcome_c4_pass");
     let panels: Vec<_> = selected
         .iter()
         .filter(|f| f[0] == 0 && matches!(op(f), 1589 | 2085))
@@ -864,6 +927,7 @@ fn welcome_select(
     } else {
         assert!(panels.is_empty());
     }
+    eprintln!("NATIVE_A019_DIAG stage=welcome_panels_pass");
     let feedback_positions: Vec<_> = selected
         .iter()
         .enumerate()
@@ -904,7 +968,9 @@ fn welcome_select(
         assert!(feedback_positions.is_empty());
     }
     let retained = capture(sql);
+    eprintln!("NATIVE_A019_DIAG stage=welcome_ready_begin");
     let ready = client.exchange(1715, &[0; 16]);
+    eprintln!("NATIVE_A019_DIAG stage=welcome_ready_returned");
     assert!(
         ready
             .iter()
@@ -923,6 +989,7 @@ fn welcome_select(
         && u32::from_le_bytes(f[18..22].try_into().unwrap()) == 38
         && f[22] == 1));
     assert!(capture(sql) == retained);
+    eprintln!("NATIVE_A019_DIAG stage=welcome_ready_pass");
 }
 fn welcome_return(c: &mut Client, sql: &mut Conn, final_state: &Snapshot) {
     let out = c.exchange(7, &[]);

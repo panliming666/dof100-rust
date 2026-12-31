@@ -93,3 +93,82 @@ pub(crate) fn first_free_page(
         },
     }))
 }
+
+/// Original #731 first ordinary Arad fact image only. The actual game
+/// must independently prove a current real first run, and commit its
+/// full business state and this exact page together. No enrollment or
+/// generic fact authority is provided by this comparison.
+pub(crate) fn first_arad_fact(
+    owner: &str,
+    character: u16,
+    seconds: i64,
+    prior: &Value,
+) -> Result<Option<FirstFreePagePlan>, StoreError> {
+    let Some(first) = first_free_page(owner, character, seconds, None)? else {
+        return Ok(None);
+    };
+    if prior != first.image() {
+        return Ok(None);
+    }
+    let mut state: State =
+        serde_json::from_value(prior.clone()).map_err(|_| StoreError::InvalidRecord)?;
+    if !apply(&mut state, 60, 1)? {
+        return Ok(None);
+    }
+    state.revision = state
+        .revision
+        .checked_add(1)
+        .ok_or(StoreError::InvalidRecord)?;
+    let image = serde_json::to_value(&state).map_err(|_| StoreError::InvalidRecord)?;
+    Ok(Some(FirstFreePagePlan {
+        prior: Some(prior.clone()),
+        image,
+        view: ViewPlan {
+            globals: Value::Null,
+            needs_save: true,
+            marker: ViewMarker {
+                character,
+                day: day(seconds),
+                revision: state.revision,
+            },
+            first: false,
+            state,
+        },
+    }))
+}
+
+#[cfg(test)]
+mod first_arad_fact_tests {
+    use super::*;
+    #[test]
+    fn current_exact_first_arad_fact_source_week() -> Result<(), StoreError> {
+        for offset in 0..7 {
+            let now = (20_000 + offset) * 86_400;
+            let prior =
+                first_free_page("pure_fixture", 1, now, None)?.ok_or(StoreError::InvalidRecord)?;
+            let mut expected = prior.image().clone();
+            expected["Revision"] = serde_json::json!(2);
+            let daily = expected["Daily"]
+                .as_array_mut()
+                .ok_or(StoreError::InvalidRecord)?;
+            let row = daily
+                .iter_mut()
+                .find(|r| r["Id"] == 3)
+                .ok_or(StoreError::InvalidRecord)?;
+            assert_eq!(row["Count"], 0);
+            row["Count"] = serde_json::json!(1);
+            row["Ready"] = serde_json::json!(true);
+            let plan = first_arad_fact("pure_fixture", 1, now, prior.image())?
+                .ok_or(StoreError::InvalidRecord)?;
+            assert_eq!(plan.image(), &expected);
+            assert_eq!(plan.prior(), Some(prior.image()));
+            assert!(first_arad_fact("pure_fixture", 1, now, plan.image())?.is_none());
+            assert!(first_arad_fact("pure_other", 1, now, prior.image())?.is_none());
+            assert!(first_arad_fact("pure_fixture", 1, now + 86400, prior.image())?.is_none());
+            assert_eq!(plan.packet(0)?.body.len(), 21);
+            assert_eq!(plan.packet(1)?.body.len(), 529);
+            assert_eq!(plan.packet(2)?.body.len(), 28);
+        }
+        Ok(())
+    }
+}

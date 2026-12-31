@@ -1929,7 +1929,14 @@ fn first_floor_command(
     body: &[u8],
     now: u64,
 ) -> io::Result<()> {
-    if session.arad_region != 1
+    let page_revision = if opcode == 1793 { 1 } else { 2 };
+    let source_no_gift = session.arad_region == 0
+        && battlepass_first_page_delivery::current_source_arad_page(
+            session,
+            services,
+            page_revision,
+        );
+    if (!source_no_gift && session.arad_region != 1)
         || !session.room_runtime.backpack_init_sent
         || session.entry_quest_pending
         || session.arad_refresh_at != 0
@@ -1968,9 +1975,15 @@ fn first_floor_command(
         now: (now / 1000) as i64,
         activity_file: services.activity_file.as_deref(),
     };
-    let plan = match opcode {
-        1793 => crate::adventure_day::prepare_first_floor_start(&snapshot, &scope, body),
-        1794 => crate::adventure_day::prepare_first_floor_stop(&snapshot, &scope, body),
+    let plan = match (source_no_gift, opcode) {
+        (true, 1793) => {
+            crate::adventure_day::prepare_no_gift_first_floor_fact(&snapshot, &scope, body)
+        }
+        (true, 1794) => {
+            crate::adventure_day::prepare_no_gift_first_floor_stop(&snapshot, &scope, body)
+        }
+        (false, 1793) => crate::adventure_day::prepare_first_floor_start(&snapshot, &scope, body),
+        (false, 1794) => crate::adventure_day::prepare_first_floor_stop(&snapshot, &scope, body),
         _ => return send(writer, 1, opcode, &[0, 1, 0]),
     }
     .map_err(db)?;
@@ -1982,6 +1995,15 @@ fn first_floor_command(
         .iter()
         .find(|p| p.id == row.id && p.account_id == row.account_id)
         .ok_or_else(|| db(StoreError::InvalidRecord))?;
+    if source_no_gift
+        && !battlepass_first_page_delivery::current_source_arad_page(
+            session,
+            services,
+            page_revision,
+        )
+    {
+        return send(writer, 1, opcode, &[0, 1, 0]);
+    }
     let saved = match services
         .store
         .save_ordinary3_adventure(&snapshot, physical, &plan.globals)
@@ -1992,6 +2014,17 @@ fn first_floor_command(
     };
     session.adopt_roster_snapshot(&saved.snapshot);
     session.owner_snapshot = Some(saved.snapshot);
+    if source_no_gift
+        && !battlepass_first_page_delivery::current_source_arad_page(
+            session,
+            services,
+            page_revision,
+        )
+    {
+        // Actual known durable business state remains adopted. Don't publish
+        // any new activity packets after current source ownership changes.
+        return Ok(());
+    }
     // No material, level, challenge or coin change in this scoped path.
     // Keep the existing warm owner AdventureSession cache intact.
     crate::town_title::publish(&plan.packets, |packet| {
@@ -2003,7 +2036,13 @@ fn first_floor_command(
             &packet.body,
             packet.compressed,
         )
-    })
+    })?;
+    if source_no_gift && opcode == 1793 {
+        if let Some(marker) = session.battle_pass_view.as_mut() {
+            marker.revision = 2;
+        }
+    }
+    Ok(())
 }
 
 // The C19 hero suffix is deliberately limited to one currently registered

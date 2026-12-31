@@ -151,13 +151,11 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
                 .iter()
                 .chain(&data.weekly)
                 .any(|rows| rows.len() != 6)
-            || data.missions.len() != 2
-            || data.missions.iter().any(|m| {
-                !matches!(
-                    (m.id, m.required, m.r#type, m.param),
-                    (10, 1, 13, -1) | (23, 3, 30, -1)
-                )
-            })
+            || !data
+                .missions
+                .iter()
+                .map(|m| (m.id, m.required, m.r#type, m.param))
+                .eq([(3, 1, 60, -1), (10, 1, 13, -1), (23, 3, 30, -1)])
         {
             return Err(StoreError::InvalidRecord);
         };
