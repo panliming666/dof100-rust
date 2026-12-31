@@ -86,7 +86,7 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/src/airship_first_ship_build.rs)" = 7cb37369637e0d48371699a645f2540c2bb602cc
           test "$(git rev-parse HEAD:apps/native-host/src/game_airship_first_navigation.rs)" = a8332e8694a0141950d86268701da60d07bca726
           test "$(git rev-parse HEAD:apps/native-host/src/store/airship_navigation_evidence.rs)" = ddd5a2f352f407eaff772f7b5bdfdaea9dd82f45
-          test "$(git rev-parse HEAD:apps/native-host/src/mailbox.rs)" = ea2ae7646f177f122a3f48bc18ea71dd86dc808a
+          test "$(git rev-parse HEAD:apps/native-host/src/mailbox.rs)" = 8a6f3420be97acfc26f65c6ce9ebd99933ba2dea
           test "$(git rev-parse HEAD:apps/native-host/tests/airship_first_owned_ship_tcp.rs)" = 4d02402def2b42f298ac55ca8a93cc83d62a600a
           # No source rerun, state or random site import.
           git diff --check
