@@ -12,6 +12,9 @@ use super::*;
 #[path = "airship_manual_transit.rs"]
 pub(crate) mod manual_transit;
 
+#[path = "airship_first_auto_return.rs"]
+mod auto_return;
+
 const DEPART: [i32; 2] = [2557, 13];
 const MOVE: [i32; 4] = [2557, 21, 12, 7];
 const DOCK: [i32; 5] = [2557, 16, 301, 12, 7];
@@ -193,7 +196,7 @@ fn inputs(
     Ok(Some((day, market, sites)))
 }
 
-/// Three exact source actions only, each requiring the complete preceding
+/// Exact source actions, each requiring the complete preceding
 /// same-owner canonical document from independent actual source evidence.
 /// Unknown choices and repeated legal actions return None, not a blanket
 /// refusal or new movement/route authority.
@@ -238,7 +241,9 @@ pub(crate) fn expected_navigation(
                 &[PORT, 1],
             )
         } else {
-            return Ok(None);
+            // Only the fixed source-derived pure business calculation.
+            // Existing caller admission/dispatch is unchanged.
+            return auto_return::expected_auto_route(role, saved, now, request);
         };
     if actual != &exact_document(&role.account_id, day, &sites, prior)? {
         return Ok(None);
