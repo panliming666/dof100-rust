@@ -71,6 +71,7 @@ mod growth_equip_ticket_delivery;
 mod growth_gate_denial_delivery;
 #[path = "game_growth_roster_designation.rs"]
 pub(crate) mod growth_roster_designation_delivery;
+pub(crate) use growth_roster_designation_delivery::VerifiedPriorZeroDesignation;
 #[path = "game_guild_application.rs"]
 mod guild_application_delivery;
 #[path = "game_guild_creation.rs"]

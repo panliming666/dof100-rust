@@ -1,7 +1,7 @@
 name: Original and native own paid activity transport-finally parity
 on:
   push:
-    branches: ['hold/prd-o027-own-activity-disconnect']
+    branches: ['draft/prd-o027-own-activity-disconnect']
     paths:
       - 'tools/csharp-o027-own-activity-disconnect-oracle/Program.cs'
       - 'tools/csharp-o027-own-activity-disconnect-oracle/Oracle.csproj'
