@@ -18,7 +18,6 @@ fn source_auto_quote(day: i32, now: i64) -> Result<Option<(i64, i32)>, StoreErro
     }
     Ok(Some((due, 12 - 3)))
 }
-#[cfg(test)]
 fn source_due_arrival(day: i32, now: i64, due: i64) -> Result<bool, StoreError> {
     Ok(due > 30
         && now >= due
@@ -194,13 +193,11 @@ pub(super) fn expected_auto_route(
         ack_body: ack(action, values),
     }))
 }
-#[cfg(test)]
-struct ExpectedArrival {
-    next_document: (i64, Value),
-    panel: Vec<u8>,
+pub(super) struct ExpectedArrival {
+    pub(super) next_document: (i64, Value),
+    pub(super) panel: Vec<u8>,
 }
-#[cfg(test)]
-fn expected_due_return(
+pub(super) fn expected_due_return(
     role: &CharacterRecord,
     saved: &JourneyDocument,
     now: i64,
@@ -235,8 +232,7 @@ fn expected_due_return(
         panel: panel.to_vec(),
     }))
 }
-#[cfg(test)]
-fn retained_returned_body(
+pub(super) fn retained_returned_body(
     role: &CharacterRecord,
     saved: &JourneyDocument,
     now: i64,
@@ -247,6 +243,51 @@ fn retained_returned_body(
     let (expected, panel) = image(&role.account_id, day, market, &sites, 9, None)?;
     Ok((saved.document.as_ref() == Some(&expected)).then(|| panel.to_vec()))
 }
+
+pub(super) fn exact_returned_archive(
+    row: &CharacterRecord,
+    raw: &Value,
+    normalized: &Value,
+    now: i64,
+    whole: &Value,
+) -> bool {
+    if raw != normalized
+        || row.id == 0
+        || row.account_id.is_empty()
+        || row.slot != 0
+        || row.level != 1
+        || row.job != 2
+        || row
+            .state()
+            .ok()
+            .and_then(|v| v.get("grow_type").and_then(Value::as_u64))
+            != Some(1)
+    {
+        return false;
+    }
+    let Ok(day) = service_day(now) else {
+        return false;
+    };
+    let Ok(anchor) = service_day(0) else {
+        return false;
+    };
+    let Some(market) = day.checked_sub(anchor).map(|v| v.rem_euclid(49)) else {
+        return false;
+    };
+    let Some(sites) = Sites::from_fleet(&raw["Air2557"]) else {
+        return false;
+    };
+    image(&row.account_id, day, market, &sites, 9, None)
+        .ok()
+        .is_some_and(|(expected, _)| {
+            &expected == whole
+                && expected
+                    .get("Festivals")
+                    .and_then(|v| v.get(&row.account_id))
+                    == Some(raw)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

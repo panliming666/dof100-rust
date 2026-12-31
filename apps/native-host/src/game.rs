@@ -13571,6 +13571,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         services,
                         &mut fleet,
                         packet.key.class == 1 && packet.body == [0; 16],
+                        packet.key.class == 1
+                            && packet.body == [0; 16]
+                            && heartbeat_ack == [1u8, 0, 0, 0, 0],
                     );
                     session.airship_first_fleet = fleet;
                     result?;

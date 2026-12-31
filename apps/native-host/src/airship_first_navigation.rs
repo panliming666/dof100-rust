@@ -263,6 +263,38 @@ pub(crate) fn expected_navigation(
     }))
 }
 
+/// Read-only expected arrival for the existing fixed return stage.
+pub(crate) fn expected_natural_arrival(
+    role: &CharacterRecord,
+    saved: &JourneyDocument,
+    now: i64,
+) -> Result<Option<ExpectedNavigation>, StoreError> {
+    Ok(
+        auto_return::expected_due_return(role, saved, now)?.map(|plan| ExpectedNavigation {
+            next_document: plan.next_document,
+            section_opcode: 2072,
+            section_body: plan.panel,
+            ack_body: Vec::new(),
+        }),
+    )
+}
+pub(crate) fn retained_auto_returned_body(
+    role: &CharacterRecord,
+    saved: &JourneyDocument,
+    now: i64,
+) -> Result<Option<Vec<u8>>, StoreError> {
+    auto_return::retained_returned_body(role, saved, now)
+}
+pub(crate) fn exact_returned_archive(
+    row: &CharacterRecord,
+    raw: &Value,
+    normalized: &Value,
+    now: i64,
+    whole: &Value,
+) -> bool {
+    auto_return::exact_returned_archive(row, raw, normalized, now, whole)
+}
+
 /// Pure read-only expected full N2072 after exact same-port Docked5.
 /// No fresh selection authority, persistence, rollover or new route.
 pub(crate) fn retained_docked_body(
