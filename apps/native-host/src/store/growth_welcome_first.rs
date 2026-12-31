@@ -812,4 +812,5 @@ impl KnownNaturalLv2Confirmation {
 mod acceleration9501_paid;
 pub(crate) use acceleration9501_paid::{
     Verified9501Settled, Verified9507Paid, Verified9507Settled, VerifiedAcceleration9501Entry,
+    VerifiedLevel10Claim,
 };

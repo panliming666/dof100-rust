@@ -663,6 +663,7 @@ struct Session {
     acceleration9501: Option<acceleration9501_delivery::Run9501>,
     returned9501: Option<acceleration9501_delivery::Returned9501>,
     acceleration9507: Option<acceleration9507_delivery::Run9507>,
+    returned9507: Option<acceleration9507_delivery::Returned9507>,
     growth_welcome_return_pending: Option<growth_roster_designation_delivery::ReturnedWelcome>,
     // Delivery marker from a genuinely completed staged C4, not an
     // activity entry permission. Consumed before this dispatch ends.
@@ -5853,6 +5854,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         acceleration9501: None,
         returned9501: None,
         acceleration9507: None,
+        returned9507: None,
         growth_welcome_return_pending: None,
         destiny_default_selection: None,
         journey_sample: None,
@@ -6176,6 +6178,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 session.acceleration9501 = None;
                 session.returned9501 = None;
                 session.acceleration9507 = None;
+                session.returned9507 = None;
                 session.growth_welcome_return_pending = None;
                 session.growth_roster_designation.retire();
             } else {
@@ -8100,6 +8103,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 // A144 only fixed current-own first daily source claim/refusal.
+                680 if packet.key.class == 1
+                    && session.returned9507.is_some()
+                    && acceleration9507_delivery::exact_reward_request(&packet.body) =>
+                {
+                    if !acceleration9507_delivery::try_level10_reward(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )? {
+                        send(&mut writer, 1, 680, &[0, 19, 0, 112, 1, 0, 0])?;
+                    }
+                }
                 680 if packet.key.class == 1
                     && crate::pixel_daily_side_claim::exact_request(&packet.body)
                     && {

@@ -1,8 +1,11 @@
 //! Next fixed source 9507 payment. Future child of acceleration9501_clear.
 //! Only actual private same-session returned 9501 receipt; no fresh entry.
 use super::*;
+#[path = "acceleration9507_level10_reward.rs"]
+mod level10_reward;
 #[path = "acceleration9507_role.rs"]
 mod next_role;
+pub(crate) use level10_reward::VerifiedLevel10Claim;
 
 pub(crate) struct Verified9507Paid {
     paid: OwnRead,
@@ -212,6 +215,9 @@ pub(crate) struct Verified9507Settled {
     entered_ticks: i64,
 }
 impl Verified9507Settled {
+    pub(crate) fn document(&self) -> &JourneyDocument {
+        &self.settled.document
+    }
     pub(crate) fn matches_current_row(
         &self,
         snapshot: &NativeAccountSnapshot,
