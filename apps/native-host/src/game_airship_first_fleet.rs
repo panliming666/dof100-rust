@@ -479,6 +479,11 @@ pub(super) fn publish_selection(
         // remains mandatory. Separate exact formed-only same-day read.
         drop(headers);
         drop(shared);
+        if navigation_delivery::publish_returned_readonly(
+            writer, session, services, &identity, &initial,
+        )? {
+            return Ok(());
+        }
         // A114 fresh same-day manual departure readback only. No active
         // verification, Added marker or current-session navigation proof.
         if navigation_delivery::manual_transit::publish_manual_transit_readonly(
@@ -593,6 +598,7 @@ pub(super) fn publish_ready(
     services: &Services,
     state: &mut State,
     trade_exact_ready: bool,
+    actual_auto_ready: bool,
 ) -> io::Result<()> {
     if state.active_verified.is_none() {
         return Ok(());
@@ -634,6 +640,38 @@ pub(super) fn publish_ready(
     if trade_exact_ready && let Some(pending) = state.trade_pending_sale.take() {
         state.trade_published =
             trade_delivery::confirm_actual_sale_ready(session, services, state, pending);
+    }
+    if actual_auto_ready
+        && state
+            .navigation_published
+            .as_ref()
+            .is_some_and(|p| p.due(services))
+    {
+        let Some(published) = state.navigation_published.take() else {
+            return Ok(());
+        };
+        let Some(context) = published.due_context() else {
+            return Ok(());
+        };
+        let Some(opaque) =
+            navigation_delivery::seal_due_navigation(session, services, state, published)
+        else {
+            return Ok(());
+        };
+        match services.store.commit_navigation_current(opaque) {
+            Ok(known) => {
+                state.trade_published = None;
+                state.trade_pending_sale = None;
+                state.navigation_published = navigation_delivery::publish_known_navigation(
+                    writer, session, services, state, &context, &known,
+                )?;
+                return Ok(());
+            }
+            Err(StoreError::CommitOutcomeUnknown) => {
+                return Err(db(StoreError::CommitOutcomeUnknown));
+            }
+            Err(_) => return Ok(()),
+        }
     }
     if state.active_seen {
         return Ok(());
@@ -803,7 +841,9 @@ pub(super) fn try_navigation(
     let Some(published) = state.navigation_published.take() else {
         return Ok(false);
     };
-    let context = published.context();
+    let Some(context) = published.context(request) else {
+        return Ok(false);
+    };
     let Some(opaque) =
         navigation_delivery::seal_navigation(session, services, state, published, request)
     else {

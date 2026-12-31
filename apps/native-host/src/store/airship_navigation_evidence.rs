@@ -123,13 +123,21 @@ impl NativeMysqlStore {
     ) -> Result<KnownNavigation, StoreError> {
         let prior = opaque.prior().clone();
         let now = opaque.seconds();
-        let Some(plan) = crate::airship_first_fleet::navigation::expected_navigation(
-            opaque.row(),
-            prior.document(),
-            now,
-            opaque.request(),
-        )?
-        else {
+        let plan = if opaque.arriving() {
+            crate::airship_first_fleet::navigation::expected_natural_arrival(
+                opaque.row(),
+                prior.document(),
+                now,
+            )?
+        } else {
+            crate::airship_first_fleet::navigation::expected_navigation(
+                opaque.row(),
+                prior.document(),
+                now,
+                opaque.request(),
+            )?
+        };
+        let Some(plan) = plan else {
             return Err(StoreError::RevisionConflict);
         };
         let revision = prior.document.revision;

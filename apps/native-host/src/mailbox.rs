@@ -331,7 +331,7 @@ fn prepare_mail_inner(
                     row, raw_owner, &festival, now,
                 ) && !crate::airship_first_fleet::navigation::manual_transit::exact_manual_transit_archive(
                     row, raw_owner, &festival, now,
-                ) {
+                ) && !document.is_some_and(|whole|crate::airship_first_fleet::navigation::exact_returned_archive(row,raw_owner,&festival,now,whole)) {
                     return Err(invalid());
                 }
                 support["Air2557"] = defaults["Air2557"].clone();
