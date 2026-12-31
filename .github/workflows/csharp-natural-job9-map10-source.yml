@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
           test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse HEAD:tools/csharp-natural-job9-map10-source/Program.cs)" = 585f1e201a35124085cf6fd2673a7f6652479217
+          test "$(git rev-parse HEAD:tools/csharp-natural-job9-map10-source/Program.cs)" = defec6f77e5181d54aeb2a0c25ef5c38d9890e6e
           # Actual original #823: run52976670108/job164025511703, first genuine normal map6 and reselect.
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-map6-source/Program.cs)" = a3f9193b5f2a598cfacbcf762ee41a59ae211905
           test "$(git rev-parse HEAD:.github/workflows/csharp-natural-3145-map6-source.yml)" = 68cb4547b66f194409c90c102c0dbaaca8993d1c
@@ -118,6 +118,7 @@ jobs:
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.QuestRewards.cs')" = 1da3cff4755d1e1ee5e2d3bffed0614d966e4b7d
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.SkyCastle.cs')" = d7529ff1eb4f8a75d42dade2c29e30d5da4c2587
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.TownResume.cs')" = 617b0746a8b7693665f80c432df00a7414335023
+          test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/GameServer.OculusLobby.cs')" = 852464088339a58b00feb823141ee630e0eefe3f
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/TownResume.Pvf.cs')" = dfc48682b73d62f3186c0157a6fea9c569be8334
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/TownResume.Privilege.cs')" = 7760f4274b5401c5f3d739281022382a1cecf771
           test "$(git -C .csharp-reference rev-parse 'HEAD:100CN/02-开发源码/精灵的诗歌/src/FreshRoot/Activities03/GameServer.EventCampaign.cs')" = 3193a38cdb1f5bead0a95c0bc85aad3b94ac933c

@@ -2215,7 +2215,9 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                         Need((await Step("natural18-map10-reselect-list",7,[],false)).Any(f=>f[0]==1&&Opcode(f)==7)&&Current(Capture())==null);
                         Need(Reply(await Step("natural18-map10-reselect-role",4,[0,0],false),4));
                         var retained=Capture();var retainedRole=Own(retained);var retainedActor=Actor();
-                        Need(retainedRole.Id==initial.Id&&retainedActor.Phase=="Town"&&retainedActor.Town==40&&retainedActor.Area==7&&TownResume.Read(retainedRole) is {Town:40,Area:7}&&ChainDay(DateTimeOffset.UtcNow)==chainDay);
+                        // Ordinary C4 starts the actual normal login room, while the persisted
+                        // previous public town remains available to its normal source exit.
+                        Need(retainedRole.Id==initial.Id&&retainedActor.Phase=="Town"&&retainedActor.Town==38&&retainedActor.Area==1&&retainedActor.X==450&&retainedActor.Y==234&&retainedActor.Dir==5&&retainedActor.InLoginRoom&&retainedActor.SeriaEntryTown==0&&TownResume.Read(retainedRole) is {Town:40,Area:7}&&ChainDay(DateTimeOffset.UtcNow)==chainDay);
                         ExactPhysical(final,retained);
                         return (preEntry.Level,retainedRole.Level,CharStore.GetExp(preEntry),CharStore.GetExp(retainedRole),fatigue,CharStore.GetFatigue(retainedRole),clearExp,actualRecommendedKill,actualRecommendedClear);
                     }
