@@ -1,7 +1,7 @@
 name: Native isolated next 9507 current-session clear prerequisite
 on:
   push:
-    branches: ['hold/prd-a022-next-9507-clear-native-20261231']
+    branches: ['prd-a022-next-9507-clear-native-20261231']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_acceleration9501.rs'
