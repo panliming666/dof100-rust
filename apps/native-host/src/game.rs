@@ -34,7 +34,9 @@ mod account_cargo_delivery;
 mod adventure_warm_peer;
 #[path = "game_airship_first_fleet.rs"]
 mod airship_first_fleet_delivery;
-pub(crate) use airship_first_fleet_delivery::{FormationWrite, NavigationWrite, TradeWrite};
+pub(crate) use airship_first_fleet_delivery::{
+    FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
+};
 #[path = "game_arad_conquest_no_run_refusal.rs"]
 mod arad_conquest_no_run_refusal_delivery;
 #[path = "game_assault_gift.rs"]
@@ -8162,6 +8164,21 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             &packet.body,
                         );
                         session.world_tree = tree;
+                        result?
+                    } => {}
+                // A111 exact first ordinary owner rumor only.
+                681 if packet.key.class == 1
+                    && airship_first_fleet_delivery::rumor_exact_request(&packet.body)
+                    && {
+                        let mut fleet = std::mem::take(&mut session.airship_first_fleet);
+                        let result = airship_first_fleet_delivery::try_first_rumor(
+                            &mut writer,
+                            &session,
+                            services,
+                            &mut fleet,
+                            &packet.body,
+                        );
+                        session.airship_first_fleet = fleet;
                         result?
                     } => {}
                 // A109/A110 only exact first current source item1 buy and one fresh slot0 sale.
