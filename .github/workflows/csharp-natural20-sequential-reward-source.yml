@@ -3,7 +3,7 @@ name: Original natural Lv20 ordinary sequential earned rewards source only
 # Historical source files are pinned for provenance, never built or imported.
 on:
   push:
-    branches: ['ordinary-job2-natural20-sequential-reward-source']
+    branches: ['hold/ordinary-job2-natural20-sequential-reward-source']
     paths:
       - 'tools/csharp-natural20-reward-source/Program.cs'
       - 'tools/csharp-natural20-reward-source/Oracle.csproj'
