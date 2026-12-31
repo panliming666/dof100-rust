@@ -1,7 +1,7 @@
 name: Native isolated next 9503 current-session clear prerequisite
 on:
   push:
-    branches: ['hold/prd-a022-next-9503-clear-native-20261231']
+    branches: ['feat/prd-stage-release-inputs']
     paths:
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_acceleration9502.rs'
@@ -131,7 +131,7 @@ jobs:
           test "$A022_9503_SOURCE_JOB" = 163848979190
           test "$A022_9502_ACTUAL_RUN" = 52940063257
           test "$A022_9502_ACTUAL_JOB" = 163903772420
-          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 2567a2f972197e7fb31e5b50f5e654eb35dba61d
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 158bca2199ef65f604748ba2bfd6e5fef8b3e8af
           test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502.rs)" = 1023da6d42b26198e820f38bf8152fbfa50887e7
           test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9502_returned9503.rs)" = 42c8f9a60b969444a33d29bada6d41b3849aeb09
           test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9503.rs)" = 1917df6353c19b66ec9d2934598e8ba0844d6896
@@ -139,12 +139,12 @@ jobs:
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_paid.rs)" = 65c9bd9675d94924eeaef0be10424181a56d9173
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_clear.rs)" = 029eed6e873506363956e595be6dba39bbb04aa1
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9501_paid.rs)" = 43b556b22721735c440baab18ab64a8a3a707291
-          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_first.rs)" = 0102061151dcccdba56ef028f8c0e6e90cccf277
-          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 72dfab71e136b09ca788f559524c5d030e44d1d7
+          test "$(git rev-parse HEAD:apps/native-host/src/store/growth_welcome_first.rs)" = f5c2766bceb627b5bd82af1f702ae0ee729baf6f
+          test "$(git rev-parse HEAD:apps/native-host/src/store.rs)" = 5ec7bc6132d07cc39159cffcbdeb4a157d5385c9
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_paid.rs)" = 12cc26804aa3931f61e6ec6da74efa6277a9da1f
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9503_role.rs)" = 133d7e8f52a2aba892c6b1b0e66b155e87c75133
           test "$(git rev-parse HEAD:apps/native-host/src/town_exit.rs)" = 68d7ebe96d0ad163c69a947be607b9925b25af33
-          test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs)" = 0f15073436ded4614e7a0f5c77737ec0103c6d03
+          test "$(git rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9503_clear_native.rs)" = f02624837deec8123a92a129b6f234c4df752243
           test "$(git rev-parse HEAD:apps/native-host/src/game_acceleration9507_reward.rs)" = 2f27ce8fea812feaf45377b938dfb72d4e731230
           test "$(git rev-parse HEAD:apps/native-host/src/store/acceleration9507_level10_reward.rs)" = a8c587bd4ff86da18cf03fbd00b96dedf0aef5c0
           git diff --check
@@ -271,7 +271,7 @@ jobs:
             echo 'Native actual next 9503 own clear failed (private log withheld)'
             exit 1
           fi
-          marker='NATIVE_NEXT_9503_PREREQUISITE_PASS actual_auth=3 natural_lv2=1 actual_confirmation=1 actual9501_clear_return=1 actual9507_clear_return=1 actual9502_clear_return=1 actual9503_rooms=7 actual9503_enemies=41 fixed_exp698958=1 level20=1 fourth_settlement=1 normal_return=1 fresh_not_tested=true no_a022_reward=true'
+          marker='NATIVE_NEXT_9503_PREREQUISITE_PASS actual_auth=5 natural_lv2=1 actual_confirmation=1 actual9501_clear_return=1 actual9507_clear_return=1 actual9502_clear_return=1 actual9503_rooms=7 actual9503_enemies=41 fixed_exp698958=1 level20=1 fourth_settlement=1 normal_return=1 fresh_lv20=true no_a022_reward=true'
           grep -Eq "^(test actual_native_next_9503_clear \.\.\. )?$marker$" "$native_private/native.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in [0-9]+(\.[0-9]+)?s$' "$native_private/native.log"
           echo "$marker"

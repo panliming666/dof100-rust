@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, fmt, net::SocketAddr, time::Duration};
 
 mod adventure_name;
-pub(crate) mod anton86;
 mod airship_first_fleet;
+pub(crate) mod anton86;
 pub(crate) use airship_first_fleet::formation_evidence::{
     FormationEvidence, KnownFormation, KnownNavigation, KnownRumor, KnownTrade,
 };

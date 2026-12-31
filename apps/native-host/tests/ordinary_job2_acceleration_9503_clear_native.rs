@@ -1454,6 +1454,47 @@ fn actual_native_next_9503_clear() {
     exit(&mut reopened);
     drop(reopened);
     assert!(capture(&mut sql) == settled);
+    assert_eq!(
+        auth.login(
+            &serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac})).unwrap(),
+            SystemHostClock.unix_millis().unwrap()
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let mut resumed = Client::connect(address);
+    resumed.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
+    assert!(job2_ack(&resumed.exchange(1, &login), 1));
+    assert!(job2_notices(&resumed.exchange(8, &[]), 2) > 0);
+    assert!(capture(&mut sql) == settled);
+    welcome_select(&mut resumed, row.id, false, false, true, &mut sql);
+    assert!(capture(&mut sql) == settled);
+    configure(&control, true);
+    welcome_return(&mut resumed, &mut sql, &settled);
+    welcome_select(&mut resumed, row.id, true, false, true, &mut sql);
+    assert!(capture(&mut sql) == settled);
+    assert_eq!(own_job2(&capture(&mut sql), &owner, row.id).level, 20);
+    exit(&mut resumed);
+    drop(resumed);
+    assert_eq!(
+        auth.login(
+            &serde_json::to_vec(&json!({"account":owner,"password":password,"mac":mac})).unwrap(),
+            SystemHostClock.unix_millis().unwrap()
+        )
+        .unwrap()
+        .status,
+        200
+    );
+    let mut resumed = Client::connect(address);
+    resumed.send(585, &[&[0; 8][..], mac.as_bytes()].concat());
+    assert!(job2_ack(&resumed.exchange(1, &login), 1));
+    assert!(job2_notices(&resumed.exchange(8, &[]), 2) > 0);
+    assert!(capture(&mut sql) == settled);
+    welcome_select(&mut resumed, row.id, true, false, true, &mut sql);
+    assert!(capture(&mut sql) == settled);
+    exit(&mut resumed);
+    drop(resumed);
     game.stop();
     assert!(capture(&mut sql) == settled);
     assert_eq!(
@@ -1464,7 +1505,7 @@ fn actual_native_next_9503_clear() {
         day
     );
     println!(
-        "NATIVE_NEXT_9503_PREREQUISITE_PASS actual_auth=3 natural_lv2=1 actual_confirmation=1 actual9501_clear_return=1 actual9507_clear_return=1 actual9502_clear_return=1 actual9503_rooms=7 actual9503_enemies=41 fixed_exp698958=1 level20=1 fourth_settlement=1 normal_return=1 fresh_not_tested=true no_a022_reward=true"
+        "NATIVE_NEXT_9503_PREREQUISITE_PASS actual_auth=5 natural_lv2=1 actual_confirmation=1 actual9501_clear_return=1 actual9507_clear_return=1 actual9502_clear_return=1 actual9503_rooms=7 actual9503_enemies=41 fixed_exp698958=1 level20=1 fourth_settlement=1 normal_return=1 fresh_lv20=true no_a022_reward=true"
     );
 }
 
