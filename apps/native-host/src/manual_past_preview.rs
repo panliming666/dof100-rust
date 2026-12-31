@@ -395,4 +395,127 @@ mod tests {
         assert_eq!(preview(Some(&row), true, "Town", &[0, 0, 0, 1]), &[0, 7, 0]);
         assert_eq!(preview(Some(&row), true, "Town", &[]), &[0, 7, 0]);
     }
+
+    // Runs only after the real normal Lv18 same-owner C1422 test, against
+    // its unique generated isolated schema. No source or native row is imported.
+    #[test]
+    #[ignore = "requires successful actual natural Lv18 preview on isolated database"]
+    fn actual_natural18_preview_plan_readonly() {
+        use mysql::{Conn, OptsBuilder, prelude::Queryable};
+        let required = |name| std::env::var(name).expect("missing isolated environment");
+        let temporary = |value: &str, prefix: &str, length: usize| {
+            value.strip_prefix(prefix).is_some_and(|v| {
+                v.len() == length
+                    && v.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        };
+        let database = required("NATURAL_PREFLIGHT_RUST_DATABASE");
+        let user = required("NATURAL_PREFLIGHT_SQL_USER");
+        let password = required("NATURAL_PREFLIGHT_SQL_PASSWORD");
+        let owner = required("NATURAL_PREFLIGHT_OWNER");
+        assert!(
+            database
+                .strip_prefix("dnf100_natural_rust_")
+                .is_some_and(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()))
+        );
+        assert!(
+            temporary(&user, "cn100_audit_", 12)
+                && temporary(&password, "", 48)
+                && temporary(&owner, "natural_", 8)
+        );
+        let source: Value = serde_json::from_slice(
+            &std::fs::read(required("NATURAL_PREFLIGHT_SOURCE_JSON")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            source["SourceCommit"],
+            "fd72e69992bcdf9cf46257469944832420df8a28"
+        );
+        assert_eq!(source["RustCommit"], required("RUST_COMMIT"));
+        let summary = &source["Natural18"];
+        assert_eq!(summary["ActualRounds"], 5);
+        assert_eq!(summary["ReachedNatural18"], true);
+        assert_eq!(summary["FinalLevel"], 18);
+        assert_eq!(summary["FinalExp"], 733385);
+        assert_eq!(summary["FinalFatigue"], 145);
+        let source_preview = &source["Preview"];
+        assert_eq!(source_preview["ActualPreview"], true);
+        assert_eq!(source_preview["ActualRepeat"], true);
+        assert_eq!(source_preview["ZeroWrite"], true);
+        assert_eq!(source_preview["PlanCount"], 25);
+        assert_eq!(source_preview["SkyPrerequisitesPlanned"], true);
+        let expected: Vec<u32> = source_preview["Plan"]
+            .as_array()
+            .expect("actual source plan")
+            .iter()
+            .map(|id| u32::try_from(id.as_u64().unwrap()).unwrap())
+            .collect();
+        assert!(expected.len() == 25 && expected.windows(2).all(|p| p[0] < p[1]));
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(33360)
+                .prefer_socket(false)
+                .db_name(Some(database))
+                .user(Some(user))
+                .pass(Some(password)),
+        )
+        .unwrap_or_else(|_| panic!("isolated database unavailable"));
+        sql.query_drop("START TRANSACTION READ ONLY")
+            .unwrap_or_else(|_| panic!("read-only transaction unavailable"));
+        let account_count: Option<u64> = sql
+            .query_first("SELECT COUNT(*) FROM cn100_accounts")
+            .unwrap_or_else(|_| panic!("isolated account count unavailable"));
+        let own_count: Option<u64> = sql
+            .exec_first(
+                "SELECT COUNT(*) FROM cn100_accounts WHERE account_id=?",
+                (&owner,),
+            )
+            .unwrap_or_else(|_| panic!("isolated owner count unavailable"));
+        let character_count: Option<u64> = sql
+            .query_first("SELECT COUNT(*) FROM cn100_characters")
+            .unwrap_or_else(|_| panic!("isolated character count unavailable"));
+        assert!(account_count == Some(1) && own_count == Some(1) && character_count == Some(1));
+        let rows: Vec<(u16, String)> = sql
+            .exec(
+                "SELECT character_id,snapshot_json FROM cn100_characters WHERE account_id=? ORDER BY ordinal_value,character_id",
+                (&owner,),
+            )
+            .unwrap_or_else(|_| panic!("isolated owner row unavailable"));
+        assert_eq!(rows.len(), 1);
+        let row: CharacterRecord = serde_json::from_str(&rows[0].1)
+            .unwrap_or_else(|_| panic!("invalid isolated owner row"));
+        assert!(row.account_id == owner && row.id == rows[0].0 && row.job == 9 && row.level == 18);
+        let state = row.state().expect("actual row state");
+        assert_eq!(state["exp"], summary["FinalExp"]);
+        assert_eq!(state["tutorial_finished"], true);
+        assert_eq!(state.get("grow_type").map_or(0, |v| v.as_u64().unwrap()), 0);
+        assert!(
+            state["accepted_quests"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        );
+        assert!(state["completed_quests"] == serde_json::json!([3145]));
+        let now = i64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap();
+        let normalized =
+            crate::daily_fatigue::normalize_fatigue(&state, now).expect("actual readable fatigue");
+        assert_eq!(normalized["fatigue"], summary["FinalFatigue"]);
+        let observed = plan(&row).expect("actual native read-only plan");
+        assert!(
+            observed == expected,
+            "exact native/source plan set mismatch"
+        );
+        sql.query_drop("ROLLBACK")
+            .unwrap_or_else(|_| panic!("read-only transaction close failed"));
+        println!(
+            "NATIVE_NATURAL18_PAST_PLAN_PASS plan-count=25 exact-source-set=1 read-only=1 no-task-submit=true"
+        );
+    }
 }
