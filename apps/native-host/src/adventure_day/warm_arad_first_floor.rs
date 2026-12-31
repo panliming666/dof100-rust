@@ -520,44 +520,35 @@ pub(crate) fn exact_no_gift_first_floor_image(
         || observed_seat.mercenary != 0
         || !observed_seat.other.is_empty()
     {
-        crate::game::a013_source_diagnostic("image-default-shape");
         return Ok(None);
     }
     let Some(today) = now
         .checked_add(7200)
         .and_then(|v| i32::try_from(v / 86400).ok())
     else {
-        crate::game::a013_source_diagnostic("image-day-range");
         return Ok(None);
     };
     if prior.campaign.day != today || prior.campaign.week != today / 7 {
-        crate::game::a013_source_diagnostic("image-day-mismatch");
         return Ok(None);
     }
     let catalog = AradCatalog::pinned()?;
     if !first_floor(catalog) {
-        crate::game::a013_source_diagnostic("image-floor-catalog");
         return Ok(None);
     };
     let hero = &prior.roster.heroes[0];
     if hero.id != i32::from(owner) || hero.grade != 5 || hero.job != 2 || hero.grow != 1 {
-        crate::game::a013_source_diagnostic("image-hero-shape");
         return Ok(None);
     }
     let Some(actor) = catalog.template(hero) else {
-        crate::game::a013_source_diagnostic("image-template");
         return Ok(None);
     };
     let Some(power) = exact_hero_power(catalog, hero) else {
-        crate::game::a013_source_diagnostic("image-power");
         return Ok(None);
     };
     let Some(traits) = prior.campaign.daily_attributes.get(&i32::from(REGION)) else {
-        crate::game::a013_source_diagnostic("image-traits-absent");
         return Ok(None);
     };
     if !normal_traits(traits) {
-        crate::game::a013_source_diagnostic("image-traits-shape");
         return Ok(None);
     };
     let matches = i32::try_from(
@@ -649,23 +640,14 @@ fn no_gift_business_prior(
         || !selected_current(snapshot, scope.row)?
         || !crate::skin_slot_unlock::visible_configured_events(scope.activity_file)?.contains(&2520)
     {
-        crate::game::a013_source_diagnostic("business-prior-unavailable");
         return Ok(false);
     };
     let fresh = AdventureSession::from_snapshot(snapshot, scope.row.id, scope.now)?;
-    let cache_exact = fresh.progress == scope.cache.progress
+    Ok(fresh.progress == scope.cache.progress
         && fresh.challenges == scope.cache.challenges
         && fresh.mastery_level == scope.cache.mastery_level
-        && fresh.last_mastery_experience == scope.cache.last_mastery_experience;
-    if !cache_exact {
-        crate::game::a013_source_diagnostic("business-cache-mismatch");
-        return Ok(false);
-    };
-    let exact = arad_globals(snapshot, scope.now, None)? == snapshot.globals;
-    if !exact {
-        crate::game::a013_source_diagnostic("business-normalization-mismatch");
-    }
-    Ok(exact)
+        && fresh.last_mastery_experience == scope.cache.last_mastery_experience
+        && arad_globals(snapshot, scope.now, None)? == snapshot.globals)
 }
 
 /// #731 exact current no-gift ordinary first-floor plan. Only called from the
@@ -684,7 +666,6 @@ pub fn prepare_no_gift_first_floor_fact(
     expected[4..8].copy_from_slice(&1u32.to_le_bytes());
     expected[24..28].copy_from_slice(&u32::from(scope.row.id).to_le_bytes());
     if body != expected {
-        crate::game::a013_source_diagnostic("business-fixed-shape-mismatch");
         return Ok(None);
     };
     let (data, prior) = account_state(snapshot)?;
@@ -692,27 +673,21 @@ pub fn prepare_no_gift_first_floor_fact(
         character: u32::from(scope.row.id),
         ..AradSeat::default()
     };
-    crate::game::a013_source_diagnostic("business-prior-matched");
     let Some(next) = exact_no_gift_first_floor_image(&prior, scope.row.id, &seat, scope.now)?
     else {
-        crate::game::a013_source_diagnostic("business-no-gift-image-mismatch");
         return Ok(None);
     };
-    crate::game::a013_source_diagnostic("business-no-gift-image-matched");
     let Some(book) = snapshot
         .globals
         .get("BattlePass")
         .and_then(Value::as_object)
     else {
-        crate::game::a013_source_diagnostic("business-pass-book-missing");
         return Ok(None);
     };
     if book.len() != 1 {
-        crate::game::a013_source_diagnostic("business-pass-book-shape");
         return Ok(None);
     };
     let Some(page) = book.get(&scope.row.account_id) else {
-        crate::game::a013_source_diagnostic("business-pass-own-page-missing");
         return Ok(None);
     };
     let Some(fact) = crate::growth_equip_ticket::pass::first_free_page::first_arad_fact(
@@ -722,10 +697,8 @@ pub fn prepare_no_gift_first_floor_fact(
         page,
     )?
     else {
-        crate::game::a013_source_diagnostic("business-fact-model-mismatch");
         return Ok(None);
     };
-    crate::game::a013_source_diagnostic("business-fact-model-matched");
     let mut globals = with_state(snapshot, data, &next)?;
     globals["BattlePass"][&scope.row.account_id] = fact.image().clone();
     let view = overview(snapshot, scope, &next);

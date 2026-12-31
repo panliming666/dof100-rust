@@ -3,6 +3,9 @@ on:
   push:
     branches: ['draft/prd-a013-native-arad-first-pass-fact']
     paths:
+      - 'apps/native-host/src/growth_equip_ticket/pass.rs'
+      - 'apps/native-host/resources/native-entry/growth-equip-pass-catalog.json'
+      - 'tools/csharp-growth-equip-ticket-oracle/PassCases.cs'
       - 'apps/native-host/src/game.rs'
       - 'apps/native-host/src/game_battlepass_first_page.rs'
       - 'apps/native-host/src/adventure_day.rs'
@@ -107,11 +110,14 @@ jobs:
           test "$(git rev-parse HEAD:.github/workflows/rust-a013-native-arad-no-gift-prerequisite.yml)" = 162da8d49eac892eca64025c1bfee53727f63458
           test "$(git rev-parse HEAD:apps/native-host/tests/arad_first_pass_fact_tcp.rs)" = 90785151d97fad263f4ba2d757af5ff1f2c98f52
           # Production candidate exact current-source scoped ordinary business paths.
-          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = e48cbe1940f963bfdc26f511b99473a7b9b5a2bb
-          test "$(git rev-parse HEAD:apps/native-host/src/game_battlepass_first_page.rs)" = c0dc500bcf0873c5941e42be1b2ffb1b36a58c19
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = a1957c54b579e1e032a5acc8d4784324326fe848
+          test "$(git rev-parse HEAD:apps/native-host/src/game_battlepass_first_page.rs)" = d67bb1370e397ea6ec9875e3b3c35aa3e7fb0be5
           test "$(git rev-parse HEAD:apps/native-host/src/adventure_day.rs)" = 883732e0318cbcbcabc36e6cf74a9bbf2657d729
-          test "$(git rev-parse HEAD:apps/native-host/src/adventure_day/warm_arad_first_floor.rs)" = b3d25cdbb6579b4c146679e2b228b7318c38dd0b
-          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs)" = 6bd7c6d6d64e01ad549147d193a4d5b3c6118978
+          test "$(git rev-parse HEAD:apps/native-host/src/adventure_day/warm_arad_first_floor.rs)" = 8bd6ba183564637a1bcb735d0985f7a4f4900ea1
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs)" = 7c0f633eb795018049350813539403bd07af93d8
+          test "$(git rev-parse HEAD:apps/native-host/src/growth_equip_ticket/pass.rs)" = 28019d436de21af4823a56966539b15ac018ca39
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/growth-equip-pass-catalog.json)" = cbc71c7a48ac4ff05bc6d7fc626ca06f03a16141
+          test "$(git rev-parse HEAD:tools/csharp-growth-equip-ticket-oracle/PassCases.cs)" = 1c204e9f2c51ad24a07816770007e7387dea287e
           git diff --check
       - name: Exact current native no-gift prerequisite guards and fixture preflight
         shell: bash
@@ -125,7 +131,7 @@ jobs:
             echo 'A013 locked dependencies failed (private log withheld)'
             exit 1
           fi
-          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/game.rs apps/native-host/src/game_battlepass_first_page.rs apps/native-host/src/adventure_day.rs apps/native-host/src/adventure_day/warm_arad_first_floor.rs apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs apps/native-host/tests/arad_first_pass_fact_tcp.rs >"$private/fmt.log" 2>&1; then
+          if ! rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/growth_equip_ticket/pass.rs apps/native-host/src/game.rs apps/native-host/src/game_battlepass_first_page.rs apps/native-host/src/adventure_day.rs apps/native-host/src/adventure_day/warm_arad_first_floor.rs apps/native-host/src/growth_equip_ticket/pass/first_free_page.rs apps/native-host/tests/arad_first_pass_fact_tcp.rs >"$private/fmt.log" 2>&1; then
             echo 'A013 changed-file format failed (private log withheld)'
             exit 1
           fi
@@ -134,6 +140,13 @@ jobs:
             echo 'A013 targeted strict failed (private log withheld)'
             exit 1
           fi
+          target=growth_equip_ticket::pass::first_free_page::first_arad_fact_tests::current_exact_first_arad_fact_source_week
+          if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --lib --locked --offline "$target" -- --exact >"$private/fact.log" 2>&1; then
+            echo 'A013 exact source Type60 week model failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq "test $target ... ok" "$private/fact.log"
+          grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s$' "$private/fact.log"
           target=native_arad_first_pass_fact_name_preflight
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_first_pass_fact_tcp --locked --offline "$target" -- --exact >"$private/test.log" 2>&1; then
             echo 'A013 exact fixture name failed (private log withheld)'
@@ -198,7 +211,6 @@ jobs:
           target=actual_native_own_arad_first_pass_fact_diagnostic
           if ! cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --test arad_first_pass_fact_tcp --locked --offline "$target" -- --exact --ignored --nocapture >"$private/native.log" 2>&1; then
             grep -oE 'error\[E[0-9]{4}\]|arad_first_pass_fact_tcp\.rs:[0-9]{1,5}' "$private/native.log" | sort -u | head -8 || true
-            grep -E '^(test actual_native_own_arad_first_pass_fact_diagnostic \.\.\. )?A013_DIAG:(image-default-shape|image-day-range|image-day-mismatch|image-floor-catalog|image-hero-shape|image-template|image-power|image-traits-absent|image-traits-shape|business-prior-unavailable|business-cache-mismatch|business-normalization-mismatch|business-fixed-shape-mismatch|business-prior-matched|business-no-gift-image-mismatch|business-no-gift-image-matched|business-pass-book-missing|business-pass-book-shape|business-pass-own-page-missing|business-fact-model-mismatch|business-fact-model-matched|page-present|page-unavailable|ordinary-ready|own-business-snapshot|plan-unavailable|plan-accepted|business-revision-conflict|page-publication-missing|page-current-observation-mismatch|page-revision-marker-mismatch)$' "$private/native.log" | tail -16 || true
             grep -Fx 'NATIVE_A013_FIRST_PASS_FACT_GAP actual_own_no_gift_region0=1 actual_a012_first_page=1 actual_first_floor_refused=1 whole_prior_unchanged=true' "$private/native.log" || true
             echo 'A013 actual own first pass fact diagnostic failed (private log withheld)'
             exit 1

@@ -406,7 +406,7 @@ pub(crate) fn growth_welcome_packet_account(
         || snapshot.characters.as_slice() != std::slice::from_ref(row)
         || row.id == 0
         || row.slot != 0
-        || row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(row)
         || row.job != 2
         || state.get("grow_type").and_then(Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
@@ -443,7 +443,7 @@ pub(crate) fn growth_welcome_packet_account(
         .and_then(Value::as_i64)
         .ok_or_else(invalid)?;
     if crate::growth_welcome_first::admission::expected_registration(
-        owner, row.id, registered, revision,
+        owner, row.id, row.level, registered, revision,
     )
     .as_ref()
         != Some(saved)

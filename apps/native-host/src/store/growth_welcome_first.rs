@@ -145,7 +145,7 @@ fn own_role(
         || row.slot != slot
         || row.name != name
         || row.job != 2
-        || row.level != 1
+        || !crate::growth_roster_designation::supported_designation_role(&row)
         || state.get("grow_type").and_then(serde_json::Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
@@ -285,7 +285,8 @@ impl NativeMysqlStore {
         {
             return Err(StoreError::RevisionConflict);
         }
-        let own_registration = expected_registration(owner, role, registered, revision)
+        let (account_ordinal, row, role_digest) = own_role(&mut tx, owner, role, false)?;
+        let own_registration = expected_registration(owner, role, row.level, registered, revision)
             .ok_or(StoreError::RevisionConflict)?;
         registration_matches(
             &mut tx,
@@ -294,7 +295,6 @@ impl NativeMysqlStore {
             &world_digest,
             &own_registration,
         )?;
-        let (account_ordinal, row, role_digest) = own_role(&mut tx, owner, role, false)?;
         let (document, document_digest) =
             document_read(&mut tx, owner, role, revision, registered, now)?;
         // Exact actual same-transaction RosterRead for pending first only,

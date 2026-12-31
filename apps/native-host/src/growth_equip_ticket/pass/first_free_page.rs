@@ -136,3 +136,39 @@ pub(crate) fn first_arad_fact(
         },
     }))
 }
+
+#[cfg(test)]
+mod first_arad_fact_tests {
+    use super::*;
+    #[test]
+    fn current_exact_first_arad_fact_source_week() -> Result<(), StoreError> {
+        for offset in 0..7 {
+            let now = (20_000 + offset) * 86_400;
+            let prior =
+                first_free_page("pure_fixture", 1, now, None)?.ok_or(StoreError::InvalidRecord)?;
+            let mut expected = prior.image().clone();
+            expected["Revision"] = serde_json::json!(2);
+            let daily = expected["Daily"]
+                .as_array_mut()
+                .ok_or(StoreError::InvalidRecord)?;
+            let row = daily
+                .iter_mut()
+                .find(|r| r["Id"] == 3)
+                .ok_or(StoreError::InvalidRecord)?;
+            assert_eq!(row["Count"], 0);
+            row["Count"] = serde_json::json!(1);
+            row["Ready"] = serde_json::json!(true);
+            let plan = first_arad_fact("pure_fixture", 1, now, prior.image())?
+                .ok_or(StoreError::InvalidRecord)?;
+            assert_eq!(plan.image(), &expected);
+            assert_eq!(plan.prior(), Some(prior.image()));
+            assert!(first_arad_fact("pure_fixture", 1, now, plan.image())?.is_none());
+            assert!(first_arad_fact("pure_other", 1, now, prior.image())?.is_none());
+            assert!(first_arad_fact("pure_fixture", 1, now + 86400, prior.image())?.is_none());
+            assert_eq!(plan.packet(0)?.body.len(), 21);
+            assert_eq!(plan.packet(1)?.body.len(), 529);
+            assert_eq!(plan.packet(2)?.body.len(), 28);
+        }
+        Ok(())
+    }
+}

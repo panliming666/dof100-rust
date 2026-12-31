@@ -449,21 +449,15 @@ pub(super) fn current_source_arad_page(s: &Session, v: &Services, revision: i64)
     if !matches!(revision, 1 | 2) {
         return false;
     }
-    let Some((who, p, d)) = s.battlepass_first_page.published.as_ref() else {
-        crate::game::a013_source_diagnostic("page-publication-missing");
-        return false;
-    };
-    if !current(s, v, who, p, *d, false) {
-        crate::game::a013_source_diagnostic("page-current-observation-mismatch");
-        return false;
-    }
-    let matched = s.battle_pass_view.as_ref().is_some_and(|m| {
-        Some(m.character) == s.selected.as_ref().map(|r| r.id)
-            && m.day == *d
-            && m.revision == revision
-    });
-    if !matched {
-        crate::game::a013_source_diagnostic("page-revision-marker-mismatch");
-    }
-    matched
+    s.battlepass_first_page
+        .published
+        .as_ref()
+        .is_some_and(|(who, p, d)| {
+            current(s, v, who, p, *d, false)
+                && s.battle_pass_view.as_ref().is_some_and(|m| {
+                    Some(m.character) == s.selected.as_ref().map(|r| r.id)
+                        && m.day == *d
+                        && m.revision == revision
+                })
+        })
 }
