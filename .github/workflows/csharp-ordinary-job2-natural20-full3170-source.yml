@@ -1,7 +1,7 @@
 name: Original ordinary job2 natural20 full3170 clear and hand-in source only
 on:
   push:
-    branches: ['prd-ordinary-job2-natural20-full3170-source-20261231']
+    branches: ['hold/prd-ordinary-job2-natural20-full3170-source-20261231']
     paths:
       - 'tools/csharp-natural20-full3170-source/Program.cs'
       - 'tools/csharp-natural20-full3170-source/Oracle.csproj'
