@@ -1,7 +1,7 @@
 name: Original ordinary job2 earned Lv10 reward then same-current 9502 clear source only
 on:
   push:
-    branches: ['hold/prd-ordinary-job2-reward-then-9502-source-20261231']
+    branches: ['prd-ordinary-job2-reward-then-9502-source-20261231']
     paths:
       - 'tools/csharp-ordinary-job2-reward-then-9502/Program.cs'
       - 'tools/csharp-ordinary-job2-reward-then-9502/Oracle.csproj'
