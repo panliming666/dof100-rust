@@ -114,7 +114,7 @@ jobs:
           test "$SOURCE_COMMIT" = fd72e69992bcdf9cf46257469944832420df8a28
           test "$(git -C .9502-source-proof rev-parse HEAD)" = "$A022_9502_SOURCE_HEAD"
           test "$(git -C .9502-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = efe1f602600603925385ca4a4073727261990033
-          test "$(git -C .9502-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = 9df9f2f5aa5ecbfabc92cb7cc78e8c75a8727d1e
+          test "$(git -C .9502-source-proof rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
           test "$(git -C .9502-source-proof rev-parse HEAD:.github/workflows/csharp-ordinary-job2-acceleration-third-clear-source.yml)" = 004ccbdcd88116bf4fd208ab1d94b9b20cfb7d2c
           test "$(git -C .9507-native-proof rev-parse HEAD)" = "$A022_9507_ACTUAL_HEAD"
           test "$(git -C .9507-native-proof rev-parse HEAD:apps/native-host/tests/ordinary_job2_acceleration_9507_clear_native.rs)" = 5883729d96c00f53821de3314abd31e2e2e7831d
