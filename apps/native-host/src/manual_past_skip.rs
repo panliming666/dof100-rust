@@ -871,3 +871,144 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/ordinary_job2_natural20_past_preview_native.rs"]
+mod natural20_prior_fixture;
+
+#[cfg(test)]
+mod natural20_readonly_plan_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    fn len(out: &mut Vec<u8>, value: usize) {
+        out.extend(u32::try_from(value).unwrap().to_le_bytes());
+    }
+
+    fn frame(out: &mut Vec<u8>, value: &str) {
+        len(out, value.len());
+        out.extend(value.as_bytes());
+    }
+
+    // Exact private source-delta encoding. Only changed state subtrees are
+    // encoded; no account, runtime, credentials or raw data leave the test.
+    fn value(out: &mut Vec<u8>, v: &Value) {
+        match v {
+            Value::Null => out.push(0),
+            Value::Bool(false) => out.push(1),
+            Value::Bool(true) => out.push(2),
+            Value::Number(n) => {
+                out.push(3);
+                let canonical = n
+                    .as_i64()
+                    .map(|v| v.to_string())
+                    .or_else(|| n.as_u64().map(|v| v.to_string()))
+                    .expect("source changed integer value");
+                frame(out, &canonical);
+            }
+            Value::String(s) => {
+                out.push(4);
+                frame(out, s);
+            }
+            Value::Array(a) => {
+                out.push(5);
+                len(out, a.len());
+                for item in a {
+                    value(out, item);
+                }
+            }
+            Value::Object(m) => {
+                out.push(6);
+                len(out, m.len());
+                let mut keys: Vec<_> = m.keys().collect();
+                keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+                for key in keys {
+                    frame(out, key);
+                    value(out, &m[key]);
+                }
+            }
+        }
+    }
+
+    fn optional(out: &mut Vec<u8>, v: Option<&Value>) {
+        if let Some(v) = v {
+            out.push(1);
+            value(out, v);
+        } else {
+            out.push(0);
+        }
+    }
+
+    fn delta(before: &Value, after: &Value) -> String {
+        let before = before.as_object().unwrap();
+        let after = after.as_object().unwrap();
+        let mut keys = before
+            .keys()
+            .chain(after.keys())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .filter(|k| before.get(*k) != after.get(*k))
+            .collect::<Vec<_>>();
+        keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        assert!(!keys.is_empty());
+        let mut bytes = b"CN100_PAST_DELTA_V1\0".to_vec();
+        len(&mut bytes, keys.len());
+        for key in keys {
+            frame(&mut bytes, key);
+            optional(&mut bytes, before.get(key));
+            optional(&mut bytes, after.get(key));
+        }
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    #[test]
+    #[ignore = "fixed same-round source delta and existing generated isolated natural20 fixture only"]
+    fn actual_natural20_past_plan_same_round_source_without_write() {
+        // The expected digest must come from independently completed original
+        // source in the same isolated run, never from Rust's candidate.
+        let expected = std::env::var("NATURAL20_PLAN_SOURCE_DELTA_SHA256").unwrap();
+        assert!(
+            expected.len() == 64
+                && expected
+                    .bytes()
+                    .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        );
+        natural20_prior_fixture::run_native_natural20_past_preview_with_observer(
+            |store, prior, revision, now| {
+                let fresh = store.account_snapshot(&prior.account_id).unwrap();
+                assert!(fresh.revision == revision && fresh.account.id == prior.account_id);
+                let [physical] = fresh.characters.as_slice() else {
+                    panic!("exact generated own role required");
+                };
+                assert!(physical == prior);
+                let logical =
+                    crate::selection_switch::source_selected_runtime(&fresh, physical).unwrap();
+                let before = logical.state().unwrap();
+                let actual_plan = manual_past_preview::plan(&logical).unwrap();
+                assert!(
+                    [3156, 3161, 3167, 3168, 3169]
+                        .iter()
+                        .all(|q| actual_plan.contains(q))
+                );
+                assert!(
+                    [3170, 3171, 3172, 3173]
+                        .iter()
+                        .all(|q| !actual_plan.contains(q))
+                );
+                let candidate = plan(&logical, now)
+                    .unwrap()
+                    .expect("source-compatible candidate");
+                let mut header = logical.clone();
+                header.state_json = candidate.state_json.clone();
+                assert!(header == candidate);
+                assert!(delta(&before, &candidate.state().unwrap()) == expected);
+                assert!(manual_past_preview::plan(&candidate).unwrap().is_empty());
+                assert!(plan(&candidate, now).unwrap().is_none());
+                assert!(store.account_snapshot(&prior.account_id).unwrap().revision == revision);
+            },
+        );
+        println!(
+            "NATIVE_NATURAL20_PAST_PRIVATE_PLAN_PASS source_delta_exact=true actual_fresh_owner=true candidate_repeat_empty=true whole_physical_zero=true no_task_skip_or_entry=true"
+        );
+    }
+}

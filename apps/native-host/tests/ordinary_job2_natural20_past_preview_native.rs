@@ -164,6 +164,12 @@ fn native_next_9503_clear_name_preflight() {
 #[test]
 #[ignore = "generated isolated MySQL and actual native owner TCP; targeted Actions only"]
 fn actual_native_natural20_past_preview_only() {
+    run_native_natural20_past_preview_with_observer(|_, _, _, _| {});
+}
+
+pub(crate) fn run_native_natural20_past_preview_with_observer(
+    observe: impl FnOnce(&NativeMysqlStore, &dof100_native_host::store::CharacterRecord, i64, i64),
+) {
     let env = |key| std::env::var(key).unwrap();
     assert_eq!(env("NATURAL20_PREVIEW_SOURCE_RUN"), "52924488527");
     assert_eq!(env("NATURAL20_PREVIEW_SOURCE_JOB"), "163852215720");
@@ -1514,6 +1520,13 @@ fn actual_native_natural20_past_preview_only() {
     }
     let preview = resumed.exchange(1422, &[0; 4]);
     one(&preview, 1, 1422, &[1]);
+    assert!(capture(&mut sql) == settled);
+    observe(
+        &store,
+        &prior,
+        settled.world.0,
+        (SystemHostClock.unix_millis().unwrap() / 1000) as i64,
+    );
     assert!(capture(&mut sql) == settled);
     exit(&mut resumed);
     drop(resumed);
