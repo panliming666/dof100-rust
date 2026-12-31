@@ -925,6 +925,18 @@ fn completion_slot_bits() -> Result<&'static BTreeMap<u32, i32>, StoreError> {
     .map_err(|error| *error)
 }
 
+/// Only the original persisted terminal quest IDs contribute slot bits.
+/// This projection neither adds quest IDs nor checks or creates eligibility.
+fn completion_slot_projection(before: i32, completed: &[u32]) -> Result<i32, StoreError> {
+    let mut slots = before;
+    for (&terminal, &bit) in completion_slot_bits()? {
+        if completed.contains(&terminal) {
+            slots |= bit;
+        }
+    }
+    Ok(slots)
+}
+
 /// Source ReconcileCompletionTickets: retain actual completion receipts and
 /// grant current-career floors without repeating selection-time skill refunds.
 pub fn reconcile_completion(row: &CharacterRecord) -> Result<CharacterRecord, StoreError> {
@@ -941,12 +953,7 @@ pub fn reconcile_completion(row: &CharacterRecord) -> Result<CharacterRecord, St
         .and_then(Value::as_i64)
         .and_then(|value| i32::try_from(value).ok())
         .unwrap_or(0);
-    let mut slots = before_slots;
-    for (&terminal, &bit) in completion_slot_bits()? {
-        if complete.contains(&terminal) {
-            slots |= bit;
-        }
-    }
+    let slots = completion_slot_projection(before_slots, &complete)?;
     let mut grow = state.get("grow_type").map_or(Ok(0), |value| {
         value
             .as_u64()
@@ -1202,5 +1209,40 @@ mod branch_choice_tests {
         );
         assert_eq!(balance, 1);
         assert_eq!(rank(&skills, 25), 0);
+    }
+    #[test]
+    fn original_terminal_completion_slot_projection_preserves_existing_bits() {
+        // Fixed fd72 AwakeningProfiles.SlotChains plus QuestCatalog bits:
+        // 674→649 (1), 675→650 (2), 2635→2636 (16). First steps alone
+        // do not set bits. This is detached arithmetic, not role completion.
+        assert_eq!(
+            completion_slot_bits().unwrap(),
+            &BTreeMap::from([(649, 1), (650, 2), (2636, 16)])
+        );
+        for before in [0, 4, 8, 16, 31] {
+            for mask in 0u8..8 {
+                let mut completed = vec![674, 675, 2635, 999_999];
+                for (index, terminal) in [649, 650, 2636].into_iter().enumerate() {
+                    if mask & (1 << index) != 0 {
+                        completed.extend([terminal, terminal]);
+                    }
+                }
+                let unchanged = completed.clone();
+                let expected = before
+                    | if mask & 1 != 0 { 1 } else { 0 }
+                    | if mask & 2 != 0 { 2 } else { 0 }
+                    | if mask & 4 != 0 { 16 } else { 0 };
+                assert_eq!(
+                    completion_slot_projection(before, &completed).unwrap(),
+                    expected
+                );
+                assert_eq!(completed, unchanged);
+            }
+        }
+        // A source-recorded terminal is enough for the read-only bit
+        // projection, independently of which old first-step IDs are retained.
+        assert_eq!(completion_slot_projection(8, &[649]).unwrap(), 9);
+        assert_eq!(completion_slot_projection(8, &[650]).unwrap(), 10);
+        assert_eq!(completion_slot_projection(8, &[2636]).unwrap(), 24);
     }
 }
