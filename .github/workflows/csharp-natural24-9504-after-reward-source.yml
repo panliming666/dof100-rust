@@ -1,0 +1,318 @@
+name: Original natural Lv24 9504 after actual earned tier source only
+# #787 and #750 independently passed. #808 is reviewed held source only here.
+# Historical source files are pinned for provenance, never built or imported.
+on:
+  push:
+    branches: ['prd-natural24-9504-after-reward-source']
+    paths:
+      - 'tools/csharp-natural24-9504-source/Program.cs'
+      - 'tools/csharp-natural24-9504-source/Oracle.csproj'
+      - 'tools/csharp-natural24-9504-source/Natural20RewardObservation.cs'
+      - 'tools/csharp-natural24-9504-source/Natural20SequentialTierFixture.cs'
+      - '.github/workflows/csharp-natural24-9504-after-reward-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ordinary-job2-natural24-9504-after-reward-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+  NATURAL20_SOURCE_ACTUAL_HEAD: '26921b7e3209b6b77bea703713ee897a96e9eeda'
+  NATURAL20_SOURCE_ACTUAL_RUN: '52924488527'
+  NATURAL20_SOURCE_ACTUAL_JOB: '163852215720'
+  LEVEL10_SOURCE_ACTUAL_HEAD: '39568eac067cdee7c91e50ac287a19c6a5c08eee'
+  LEVEL10_SOURCE_ACTUAL_RUN: '52894674770'
+  LEVEL10_SOURCE_ACTUAL_JOB: '163754855375'
+  COMBO_SOURCE_REVIEWED_HEAD: '3e220461805d537ad84dfaec987607aeb49f5b05'
+  PRIOR_SEQUENTIAL_SOURCE_HEAD: '8c7a090ffe19285cdc2a7e05afb98f88c6411396'
+  PRIOR_SEQUENTIAL_SOURCE_RUN: '52983761877'
+  PRIOR_SEQUENTIAL_SOURCE_JOB: '164049049745'
+jobs:
+  original-ordinary-job2-natural24-9504-after-reward-source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 26921b7e3209b6b77bea703713ee897a96e9eeda
+          path: .prior-natural20-source
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight/Program.cs
+            tools/csharp-natural-3145-preflight/Oracle.csproj
+            .github/workflows/csharp-ordinary-job2-natural20-past-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 39568eac067cdee7c91e50ac287a19c6a5c08eee
+          path: .prior-level10-reward-source
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural-3145-preflight/Program.cs
+            tools/csharp-natural-3145-preflight/Oracle.csproj
+            .github/workflows/csharp-ordinary-job2-acceleration-first-level-reward-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3e220461805d537ad84dfaec987607aeb49f5b05
+          path: .prior-combo-source-reviewed
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-ordinary-job2-reward-then-9502/Program.cs
+            tools/csharp-ordinary-job2-reward-then-9502/Oracle.csproj
+            .github/workflows/csharp-ordinary-job2-reward-then-9502-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 8c7a090ffe19285cdc2a7e05afb98f88c6411396
+          path: .prior-natural20-sequential-source
+          persist-credentials: false
+          sparse-checkout: |
+            tools/csharp-natural20-reward-source
+            .github/workflows/csharp-natural20-sequential-reward-source.yml
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.405'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          cbdf11a915b911fea922af7688554620ee3f4e8f FreshRoot.csproj
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97eeb3514cee03fd79aa9f33c5a5d394b80882dc GameServer.Tutorials.cs
+          47baf98f3f07e3ec41dd74565934833dc8449956 TutorialCatalog.cs
+          b6205aba530d0850891bea580fc3039749dbeac8 tutorial-data.json
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          1ee7c34bd017954ea3dd9687c9c6732c535151fe CharStore.Branch.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          fea931d8da70e586f8f776618250db3d06f8b32d GameServer.BladeSong.cs
+          c16cea7d1c37d7fe3bffb76bb91e519281b8614f BladeSongCatalog.cs
+          5f62b4f4e85a9f98674f1dea3673a04b67c0b84b GameServer.LevelAccelerationEntry.cs
+          dfa10338c4321071811e556dde0770307cd711a8 GameServer.LevelAcceleration.cs
+          86368bcce518e404bd8ce89440fbbbc9ef2c2d11 GrowthDungeons.cs
+          39e7f2b87c326bf19d7b9e8cdf71d8c7962cfb08 ModCatalog.cs
+          6529bc5b77aa19c3635e92aca2d4919cf9ca2553 CharStore.BladeSong.cs
+          4528ad477bb7edd9ffa98b14b15e92a080b56ea6 CharStore.LevelAcceleration.cs
+          efb6a9e7a4905d02c524900d2fb692b9898f711e LevelAcceleration.cs
+          f2298d6f79d1529cca0a52bb0e783793a10da398 level-acceleration.json
+          d499f43c000c5d13c95f9083f28553d12b333321 Packets.ExtendedRooms.cs
+          0e42064d8b7349d5b8e5cec0f8483f8affde24ca GameServer.OculusFlow.cs
+          e01c7165f7f24d1c8dfa713afa3998e18251dc4c GameServer.SirocoQuestChain.cs
+          6a921ba2073f5722c22d8f0a3ced92690570f60c GameServer.DevilRecovery.cs
+          6ae7372a499e1cdfc1ee4743d820056e90069013 GameServer.GrowthDungeons.cs
+          bb215d4312dc200ea085a297b8b776c6db9f6d40 GameServer.GriefTower.cs
+          617b0746a8b7693665f80c432df00a7414335023 GameServer.TownResume.cs
+          a5b1a438c6b522631cdb4fa28a5f3b80df6bd6bc CharStore.DailyFatigue.cs
+          ff96c5f6fca763899d105ca866fca58d076339a0 CharStore.Gifts.cs
+          07737758528153a7fcec28416b4c7eb9794d65fe GmPanelRates.cs
+          1ddfe91ae1e0dab3b6eb15e67b62501fc9f8828b BladeSongDungeons.cs
+          118321e3da55402c7cbf10a419cae9db6460ea29 AdventureChallenges.cs
+          f78e8c2eacd7e884808f3bdbf6a767449da03c70 AdventureChallenges.Pvf.cs
+          9cd6a6fe9b9b1c49e5c59b0ce2f716484ef46532 CharStore.CombatWear.cs
+          77781893b47a4cb03326a7617c54a620544c37ea CharStore.Growth.cs
+          ed772037e0d71df76f68483c576096b0c4b3df98 initial-job-skills.json
+          88fc139f4d90a08f2ab40cfacc92f8d06305a315 all-job-skills.json
+          7c0fa2490c3081eef0f38a444101d72245389623 SkillCatalog.cs
+          c549c49ddbc68c06fdc905953d8adb1fa7138c8a AwakeningProfiles.cs
+          2a27044d3a4052caf2a779ac3ae98c149afa40a5 awakening-profiles.json
+          fffdba6d8f36be8f398bf6949a42aef6f02ba9e9 ExpertJobs.cs
+          b4010bf04b8504c1b48d293338c4301d994e0f22 PetProgress.cs
+          86bc5317593c081ce3f77badf4e37f8ecf48e7e0 GameServer.DungeonRewards.cs
+          ae5bfe602bfcf06d98d8e6beab0540e39ad3246e GameServer.ModCoins.cs
+          53ab47e9b68cce8da1bcd9bffc0e761a9cb97fe1 GameServer.FestivalPass.cs
+          c42ca9aac98eda36959d472df3f41f56c43da3d8 CharStore.ChallengeEvents.cs
+          d8ad9b7c91c071ac836a01a74bca874e91376582 AdventureRecommended.cs
+          a4f9e9fb9a5b7cbb915c4fdbb1a63e7b58c7a75f GameServer.AssaultGift.cs
+          bb468732a344dc0c3e0fb73296754366d638ccca GameServer.JoannPotions.cs
+          4024a3fc3808edfa1abcb1c648d6ee27f21a2076 CharStore.GmPanelRole.cs
+          4126c2d00bff033e5ade5faf8e3e3d20d84d6b98 GameServer.FestivalWeek.cs
+          79f0f9459fcd32aa157a1eb94c78d3702bb3981d GameServer.ElfTree.cs
+          9aa0cd64e6d8e45996e2de05c7a6b3861091cbb3 GameServer.PastQuests.cs
+          aad3a1ccd596bdaef3f3d69bd15279e645eb9c7e PastQuests.cs
+          622432cf0a97ad399bd2f1d886b05739189b0034 past-quests.json
+          87065e5867906eb12d6e4a7b93bafabe7e0fb6f0 LevelStory.Pvf.cs
+          74291da6512baf9be7bfac9447f6a397a1b5280f QuestCatalog.cs
+          f83c616e58d5e4420dc99a570ab70f9826e0999b quest-catalog.json
+          1d730f8bf5ca2879e2069c15e69ad8b34e86fbfe EpicQuests.cs
+          dfc48682b73d62f3186c0157a6fea9c569be8334 TownResume.Pvf.cs
+          3622299800f9aea4bd51e8ac6af9b2dd13c10d5d BladeSongRestrictions.cs
+          7715ab19c48b2afd09674552670b3743920fe76e GameServer.Mailbox.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          b37a3cf3d66c6dd4010b708a6ddad915bc7b5031 Activities03/GameServer.RewardMail03.cs
+          7c8e056044c829f179b2fa74b38e94bf3eb30a2c GameServer.GrowthReceipts.cs
+          befa521ac9e30acc84d1f85a7afe8757e95ef81a GrowthNamesCN.Pvf.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          8b9f14c760071eb4d800fabec222926ff185456d JadeInventory.cs
+          BLOBS
+          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Program.cs)" = faac1acdc1011b44d3a6daa7c192e86804d85b03
+          test "$PRIOR_SEQUENTIAL_SOURCE_HEAD" = 8c7a090ffe19285cdc2a7e05afb98f88c6411396
+          test "$PRIOR_SEQUENTIAL_SOURCE_RUN" = 52983761877
+          test "$PRIOR_SEQUENTIAL_SOURCE_JOB" = 164049049745
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD)" = "$PRIOR_SEQUENTIAL_SOURCE_HEAD"
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD:tools/csharp-natural20-reward-source/Program.cs)" = 5dc768b2187a88f8339d4687fa55037cc76f22e9
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD:tools/csharp-natural20-reward-source/Oracle.csproj)" = 236bdf12b2d3173e52f9955a93e8e08e3693346b
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD:tools/csharp-natural20-reward-source/Natural20RewardObservation.cs)" = f83be042b414588acb497e558fb0e4a424ca445c
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD:tools/csharp-natural20-reward-source/Natural20SequentialTierFixture.cs)" = c1d3fbe09493fde2b2c86936b3d275ce2784dc20
+          test "$(git -C .prior-natural20-sequential-source rev-parse HEAD:.github/workflows/csharp-natural20-sequential-reward-source.yml)" = ac7c52729359cbfe5def9334cc72772511ead445
+          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Oracle.csproj)" = 236bdf12b2d3173e52f9955a93e8e08e3693346b
+          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Natural20RewardObservation.cs)" = f83be042b414588acb497e558fb0e4a424ca445c
+          test "$(git rev-parse HEAD:tools/csharp-natural24-9504-source/Natural20SequentialTierFixture.cs)" = c1d3fbe09493fde2b2c86936b3d275ce2784dc20
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled10100Story.cs)" = 631e22d2957197859d82bc449345c6de70c909a4
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Observation.cs)" = adf4bdd75d93974d0ff021b2ef0879dce714a0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3147Story.cs)" = 540cdeba7d52e4c6dd62ae5092deacf88dc52043
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Observation.cs)" = b560754569acebd79c0c461b54c4a7cfbcc442eb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3148Story.cs)" = d06dcd1e0405c156539228e220adec2a2dcd36ad
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Observation.cs)" = c5e41d20591778318380ca0ec5b288012a9d8104
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Controlled3149Story.cs)" = 89882a308daba9ada5db0a7dbaaa94caec36fe32
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/ControlledNameDecoration.cs)" = 0d1507f312170d1b20da1d5cb05297688c9d8deb
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3145HandIn.cs)" = 3cbcbf1e236631ae86dba82475c43b74ed3a6ca9
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural3146SceneEntry.cs)" = e413a02157f95e2bda8a0781189508a345b9ce90
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/Natural4873HandIn.cs)" = c474894ae9651cc4fd92d4c9174712062146930e
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-preflight/PrivateQuestIsolation.cs)" = 2bf66d18ebb732f55f92053ef1d12d6f997c2db4
+          test "$(git rev-parse HEAD:tools/csharp-main-bag-move-oracle/OrdinaryWearFixture.cs)" = 227716adf920b07a99b5cc2d72dd058eb5d2f0fa
+          test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat/Natural3145EarnedCoat.cs)" = 56a0dad32be82a08ba750b8d4cac9f9273201639
+          test "$NATURAL20_SOURCE_ACTUAL_HEAD" = 26921b7e3209b6b77bea703713ee897a96e9eeda
+          test "$NATURAL20_SOURCE_ACTUAL_RUN" = 52924488527
+          test "$NATURAL20_SOURCE_ACTUAL_JOB" = 163852215720
+          test "$(git -C .prior-natural20-source rev-parse HEAD)" = "$NATURAL20_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .prior-natural20-source rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 1b317959111b70b6dd5a64fb034fee802defc5a1
+          test "$(git -C .prior-natural20-source rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .prior-natural20-source rev-parse HEAD:.github/workflows/csharp-ordinary-job2-natural20-past-source.yml)" = 58467d070515c9a32152c8cfcf0cf424dcb8ceb6
+          test "$LEVEL10_SOURCE_ACTUAL_HEAD" = 39568eac067cdee7c91e50ac287a19c6a5c08eee
+          test "$LEVEL10_SOURCE_ACTUAL_RUN" = 52894674770
+          test "$LEVEL10_SOURCE_ACTUAL_JOB" = 163754855375
+          test "$(git -C .prior-level10-reward-source rev-parse HEAD)" = "$LEVEL10_SOURCE_ACTUAL_HEAD"
+          test "$(git -C .prior-level10-reward-source rev-parse HEAD:tools/csharp-natural-3145-preflight/Program.cs)" = 5950e08c0b2657395322ec888967f6c324016375
+          test "$(git -C .prior-level10-reward-source rev-parse HEAD:tools/csharp-natural-3145-preflight/Oracle.csproj)" = d956e43ccb3fcd0c4e5fd1864bf4b8d185084aa0
+          test "$(git -C .prior-level10-reward-source rev-parse HEAD:.github/workflows/csharp-ordinary-job2-acceleration-first-level-reward-source.yml)" = 53c8e66696f6506205900c9b7e899da966b2df63
+          test "$COMBO_SOURCE_REVIEWED_HEAD" = 3e220461805d537ad84dfaec987607aeb49f5b05
+          test "$(git -C .prior-combo-source-reviewed rev-parse HEAD)" = "$COMBO_SOURCE_REVIEWED_HEAD"
+          test "$(git -C .prior-combo-source-reviewed rev-parse HEAD:tools/csharp-ordinary-job2-reward-then-9502/Program.cs)" = 040546eef582f399da9e4d75e4a1e43e0e3d6f17
+          test "$(git -C .prior-combo-source-reviewed rev-parse HEAD:tools/csharp-ordinary-job2-reward-then-9502/Oracle.csproj)" = ab87d9aae420d70d95508f28a856091c3e3a495b
+          test "$(git -C .prior-combo-source-reviewed rev-parse HEAD:.github/workflows/csharp-ordinary-job2-reward-then-9502-source.yml)" = 5c6692cc39321947dc70fb46d56ba2a31978aa4d
+          git diff --check
+      - name: Full build and actual original ordinary job2 natural Lv24 9504 only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="ordinary-job2-natural20-sequential-reward-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$RUNNER_TEMP" == /* && -d "$RUNNER_TEMP" && ! -L "$RUNNER_TEMP" && "$(realpath -- "$RUNNER_TEMP")" == "$RUNNER_TEMP" ]]
+          private_dir="$(mktemp -d "$RUNNER_TEMP/job2-natural20-sequential-reward-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$?
+            trap - EXIT
+            set +e
+            local found observed
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -z "$found" ]]; then
+              [[ -z "$cid" ]] || status=1
+            elif [[ "$found" =~ ^[0-9a-f]{64}$ && ( -z "$cid" || "$found" == "$cid" ) ]] &&
+                 observed="$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" &&
+                 [[ "$observed" == "$found /$label $label" ]]; then
+              docker rm -fv "$found" >/dev/null 2>&1 || status=1
+            else
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          if ! dotnet build tools/csharp-natural24-9504-source/Oracle.csproj -c Release -m:1 -p:UseSharedCompilation=false "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" > "$private_dir/build.log" 2>&1; then
+            grep -oE 'error (CS|MSB|NETSDK)[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/build.log" | sort -u | tail -n 8 || true
+            echo 'Original ordinary job2 natural Lv20 sequential earned rewards full build failed (private log withheld)'
+            exit 1
+          fi
+          echo 'CSHARP_NATURAL24_9504_AFTER_REWARD_BUILD_PASS'
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="cn100_audit_$(openssl rand -hex 6)"
+          game_owner="natural_$(openssl rand -hex 4)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_natural_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export NATURAL_PREFLIGHT_SQL_USER="$db_user" NATURAL_PREFLIGHT_SQL_PASSWORD="$password"
+          export NATURAL_PREFLIGHT_OWNER="$game_owner" NATURAL_PREFLIGHT_LOGIN_SECRET="$game_password" NATURAL_PREFLIGHT_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$source_db" --batch --skip-column-names -e 'SELECT 1' >/dev/null 2>&1
+          if ! dotnet run --no-build --no-restore -c Release --project tools/csharp-natural24-9504-source/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir/source-summary.json" --ordinary-job2-natural24-9504-after-reward-source > "$private_dir/source.log" 2>&1; then
+            grep -Ex 'CSHARP_NATURAL24_9504_AFTER_REWARD_FAIL phase=[a-z0-9-]{1,80}' "$private_dir/source.log" | tail -1 || true
+            echo 'Original ordinary natural Lv24 9504 after actual prior rewards failed (private log withheld)'
+            exit 1
+          fi
+          marker='CSHARP_NATURAL24_9504_AFTER_REWARD_PASS natural20=1 existing10and20=1 fresh_before9504=1 actual9504_rooms=7 actual9504_enemies=47 fixed_exp1501184=1 level24=1 fresh_retained=1 no_new_tier_claim=true no_attachment_claim=true'
+          grep -Fxq "$marker" "$private_dir/source.log"
+          python3 - "$private_dir/source-summary.json" <<'PY_CHECK'
+          import json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as f:
+              v=json.load(f)
+          assert set(v)=={"SourceCommit","RustCommit","Level","ActualNatural20","ExistingSequential10And20","ActualFreshBefore9504","Actual9504Rooms","Actual9504Enemies","FixedExp","FreshRetained","NoNewTierClaim","NoAttachmentClaim"}
+          assert v["SourceCommit"]==os.environ["SOURCE_COMMIT"] and v["RustCommit"]==os.environ["RUST_COMMIT"]
+          assert v["Level"]==24 and v["Actual9504Rooms"]==7 and v["Actual9504Enemies"]==47 and v["FixedExp"]==1501184
+          for k in ("ActualNatural20","ExistingSequential10And20","ActualFreshBefore9504","FreshRetained","NoNewTierClaim","NoAttachmentClaim"):
+              assert v[k] is True
+          PY_CHECK
+          echo "$marker"
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="ordinary-job2-natural20-sequential-reward-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'phase=database-cleanup pass=0 fail=1'
+            exit 1
+          fi
