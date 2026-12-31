@@ -82,7 +82,7 @@ jobs:
           check_blob dd111d9db0e9a1fe90b3ee91c46726377c9b8b6a apps/native-host/src/story3146_combat.rs native-combat
           check_blob ba44f342f6c03539e0f67a6e9efd1241964bc40a apps/native-host/src/story3146_map_step.rs native-map-completion
           check_blob 82252d3e9a9856545e44053bafdf87590ad30eae apps/native-host/src/ordinary3_session.rs native-session
-          check_blob 534a55e942ff76d5e01b932b8e614507b54dd89d apps/native-host/tests/natural_3146_map_step.rs native-map-step
+          check_blob 1abc6e3f11278821818352d8ee54e0a74a3b8f3f apps/native-host/tests/natural_3146_map_step.rs native-map-step
           temp_root="$(realpath -e -- "$RUNNER_TEMP")" || fail temp-root
           private="$(mktemp -d -- "$temp_root/natural-map-step-build.XXXXXXXX")" || fail temp-create
           readonly private
@@ -184,7 +184,7 @@ jobs:
           phase=native-normal-map-step
           rust_status=0
           cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --test natural_3146_map_step actual_source_natural_3146_map_step -- --ignored --exact --nocapture --test-threads=1 >"$evidence/native.log" 2>&1 || rust_status=$?
-          grep -Ex 'NATURAL_3145_PREFLIGHT_PHASE [a-z0-9-]{1,80}|NATURAL_3145_(PREFLIGHT|STORY|HAND_IN)_CASE [a-z0-9-]{1,80}|NATURAL_3146_ENTRY_CASE [a-z0-9-]{1,80}|NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1|NATIVE_NATURAL_3146_MAP_STEP_PASS rooms=5 enemies=34 map_step=1 clear=1 duplicates_zero=2 no_parent_complete=true no_settlement_publish=true|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 16 || true
+          grep -Ex 'NATURAL_3146_MAP_DIAG stage=(prefix-begin|prefix-pass|summary-pass|source-cases|terminal-counts)( expected-count=-?[0-9]{1,8} actual-count=-?[0-9]{1,8})?|NATURAL_3146_MAP_DIAG case=[0-9]{1,2}( kind=(kill|repeat|door|load))? stage=(begin|before-projection|signals|map-view|after-projection|archive-assets|wear-view|commit-delta|global-change|terminal-order|zero-write|case-pass)( expected-count=-?[0-9]{1,8} actual-count=-?[0-9]{1,8})?|NATURAL_3146_MAP_DIAG_PANIC file=(map-step|toby|entry|hand-in|story|precondition|ground-helper|isolation-helper|other|unknown) line=[0-9]{1,6}|NATURAL_3145_PREFLIGHT_PHASE [a-z0-9-]{1,80}|NATURAL_3145_(PREFLIGHT|STORY|HAND_IN)_CASE [a-z0-9-]{1,80}|NATURAL_3146_ENTRY_CASE [a-z0-9-]{1,80}|NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1|NATIVE_NATURAL_3146_MAP_STEP_PASS rooms=5 enemies=34 map_step=1 clear=1 duplicates_zero=2 no_parent_complete=true no_settlement_publish=true|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$evidence/native.log" | tail -n 16 || true
           test "$rust_status" = 0
           grep -qxF 'NATIVE_NATURAL_3146_ENTRY_PASS cases=10 handin=1 duplicate=1 reselect=1 accepted=1 entered=1 loaded=1 door-rejected=1 first-step-pending=1 parent-pending=1' "$evidence/native.log"
           grep -qxF 'NATIVE_NATURAL_3146_MAP_STEP_PASS rooms=5 enemies=34 map_step=1 clear=1 duplicates_zero=2 no_parent_complete=true no_settlement_publish=true' "$evidence/native.log"
