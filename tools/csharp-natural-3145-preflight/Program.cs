@@ -44,7 +44,8 @@ bool controlled3150FirstReturn=controlled3150Adjacent||args.Length==2&&args[1]==
 bool controlled3150Cleanup=controlled3150FirstReturn||args.Length==2&&args[1]=="--controlled-3150-entry-cleanup";
 bool controlled3150Directory=controlled3150Cleanup||args.Length==2&&args[1]=="--controlled-3150-entry-directory";
 bool controlled3150=controlled3150Directory||args.Length==2&&args[1]=="--controlled-3150-entry-source";
-bool tobyParentCompare=args.Length==2&&args[1]=="--story-toby-parent-compare";
+bool natural3147First=args.Length==2&&args[1]=="--story-toby-natural3147-first-compare";
+bool tobyParentCompare=natural3147First||args.Length==2&&args[1]=="--story-toby-parent-compare";
 bool tobyMapCompare=tobyParentCompare||args.Length==2&&args[1]=="--story-toby-map-step-compare";
 bool tobyCompare=tobyMapCompare||args.Length==2&&args[1]=="--story-toby-compare";
 bool privateQuestCompare=args.Length==2&&args[1]=="--private-quest-isolation-compare";
@@ -1621,10 +1622,38 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
                                 if(!parent.ReachedNextLevel){
                                     Need(cases.Count-parentStart==5&&parent.NextAccepted==0&&parent.Reselect==0&&parent.DuplicatesZero==2);
                                     File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,Parent=parent}));
-                                    Console.WriteLine("CSHARP_NATURAL_3146_PARENT_OBSERVED settled=1 card=1 handin=1 reached-next=0 no_next_entry=true");
+                                    Console.WriteLine(natural3147First?"CSHARP_NATURAL_3147_FIRST_OBSERVED reason=parent-threshold no_entry=true":"CSHARP_NATURAL_3146_PARENT_OBSERVED settled=1 card=1 handin=1 reached-next=0 no_next_entry=true");
                                     return;
                                 }
                                 Need(cases.Count-parentStart==9&&parent.NextAccepted==1&&parent.Reselect==1&&parent.DuplicatesZero==3);
+                                if(natural3147First){
+                                    int first3147Start=cases.Count;
+                                    var first3147=await Natural3147FirstVisit.ContinueAsync(
+                                        game,Capture,Role,Current,Step,Area,label=>phase=label);
+                                    if(!first3147.Qualified){
+                                        Need(cases.Count==first3147Start&&first3147.Entered==0&&first3147.Loaded==0);
+                                        File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,First3147=first3147}));
+                                        Console.WriteLine("CSHARP_NATURAL_3147_FIRST_OBSERVED reason=ordinary-prereq no_entry=true");
+                                        return;
+                                    }
+                                    Need(cases.Count-first3147Start==3+first3147.GateMove&&first3147.Selector==1&&first3147.Entered==1&&first3147.Loaded==1&&first3147.NoCombat&&first3147.NoSettlement&&first3147.FatigueAfter==first3147.FatigueBefore-1);
+                                File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
+                                    SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
+                                    InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
+                                    StoryCases=cases.Skip(46).Take(handInStart-46),StoryReadiness=storyReadiness,StoryReturnLocation=storyReturnLocation,
+                                    Rooms=normalRooms.Length,Kills=storyKills,Clear=storyClears,Ready=storyReady,Settled=1,Card=1,Reselect=1,
+                                    ClearExperience=clearExp,NaturalDropsObserved=dropCount,NaturalWearChanges=wearCount,WearLimits=CharStore.GetEquipment(selected)
+                                        .Where(e=>e.ItemId is >0 and <=int.MaxValue)
+                                        .Select(e=>new{Part=e.EquipSlot,Item=e.ItemId,Max=RepairCatalog.MaxDurability((int)e.ItemId)}),
+                                    HandIn=handIn,HandInCaseCount=14,HandInCases=cases.Skip(handInStart).Take(14),HandInFacts=handInFacts,
+                                    MeetingHandIn=meeting,MeetingCaseCount=4,SceneEntry=scene,SceneCaseCount=6,
+                                    NextEntryCases=cases.Skip(meetingStart).Take(10),NextEntryFacts=nextEntryFacts,ArchivePreserved=true,
+                                    Toby=toby,TobyCases=cases.Skip(tobyStart).Take(4),MapStep=mapStep,MapStepCases=cases.Skip(mapStart).Take(44),
+                                    Parent=parent,ParentCases=cases.Skip(parentStart).Take(9),First3147=first3147,First3147Cases=cases.Skip(first3147Start)
+                                }));
+                                    Console.WriteLine("CSHARP_NATURAL_3147_FIRST_PASS genuine_parent=1 ordinary_entry=1 first_load=1 fatigue_paid=1 no_combat=true no_settlement=true");
+                                    return;
+                                }
                                 File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{
                                     SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),InitialAccounts=initial.Accounts.Length,
                                     InitialCharacters=initial.Characters.Length,Cases=cases.Take(46),Final=preconditionFinal,TutorialWear=tutorialWear,
@@ -1761,7 +1790,7 @@ if(!accelerationNext)Configure(false);await Exit(retainedPeer);Same(terminalPhys
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((tobyParentCompare?"CSHARP_NATURAL_3146_PARENT_FAIL phase=":tobyMapCompare?"CSHARP_NATURAL_3146_MAP_STEP_FAIL phase=":tobyCompare?"CSHARP_NATURAL_TOBY_FAIL phase=":natural20Story3170?"CSHARP_ORDINARY_JOB2_NATURAL20_STORY3170_FAIL phase=":natural20Map10?"CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_FAIL phase=":natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((natural3147First?"CSHARP_NATURAL_3147_FIRST_FAIL phase=":tobyParentCompare?"CSHARP_NATURAL_3146_PARENT_FAIL phase=":tobyMapCompare?"CSHARP_NATURAL_3146_MAP_STEP_FAIL phase=":tobyCompare?"CSHARP_NATURAL_TOBY_FAIL phase=":natural20Story3170?"CSHARP_ORDINARY_JOB2_NATURAL20_STORY3170_FAIL phase=":natural20Map10?"CSHARP_ORDINARY_JOB2_NATURAL20_MAP10_FAIL phase=":natural20Past?"CSHARP_ORDINARY_JOB2_NATURAL20_PAST_FAIL phase=":accelerationFourth?"CSHARP_ORDINARY_JOB2_ACCELERATION_FOURTH_CLEAR_FAIL phase=":accelerationThird?"CSHARP_ORDINARY_JOB2_ACCELERATION_THIRD_CLEAR_FAIL phase=":accelerationLevelReward?"CSHARP_A022_NATURAL_LEVEL10_REWARD_FAIL phase=":accelerationNext?"CSHARP_ORDINARY_JOB2_ACCELERATION_NEXT_CLEAR_FAIL phase=":accelerationClear?"CSHARP_ORDINARY_JOB2_ACCELERATION_CLEAR_FAIL phase=":accelerationEntry?"CSHARP_ORDINARY_JOB2_ACCELERATION_ENTRY_FAIL phase=":accelerationConfirm?"CSHARP_ORDINARY_JOB2_ACCELERATION_CONFIRM_FAIL phase=":journeyGold?"CSHARP_A008_NATURAL_JOURNEY_GOLD_FAIL phase=":ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
