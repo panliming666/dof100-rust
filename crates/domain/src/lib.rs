@@ -299,6 +299,7 @@ pub mod native_quest_object;
 pub mod native_quest_steps;
 pub mod native_shared_materials;
 pub mod native_story_elevator_observation;
+pub mod native_story_elevator_order;
 
 pub mod native_collection_quests;
 
@@ -479,6 +480,7 @@ pub mod native_job0_free_skill_metadata;
 pub mod native_weapon_grade_mid_id;
 
 pub mod native_lost_land_route_metadata;
+pub mod native_grief_tower_floor_display;
 
 pub mod native_job8_free_skill_metadata;
 pub mod native_palace_214_route_metadata;
@@ -630,5 +632,6 @@ pub mod native_joann_potion_range_metadata;
 
 pub mod native_modeled_worn_equipment_subtotal;
 pub mod native_blade_song_level_reward_observation;
+pub mod native_blade_song_shop_source_catalog;
 
 pub mod native_worn_fame_source_lookup;

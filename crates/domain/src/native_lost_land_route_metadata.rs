@@ -278,3 +278,57 @@ pub const fn observed_elapsed_display(elapsed_ms: i64) -> Option<ObservedElapsed
         remaining_minutes: (30 - elapsed_ms / 60_000) as u8,
     })
 }
+
+/// Read-only display markers from the same already observed source run.
+/// Absence is not the source's initial zero marker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedNoticeHistory {
+    pub period: u8,
+    pub warning: u8,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ObservedLandNotice {
+    Period(ObservedElapsedDisplay),
+    MinuteWarning(u8),
+}
+
+/// Prospective display comparison only: no clock, runtime, send or expiry
+/// decision. Source order is period first, warning second, skipping None.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ObservedNoticeDelta {
+    pub notices: [Option<ObservedLandNotice>; 2],
+    pub observed_next: ObservedNoticeHistory,
+}
+
+/// Source fd72 LandClock display branch, after its independent run checks.
+/// An absent or inconsistent same-run observation is not a display
+/// candidate. Do not infer initial state, skipped warnings, or eligibility.
+pub fn observed_notice_delta(
+    elapsed_ms: i64,
+    previous: Option<ObservedNoticeHistory>,
+) -> Option<ObservedNoticeDelta> {
+    let previous = previous?;
+    let current = observed_elapsed_display(elapsed_ms)?;
+    if previous.period > current.source_period
+        || !matches!(previous.warning, 0 | 1 | 5)
+        || (previous.warning != 0 && current.remaining_minutes > previous.warning)
+    {
+        return None;
+    }
+    let period_notice =
+        (current.source_period != previous.period).then_some(ObservedLandNotice::Period(current));
+    let minute_warning = matches!(current.remaining_minutes, 1 | 5)
+        .then_some(current.remaining_minutes)
+        .filter(|&minute| minute != previous.warning);
+    Some(ObservedNoticeDelta {
+        notices: [
+            period_notice,
+            minute_warning.map(ObservedLandNotice::MinuteWarning),
+        ],
+        observed_next: ObservedNoticeHistory {
+            period: current.source_period,
+            warning: minute_warning.unwrap_or(previous.warning),
+        },
+    })
+}
