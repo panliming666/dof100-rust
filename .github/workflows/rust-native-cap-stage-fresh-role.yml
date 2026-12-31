@@ -1,7 +1,7 @@
 name: Native isolated CAP initial role and realm consistency
 on:
   push:
-    branches: ['cap-stage-fresh-role-native']
+    branches: ['hold/cap-stage-fresh-role-native']
     paths:
       - 'apps/native-host/src/store.rs'
       - 'apps/native-host/src/main.rs'
