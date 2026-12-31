@@ -1,0 +1,62 @@
+name: Native Sky Castle base clear source content
+
+on:
+  push:
+    branches: ['hold/prd-sky-castle-base-clear-content-20261231']
+    paths:
+      - 'apps/native-host/src/ordinary3_settlement.rs'
+      - 'apps/native-host/resources/native-entry/sky-castle-base10-clear.json'
+      - 'tools/csharp-sky-castle-base-clear-content/**'
+      - '.github/workflows/rust-native-sky-castle-base-clear-content.yml'
+
+permissions:
+  contents: read
+concurrency:
+  group: sky-castle-base-clear-content-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  CARGO_INCREMENTAL: '0'
+  RUST_COMMIT: ${{ github.sha }}
+
+jobs:
+  clear-content:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact fixed public clear content and shared consumer
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git rev-parse HEAD:apps/native-host/src/ordinary3_settlement.rs)" = 7fc5a71b0b8100edb46b10875d3f063e0702b86d
+          test "$(git rev-parse HEAD:apps/native-host/src/sky_castle_base_resource.rs)" = 4d4b0185a7c585d657c69968617679b9ec2688c5
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-resource.json)" = a926bcf7b2bdd4ba797910b76fbd5acaf1d7d318
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-content.json)" = 010ea068b01ac7867eb6dbe08a032949d3226bb5
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/ordinary-source-directory.json)" = 0f2902cb038fa1eae6f351e4cbe19769519767b0
+          test "$(git rev-parse HEAD:apps/native-host/resources/native-entry/sky-castle-base10-clear.json)" = 80e91293b8e9bf0eb0c595c0d54d9072fe13fd07
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-clear-content/Program.cs)" = 5e04fa8951187f615184adcc395746d3d7a32ea7
+          test "$(git rev-parse HEAD:tools/csharp-sky-castle-base-clear-content/Oracle.csproj)" = baf181bfa8658f19e8e3c96f17ae2b01a1827626
+          test "$(wc -c < apps/native-host/resources/native-entry/sky-castle-base10-clear.json)" = 16812
+          echo '0a27c2c88bb85d56edcf811e93afc3b743b05e592fd61dc80c03f513186fe2da  apps/native-host/resources/native-entry/sky-castle-base10-clear.json' | sha256sum --check --status
+          rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.88.0 fetch --locked --manifest-path apps/native-host/Cargo.toml
+          rustfmt +1.88.0 --edition 2024 --config skip_children=true --check apps/native-host/src/ordinary3_settlement.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --lib --locked --offline -- -D warnings
+      - name: Test only shared map10 source clear calculation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$(mktemp "$RUNNER_TEMP/sky-castle-clear.XXXXXXXX")"
+          trap 'rm -f "$log"' EXIT
+          status=0
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --offline --lib ordinary3_settlement::sky_castle_base_clear_content_tests::current_source_map10_shared_clear_inputs_match_every_original_vector -- --exact --test-threads=1 >"$log" 2>&1 || status=$?
+          grep -Ex 'test ordinary3_settlement::sky_castle_base_clear_content_tests::current_source_map10_shared_clear_inputs_match_every_original_vector \.\.\. ok|test result: (ok|FAILED)\. [0-9]+ passed; [0-9]+ failed; [0-9]+ ignored; [0-9]+ measured; [0-9]+ filtered out; finished in [0-9.]+s' "$log" || true
+          test "$status" = 0
+          grep -qxE 'test ordinary3_settlement::sky_castle_base_clear_content_tests::current_source_map10_shared_clear_inputs_match_every_original_vector \.\.\. ok' "$log"
+          grep -q '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$log"
+          echo 'NATIVE_SKY_CASTLE_BASE_CLEAR_CONTENT_PASS difficulties=5 adventure-vectors=505 normal-basis=50592 live-entry=false'
