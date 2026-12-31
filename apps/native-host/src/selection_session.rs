@@ -538,6 +538,7 @@ struct EntryAuthority<'a> {
     requested: Option<&'a RequestedRoster>,
     entropy: Option<&'a crate::arad_progress::ObservedAradCampaignEntropy>,
     retained_closed_pass: bool,
+    growth_welcome: Option<&'a crate::growth_welcome_first::admission::Admission>,
 }
 /// The host must establish that configured event 2520 is disabled. This keeps
 /// the ordinary APIs strict and retains every saved ledger byte on each save.
@@ -562,6 +563,38 @@ where
             requested: Some(requested),
             entropy,
             retained_closed_pass: true,
+            growth_welcome: None,
+        },
+        clock,
+        publisher,
+    )
+}
+pub(crate) fn execute_growth_welcome_requested<P, C>(
+    store: &NativeMysqlStore,
+    state: SelectionSessionState,
+    context: &SelectionContext<'_>,
+    requested: &RequestedRoster,
+    observed: (
+        Option<&crate::arad_progress::ObservedAradCampaignEntropy>,
+        &crate::growth_welcome_first::admission::Admission,
+    ),
+    clock: C,
+    publisher: P,
+) -> SelectionSessionResult
+where
+    P: FnMut(SelectionPublication, &mut SelectionSessionState) -> Result<(), StoreError>,
+    C: FnMut() -> i64,
+{
+    let (entropy, admission) = observed;
+    execute_inner(
+        store,
+        state,
+        context,
+        EntryAuthority {
+            requested: Some(requested),
+            entropy,
+            retained_closed_pass: false,
+            growth_welcome: Some(admission),
         },
         clock,
         publisher,
@@ -615,6 +648,7 @@ where
         requested,
         entropy,
         retained_closed_pass,
+        growth_welcome,
     } = authority;
     let target = result
         .state
@@ -626,7 +660,9 @@ where
         .ok_or_else(|| fault(SelectionServiceStage::Guard, StoreError::InvalidRecord))?;
     crate::town_entry::validate_ordinary_entry_character_with_switch(&target)
         .map_err(|e| fault(SelectionServiceStage::Guard, e))?;
-    if retained_closed_pass {
+    if let Some(growth) = growth_welcome {
+        growth.validate_snapshot(&result.state.snapshot, &target, clock())
+    } else if retained_closed_pass {
         crate::town_entry::retained_closed_pass_account(&result.state.snapshot)
     } else {
         crate::town_entry::pristine_account(&result.state.snapshot)

@@ -20,9 +20,11 @@ pub(crate) mod forest_display_evidence;
 mod fruit_welfare_first;
 mod growth_gate_denial;
 mod growth_roster_designation;
+mod growth_welcome_first;
 pub(crate) use growth_roster_designation::{
     KnownRosterDesignation, PriorZeroRead, RosterRead, RosterWriteOutcome,
 };
+pub(crate) use growth_welcome_first::KnownWelcomeFirst;
 mod honey_first;
 mod jar_free_wood;
 pub(crate) use fruit_welfare_first::{FruitWelfareRead, KnownFruitMinute};
