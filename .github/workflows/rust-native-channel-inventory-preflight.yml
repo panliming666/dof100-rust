@@ -1,0 +1,46 @@
+name: Local channel inventory configuration preflight
+
+on:
+  push:
+    branches:
+      - 'hold/prd-o014-local-channel-inventory-preflight'
+    paths:
+      - '.github/workflows/rust-native-channel-inventory-preflight.yml'
+      - 'apps/native-host/src/channel_inventory_preflight.rs'
+      - 'apps/native-host/src/lib.rs'
+      - 'apps/native-host/src/main.rs'
+      - 'apps/native-host/tests/native_channel_inventory_preflight_cli.rs'
+      - 'apps/native-host/tests/native_local_address.rs'
+
+permissions:
+  contents: read
+
+jobs:
+  local-config:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install pinned Rust
+        run: rustup toolchain install 1.88.0 --profile minimal --component rustfmt --component clippy
+      - name: Focused format and strict compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustfmt +1.88.0 --edition 2024 --check --config skip_children=true apps/native-host/src/main.rs apps/native-host/src/lib.rs apps/native-host/src/channel_inventory_preflight.rs apps/native-host/tests/native_channel_inventory_preflight_cli.rs apps/native-host/tests/native_local_address.rs
+          cargo +1.88.0 clippy --manifest-path apps/native-host/Cargo.toml --locked --lib --bin dof100-native-host --test native_channel_inventory_preflight_cli --test native_local_address -- -D warnings
+      - name: Check local parser and synthetic CLI inventory only
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          trap 'rm -f "$log"' EXIT
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --lib channel_inventory_preflight::tests -- --test-threads=1 >"$log" 2>&1 || { echo 'Focused parser tests failed'; exit 1; }
+          test "$(grep -Ec '^test result: ok\. 5 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in ' "$log")" -eq 1
+          cargo +1.88.0 test --manifest-path apps/native-host/Cargo.toml --locked --test native_channel_inventory_preflight_cli --test native_local_address -- --test-threads=1 >"$log" 2>&1 || { echo 'Focused local CLI checks failed'; exit 1; }
+          test "$(grep -Ec '^test result: ok\. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in ' "$log")" -eq 1
+          test "$(grep -Ec '^test result: ok\. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in ' "$log")" -eq 1
+          test "$(grep -c '^test result:' "$log")" -eq 2
+          echo 'NATIVE_CHANNEL_INVENTORY_LOCAL_PREFLIGHT_PASS pure=5 cli=3 legacy=4 dormant=true runtime=false'

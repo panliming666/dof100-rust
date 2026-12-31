@@ -372,6 +372,29 @@ fn local_network_check() -> Result<(), Box<dyn Error>> {
     if game.relay_port == 0 || game.roster_slots > 50 {
         return Err("native network check: invalid local configuration".into());
     }
+    use dof100_native_host::channel_inventory_preflight::{
+        ChannelInventoryAudit, ReviewedSourcePin, load_local_channel_inventory,
+    };
+    let source = env::var_os("DNF100_CHANNEL_SOURCE_INVENTORY").map(std::path::PathBuf::from);
+    let selection = env::var_os("DNF100_CHANNEL_SELECTION").map(std::path::PathBuf::from);
+    let revision = env::var_os("DNF100_CHANNEL_SOURCE_COMMIT");
+    let fingerprint = env::var_os("DNF100_CHANNEL_SOURCE_SHA256");
+    let invalid = "native network check: invalid or unavailable local channel inventory";
+    let pin = match (revision.as_deref(), fingerprint.as_deref()) {
+        (None, None) => None,
+        (Some(revision), Some(fingerprint)) => Some(ReviewedSourcePin {
+            source_commit: revision.to_str().ok_or(invalid)?,
+            artifact_sha256: fingerprint.to_str().ok_or(invalid)?,
+        }),
+        _ => return Err(invalid.into()),
+    };
+    let audit = load_local_channel_inventory(source.as_deref(), selection.as_deref(), pin)
+        .map_err(|_| invalid)?;
+    if let ChannelInventoryAudit::ExplicitDormant { selected_count } = audit {
+        println!(
+            "Native channel inventory: validated ({selected_count} selected; dormant; no service started)"
+        );
+    }
     println!("Native network configuration: ok (local loopback only; no service started)");
     Ok(())
 }
