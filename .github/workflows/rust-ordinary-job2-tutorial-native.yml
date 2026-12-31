@@ -1,7 +1,7 @@
 name: Native isolated ordinary job2 natural tutorial only
 on:
   push:
-    branches: ['hold/prd-ordinary-job2-tutorial-native-20261231']
+    branches: ['draft/prd-ordinary-job2-tutorial-native-20261231']
     paths:
       - 'apps/native-host/tests/ordinary_job2_tutorial_native.rs'
       - '.github/workflows/rust-ordinary-job2-tutorial-native.yml'
