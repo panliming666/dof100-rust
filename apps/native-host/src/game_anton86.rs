@@ -648,12 +648,10 @@ pub(super) fn dispatch(
                         &mut items,
                         if access.weekly >= dof100_domain::anton86::WEEKLY_CLEAR_LIMIT {
                             "本周该攻坚战通关次数已用完。"
+                        } else if luke {
+                            "请先准备黑白的守护。"
                         } else {
-                            if luke {
-                                "请先准备黑白的守护。"
-                            } else {
-                                "请先准备一张有效的安徒恩门票。"
-                            }
+                            "请先准备一张有效的安徒恩门票。"
                         },
                     )
                     .map_err(db)?;
