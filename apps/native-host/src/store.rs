@@ -62,6 +62,8 @@ mod stage_launch_realm;
 pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
 #[cfg(test)]
 mod stage_account_init_tests;
+#[cfg(test)]
+mod stage_migration_audit;
 mod validation;
 mod weekly_mission_login;
 mod world_tree_closed_refusal;
