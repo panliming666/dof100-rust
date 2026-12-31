@@ -4048,8 +4048,8 @@
     ],
     "implementation_confirmation": "user-confirmed 86/90 raid implementation; independent full-flow acceptance pending; component or user reports do not count as actual evidence",
     "priority_scope": "non-raid P0 only; no new P1 items for now",
-    "original_p0_component_missing_actual": 16,
-    "original_p0_open_missing_actual": 21,
-    "latest_component_evidence": "177ac6dba3e742649164a0db4a42d5559c96964b"
+    "original_p0_component_missing_actual": 17,
+    "original_p0_open_missing_actual": 20,
+    "latest_component_evidence": "a480389691037add21344e99309bc40b959457eb"
   }
 }

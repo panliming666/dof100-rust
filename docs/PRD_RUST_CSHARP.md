@@ -11942,7 +11942,7 @@ Rust dev `8b1fd53` 的既有 Actions [52087595311](https://github.com/panliming6
 
 #### D-117 天空之城和扩展路线／结算、退出与恢复
 
-- **最新验收状态（2026-12-29 暂停）**：已审计未闭环；保留具体业务前置/范围差距，未确认整项通过。
+- **最新验收状态（2026-12-31 #860）**：仅独立组件或静态证据；真实入口/整项验收未闭环。#860 固定公开C# fd72源普通map10结算经验真实原计算数据，接入Rust共享生产 `ordinary3_settlement.rs` blob7fc5a71b0b8100edb46b10875d3f063e0702b86d 及固定普通结算目录 blob80e91293b8e9bf0eb0c595c0d54d9072fe13fd07，实际专项5种难度、505项Adventure结算向量和普通基础50592精确对照。actual head80b14018df33f582ec628d1d318a0971b94d6aa8 [52999849088](https://github.com/panliming666/dof100-rust/actions/runs/52999849088)/job164103047970 全绿，marker NATIVE_SKY_CASTLE_BASE_CLEAR_CONTENT_PASS difficulties=5 adventure-vectors=505 normal-basis=50592 live-entry=false，合入a480389691037add21344e99309bc40b959457eb，原分支清理。D117 open→component/static：仅固定普通map10结算经验生产计算和独立矩阵；并非实际原生入场、通关、疲劳/奖励持久化、推荐击杀/通关事实、任务专图隔离、实际退场/reselect，真实D117全部验收仍待；不升narrow、不新增实测范围。
 
 - **优先级／状态**：P1；需核对现有组件，补齐原生宿主对应玩法及独立阶段验收。
 
