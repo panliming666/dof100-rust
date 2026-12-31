@@ -60,7 +60,7 @@ mod world_tree_closed_refusal;
 mod world_tree_login;
 pub use arad::PreparedAradOverview;
 #[cfg(target_os = "linux")]
-pub use backup::PrivateBackupError;
+pub use backup::{PrivateBackupError, PrivateRestoreError};
 pub use entry::PreparedTownEntry;
 pub use journey::{JourneyDocument, PreparedJourney, PreparedJourneyProjection};
 pub use local_gold_trade::{
