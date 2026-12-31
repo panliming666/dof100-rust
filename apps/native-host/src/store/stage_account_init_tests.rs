@@ -498,6 +498,16 @@ fn actual_stage_initial86_fresh_role_private() {
 #[test]
 #[ignore = "generated isolated private DB; existing registration/ordinary role creation only"]
 fn actual_stage_initial86_shared_account_roles_private() {
+    shared_account_roles_fixture(false);
+}
+
+#[test]
+#[ignore = "generated isolated private DB; stored-role offline codec only, without game selection"]
+fn actual_stage_initial86_stored_roles_codec_private() {
+    shared_account_roles_fixture(true);
+}
+
+fn shared_account_roles_fixture(observe_codec: bool) {
     use dof100_domain::native_encoded_name::{
         NativeEncodedRoleName, VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile,
     };
@@ -687,9 +697,80 @@ fn actual_stage_initial86_shared_account_roles_private() {
         exact_document(&prior, &role.account_id);
     }
     assert!(capture(&mut sql) == prior && exact_roles(&mut sql) == expected_roles);
-    println!(
-        "NATIVE_CAP_STAGE_SHARED_ACCOUNT_ROLES_PASS actual_register=2 actual_login=2 actual_ordinary_lv1_roles=3 same_account_two_roles=1 exact_shared_doc_rev1=1 distinct_owner_doc=1 role_creation_commits=3 stage_documents_zero_write=true no_game_selection_display_or_entry=true"
-    );
+    if observe_codec {
+        use crate::stage_cap_account_view::{View, ViewError, decode_display};
+        use dof100_domain::content_stage::ContentStage;
+        use dof100_domain::stage_cap_progression::StagePhase;
+        // The public codec is pure observation, NOT a game/current-owner
+        // witness. Read only these actually stored generated role records /
+        // account documents. No game session or selection is constructed.
+        let observed = capture(&mut sql);
+        let rows = exact_roles(&mut sql);
+        assert!(observed == prior && rows == expected_roles);
+        fn doc<'a>(p: &'a Physical, key: &str) -> (&'a str, i64, &'a str) {
+            let (key, rev, payload) = p.documents.iter().find(|(k, _, _)| k == key).unwrap();
+            (key.as_str(), *rev, payload.as_str())
+        }
+        let realm = doc(&observed, REALM_KEY);
+        let first = doc(&observed, &first_key);
+        let foreign = doc(&observed, &foreign_key);
+        let view_for = |row: &CharacterRecord, document| {
+            // These matching labels come only from indexed generated rows;
+            // the argument names of the codec do not imply actual selection.
+            decode_display(
+                &row.account_id,
+                row.id,
+                &row.account_id,
+                Some(realm),
+                Some(document),
+            )
+        };
+        let first_view = view_for(&rows[0], first).unwrap();
+        let second_view = view_for(&rows[1], first).unwrap();
+        let other_view = view_for(&rows[2], foreign).unwrap();
+        assert!(first_view == second_view);
+        for view in [&first_view, &second_view, &other_view] {
+            let View::Product(page) = view else {
+                panic!("stored initial stage projection required");
+            };
+            assert_eq!(page.revision(), 1);
+            assert_eq!(page.realm_revision(), 1);
+            assert_eq!(page.qualified_display(), ContentStage::Level86);
+            assert_eq!(page.release_display(), ContentStage::Level86);
+            assert_eq!(page.effective_display(), ContentStage::Level86);
+            let [initial, later] = page.chains();
+            assert_eq!(initial.stage(), ContentStage::Level86);
+            assert_eq!(initial.task_ids(), [60005, 60006, 60007, 60008, 60001]);
+            assert_eq!(initial.phase(), StagePhase::Fame);
+            assert!(!initial.recovered() && initial.completed_rounds() == 0);
+            assert_eq!(later.stage(), ContentStage::Level90);
+            assert_eq!(later.task_ids(), [60009, 60010, 60011, 60012, 60002]);
+            assert_eq!(later.phase(), StagePhase::Locked);
+            assert!(!later.recovered() && later.completed_rounds() == 0);
+        }
+        // Actual other account data remains separate. Exercise original
+        // pure codec rejects with the existing documents, never rewriting them.
+        assert_eq!(view_for(&rows[0], foreign), Err(ViewError::Record));
+        assert_eq!(view_for(&rows[2], first), Err(ViewError::Record));
+        assert_eq!(
+            decode_display(
+                &rows[0].account_id,
+                rows[2].id,
+                &rows[2].account_id,
+                Some(realm),
+                Some(first),
+            ),
+            Err(ViewError::Owner)
+        );
+        assert!(capture(&mut sql) == observed && exact_roles(&mut sql) == rows);
+        println!(
+            "NATIVE_CAP_STAGE_STORED_ROLE_CODEC_PASS actual_stored_roles=3 same_account_two_role_projection=1 exact_initial86_both_chains=1 distinct_owner_document=1 wrong_document_rejected=2 wrong_owner_rejected=1 whole_physical_zero_write=true no_game_selection_client_display_or_entry=true"
+        );
+    } else {
+        println!(
+            "NATIVE_CAP_STAGE_SHARED_ACCOUNT_ROLES_PASS actual_register=2 actual_login=2 actual_ordinary_lv1_roles=3 same_account_two_roles=1 exact_shared_doc_rev1=1 distinct_owner_doc=1 role_creation_commits=3 stage_documents_zero_write=true no_game_selection_display_or_entry=true"
+        );
+    }
 }
 
 #[path = "stage_migration_audit_tests.rs"]
