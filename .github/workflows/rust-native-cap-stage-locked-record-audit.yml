@@ -1,7 +1,7 @@
 name: Native isolated CAP locked record integrity audit
 on:
   push:
-    branches: ['cap-stage-locked-record-audit-native']
+    branches: ['hold/cap-stage-locked-record-audit-native']
     paths:
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
       - 'apps/native-host/src/store/stage_initial_role_audit.rs'
