@@ -75,7 +75,7 @@ jobs:
           test "$(git rev-parse HEAD:tools/csharp-natural-3145-earned-coat-compare/Oracle.csproj)" = 351006055f3414dabc4000ee9d8bb32dd40f5a45
           test "$(git rev-parse HEAD:apps/native-host/src/ordinary_gear_wear.rs)" = 1f0f19dc81d94adfa4bc6ec88c26b475ae1dfe35
           test "$(git rev-parse HEAD:apps/native-host/src/story3145_combat.rs)" = 9369596d18bcaa0501df805428f0787a81ee01b5
-          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = aaa2ce410afaae426f7a7ca8909e89d4a297454a
+          test "$(git rev-parse HEAD:apps/native-host/src/game.rs)" = 1da6379540ce68f2851efde6d3d994d890addaa4
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_precondition.rs)" = c74e22448f73654fd25f9c947aaee113d3ed9cad
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_earned_coat.rs)" = c358c34cc3ff4c7976b94cdeef6166f3fda78412
           test "$(git rev-parse HEAD:apps/native-host/tests/natural_3145_story.rs)" = 623bb78f9555d7a167ff03e468d0673bbe334544

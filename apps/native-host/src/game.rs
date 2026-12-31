@@ -2259,7 +2259,8 @@ fn post_ordinary_gear_hero(
     };
     session.owner_snapshot = Some(saved.snapshot.clone());
     session.adopt_roster_snapshot(&saved.snapshot);
-    if sole_ordinary_hero_owner(session, services, Some(&saved.snapshot)).as_ref() != Some(binding)
+    if sole_equipment_hero_owner(session, services, Some(&saved.snapshot), earned_coat).as_ref()
+        != Some(binding)
     {
         return Ok(());
     }
