@@ -1,7 +1,7 @@
 name: Original natural level10 first growth reward source only
 on:
   push:
-    branches: ['hold/prd-ordinary-job2-acceleration-first-level-reward-source-20261231']
+    branches: ['draft/prd-a022-natural-level10-reward-source-20261231']
     paths:
       - 'tools/csharp-natural-3145-preflight/Program.cs'
       - '.github/workflows/csharp-ordinary-job2-acceleration-first-level-reward-source.yml'
