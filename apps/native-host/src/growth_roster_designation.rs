@@ -106,13 +106,13 @@ pub(crate) enum Plan {
     First(Box<NewRegistration>),
 }
 
-fn source_image(owner: &str, role: u16, at: i64) -> Value {
+fn source_image(owner: &str, role: u16, initial_level: u8, at: i64) -> Value {
     json!({
         "AccountId": owner,
         "Revision": 1,
         "CharId": role,
         "RosterIndex": 0,
-        "InitialLevel": 1,
+        "InitialLevel": initial_level,
         "RegisteredAt": at,
         "RequiresAccelerationChoice": true,
         "AccelerationConfirmed": false,
@@ -187,7 +187,7 @@ pub(crate) fn plan(
             || at > trusted_now_seconds
             || crate::journey::service_day(at)? != crate::journey::service_day(trusted_now_seconds)?
             || view.own_cera != Some(0)
-            || *existing != source_image(&view.account, row.id, at)
+            || *existing != source_image(&view.account, row.id, row.level, at)
         {
             // Broader historical/progression/other participant state is
             // intentionally held, never overwritten or re-awarded.
@@ -211,7 +211,7 @@ pub(crate) fn plan(
     }
     Ok(Some(Plan::First(Box::new(NewRegistration {
         prior: view.clone(),
-        image: source_image(&view.account, row.id, trusted_now_seconds),
+        image: source_image(&view.account, row.id, row.level, trusted_now_seconds),
     }))))
 }
 
@@ -219,6 +219,9 @@ pub(crate) fn plan(
 /// emit success only after exact known durable commit. This detached model
 /// never sends a packet or applies any state.
 pub(crate) fn reply(success: bool) -> Vec<EntryPacket> {
+    reply_for_initial_level(success, 1)
+}
+fn reply_for_initial_level(success: bool, initial_level: u16) -> Vec<EntryPacket> {
     let mut ack = vec![0u8; if success { 45 } else { 47 }];
     ack[0] = u8::from(success);
     let mut packets = Vec::with_capacity(2);
@@ -227,7 +230,11 @@ pub(crate) fn reply(success: bool) -> Vec<EntryPacket> {
         packets.push(EntryPacket {
             class: 0,
             opcode: 1588,
-            body: vec![0, 1, 0, 0, 0, 0, 1, 0, 0],
+            body: {
+                let mut body = vec![0, 1, 0, 0, 0, 0, 0, 0, 0];
+                body[6..8].copy_from_slice(&initial_level.to_le_bytes());
+                body
+            },
             compressed: false,
         });
     } else {
@@ -302,6 +309,29 @@ mod tests {
         }
     }
     #[test]
+    fn source_image_level_is_observed_and_live_scope_unchanged() {
+        let mut view = fixture();
+        let expected1 = source_image(&view.account, view.row.id, 1, 100);
+        view.row.level = 2;
+        let actual2 = source_image(&view.account, view.row.id, view.row.level, 100);
+        let mut expected2 = expected1.clone();
+        expected2["InitialLevel"] = json!(2);
+        assert_eq!(actual2, expected2);
+        assert_ne!(actual2, expected1);
+        let old_reply = reply(true);
+        let lv2_reply = reply_for_initial_level(true, 2);
+        assert_eq!(old_reply[0].body, [0, 1, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(lv2_reply[0].body, [0, 1, 0, 0, 0, 0, 2, 0, 0]);
+        assert_eq!(old_reply[1].body, lv2_reply[1].body);
+        assert_eq!(
+            reply(false)[0].body,
+            reply_for_initial_level(false, 2)[0].body
+        );
+
+        let obs = observation(true);
+        assert_eq!(plan(&request(0), &context(&view, &obs), 100).unwrap(), None);
+    }
+    #[test]
     fn original_exact_first_image_repeat_and_no_progress() {
         let mut view = fixture();
         let obs = observation(true);
@@ -317,6 +347,7 @@ mod tests {
         assert_eq!(image.image()["CharId"], 1);
         assert_eq!(image.image()["RegisteredAt"], 100);
         assert_eq!(image.image()["Revision"], 1);
+        assert_eq!(image.image()["InitialLevel"], 1);
         assert_eq!(image.image()["RequiresAccelerationChoice"], true);
         assert_eq!(image.image()["AccelerationConfirmed"], false);
         assert_eq!(image.image()["GrowthWelcomePending"], true);
