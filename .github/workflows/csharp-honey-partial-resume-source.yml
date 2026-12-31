@@ -1,7 +1,7 @@
 name: Original A042 natural HoneyTime partial online/offline resume
 on:
   push:
-    branches: ['hold/prd-a042-honey-partial-resume-source-20261230']
+    branches: ['draft/prd-a042-honey-partial-resume-source-20261230']
     paths:
       - 'tools/csharp-honey-partial-resume-oracle/**'
       - '.github/workflows/csharp-honey-partial-resume-source.yml'
