@@ -1593,10 +1593,22 @@ fn plan39_core(
         // separate zero-loot replay; normal combat scope remains unchanged.
         if matches!(
             route,
-            CombatRoute::Story3147 | CombatRoute::Story3148 | CombatRoute::Story3149
+            CombatRoute::Story3146
+                | CombatRoute::Story3147
+                | CombatRoute::Story3148
+                | CombatRoute::Story3149
         ) {
             let actor = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
             let replay = match route {
+                CombatRoute::Story3146 if body.len() == 4 => {
+                    crate::story3146_combat::terminal_replay_supported(
+                        snapshot,
+                        row,
+                        runtime,
+                        context.current_owner,
+                        actor,
+                    )?
+                }
                 CombatRoute::Story3147 => crate::story3147_combat::terminal_replay_supported(
                     snapshot,
                     row,
