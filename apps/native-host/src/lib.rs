@@ -3,10 +3,6 @@
 extern crate self as dof100_native_host;
 pub(crate) mod absolute_avatar_four;
 pub mod account_cargo;
-#[cfg(test)]
-mod anton_flow_test;
-pub mod anton_wire;
-pub(crate) mod anton_maps;
 pub mod account_cargo_moves;
 pub mod account_cargo_purchase;
 pub mod activity_control;
@@ -18,6 +14,10 @@ mod adventure_name;
 pub mod adventure_session;
 mod airship_first_fleet;
 pub mod amplify;
+#[cfg(test)]
+mod anton_flow_test;
+pub(crate) mod anton_maps;
+pub mod anton_wire;
 pub mod arad_catalog;
 mod arad_conquest_no_run_refusal;
 mod arad_gabriel_closed_refusal;
@@ -375,3 +375,4 @@ pub mod stage_cap_account_view;
 mod stage_fame_observation;
 pub use stage_fame_observation::{ExistingNaturalCoatFame, observe_existing_natural_coat_fame};
 pub mod stage_launch_config;
+pub mod stage_resources;

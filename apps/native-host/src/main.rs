@@ -439,7 +439,25 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .map_err(|_| "use --help for native host configuration")
         })
         .collect::<Result<Vec<_>, _>>()?;
+    if let [command, dir] = args.as_slice()
+        && command == "--check-stage-resources"
+    {
+        use dof100_domain::content_stage::ContentStage;
+        let resources =
+            dof100_native_host::stage_resources::StageResources::load(std::path::Path::new(dir))?;
+        let (a, b) = resources.coverage(ContentStage::Level86);
+        let (c, d) = resources.coverage(ContentStage::Level90);
+        println!(
+            "stage86={a}/{b} stage90={c}/{d} epic85={} epic90={} hell_routes={} starter_nodes={}",
+            resources.hell.epic_count(85),
+            resources.hell.epic_count(90),
+            resources.hell.rooms().len(),
+            resources.starter.item_count()
+        );
+        return Ok(());
+    }
     if args == ["--help"] {
+        println!("Local read-only stage data check: --check-stage-resources <directory>");
         println!(
             "dof100-native-host\nExisting native cn100_* MySQL schema; loopback listeners.\nRequired environment: DNF100_DATABASE, DNF100_DB_USER, DNF100_DB_PASSWORD, DNF100_RELAY_PORT.\nOptional: DNF100_DB_ADDRESS=127.0.0.1:3306 DNF100_AUTH_BIND=127.0.0.1:5052 DNF100_GAME_BIND=127.0.0.1:10019 DNF100_PUBLIC_ADDRESS=127.0.0.1 DNF100_ROSTER_SLOTS=50 DNF100_ACTIVITIES_FILE=<activities.json> DNF100_RUNTIME_DIR=<absolute private local directory (Unix, optional)>.\nCurrent town admission supports basic level 1-100 characters, ordinary inventory and saved quests; advanced saved systems remain pending.\nExplicit local database initialization (existing empty selected schema only, no service started):\n  --initialize-db (alias: initialize-db; never overwrites or automatically cleans up)\nForeground local host (existing default or explicit run):\n  run\nLocal database validation (configured loopback database only; read-only, no listeners):\n  --validate-db (alias: validate-db)\n  --preflight (alias: preflight; checks configured local startup, no service started)\nLocal read-only factory operating profile (configured local database; no rule contents):\n  --read-operating-profile\nLocal storage target validation (no credentials or database connection):\n  --check-storage-config (alias: check-storage-config)\nLocal network policy validation (no database or listener):\n  --check-network-config (alias: check-network-config)\nLocal runtime ownership (no database or listener):\n  --status (alias: status; reports only optional local lock, not readiness)\nLocal operator commands (require DNF100_ACTIVITIES_FILE; no database or listener):\n  --activities-read\n  --activities-update <expected revision>  (JSON stdin: MasterEnabled, Changes).\nThe activities commands do not start or stop the server. Supported Journey/weekly switches are re-read at the next command boundary; other handlers may need a controlled restart."
         );

@@ -1,0 +1,227 @@
+use super::*;
+use dof100_domain::native_stage_starter_product_spec::{Product, ReceiptPresence};
+use serde::Serialize;
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Binding {
+    #[serde(rename = "[trade]")]
+    Character,
+    #[serde(rename = "[account]")]
+    Account,
+    #[serde(rename = "[free]")]
+    Free,
+}
+#[derive(Deserialize)]
+struct Item {
+    id: u32,
+    quantity: u32,
+    weight: Option<u32>,
+    flag: Option<u8>,
+    #[serde(default)]
+    extra: Vec<i32>,
+}
+#[derive(Deserialize)]
+struct Group {
+    mode: String,
+    items: Vec<Item>,
+    category: Option<[u8; 2]>,
+    upgrade: Option<u8>,
+    separate: Option<u8>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Node {
+    attach_type: Binding,
+    usable_period_days: u8,
+    pools: Vec<Group>,
+    job: Vec<Vec<String>>,
+    #[serde(default)]
+    sealing_removal: Vec<Vec<u32>>,
+}
+#[derive(Deserialize)]
+pub struct StarterCatalog {
+    nodes: BTreeMap<u32, Node>,
+    gift: u32,
+    quest: u32,
+}
+/// A single immutable grant. Store the absolute deadline with the instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Grant {
+    pub id: u32,
+    pub count: u32,
+    pub binding: Binding,
+    pub expires_at: Option<i64>,
+    pub upgrade: u8,
+    pub separate: u8,
+    pub extra: Vec<i32>,
+    pub flag: u8,
+}
+#[derive(Debug, Clone, Copy)]
+pub enum Choice {
+    Open,
+    Category([u8; 2]),
+    One([u8; 2], usize),
+}
+#[derive(Debug)]
+pub struct OpenPlan {
+    pub consume_box: u32,
+    pub material: Option<(u32, u32)>,
+    pub grants: Vec<Grant>,
+}
+fn deadline(now: i64, days: u8) -> Option<Option<i64>> {
+    const MAX: i64 = 2_145_823_200;
+    if !(1..MAX).contains(&now) {
+        return None;
+    }
+    let base = match days {
+        0 => return Some(None),
+        15 => now + 86400 - (now + 7200).rem_euclid(86400),
+        30 => now,
+        _ => return None,
+    };
+    Some(Some((base + i64::from(days) * 86400).min(MAX)))
+}
+const JOBS: [&str; 16] = [
+    "[swordman]",
+    "[fighter]",
+    "[gunner]",
+    "[mage]",
+    "[priest]",
+    "[at gunner]",
+    "[thief]",
+    "[at fighter]",
+    "[at mage]",
+    "[demonic swordman]",
+    "[creator mage]",
+    "[at swordman]",
+    "[knight]",
+    "[demonic lancer]",
+    "[at priest]",
+    "[gun blader]",
+];
+impl StarterCatalog {
+    pub(super) fn load(dir: &Path) -> io::Result<Self> {
+        read(
+            dir,
+            "starter-tree.json",
+            "a41a5553b1e19e0d0947363049b721abe52224f0fa033e61470393943fd04378",
+        )
+    }
+    pub fn item_count(&self) -> usize {
+        self.nodes.len()
+    }
+    /// Called for the original quest transition only. Never compensate an old save.
+    pub fn quest_reward(&self, quest: u32, receipt: ReceiptPresence) -> Option<Grant> {
+        if quest != self.quest
+            || receipt != ReceiptPresence::ConfirmedAbsent
+            || self.gift != Product::Starter.item_id()
+        {
+            return None;
+        }
+        Some(Grant {
+            id: self.gift,
+            count: 1,
+            binding: self.nodes.get(&self.gift)?.attach_type,
+            expires_at: None,
+            upgrade: 0,
+            separate: 0,
+            extra: vec![],
+            flag: 0,
+        })
+    }
+    /// Input must come from the owner's current inventory. One plan consumes one
+    /// box, the listed key if any, and grants all children in the same transaction.
+    pub fn open(
+        &self,
+        source: &Grant,
+        job: u8,
+        choice: Choice,
+        now: i64,
+        rng: &mut impl FnMut(u32) -> u32,
+    ) -> Option<OpenPlan> {
+        let node = self.nodes.get(&source.id)?;
+        let class = *JOBS.get(job as usize)?;
+        if source.count == 0
+            || node.pools.is_empty()
+            || source.binding != node.attach_type
+            || source.expires_at.is_some() != (node.usable_period_days > 0)
+            || source.expires_at.is_some_and(|t| t <= now)
+        {
+            return None;
+        }
+        let mut grants = Vec::new();
+        for p in &node.pools {
+            let items: &[Item] = match (p.mode.as_str(), choice) {
+                ("fixed", Choice::Open) => &p.items,
+                ("random" | "weighted", Choice::Open) => {
+                    std::slice::from_ref(draw(&p.items, |x| x.weight.unwrap_or_default(), rng)?)
+                }
+                ("category_bundle", Choice::Category(c)) | ("choose_one", Choice::One(c, _)) => {
+                    if p.category != Some(c) {
+                        continue;
+                    }
+                    if source.id == 498000109
+                        && [0, 3, 4, 7, 8, 5, 10, 2, 6, 14, 15, 1, 11, 12, 9, 13][job as usize]
+                            != c[0]
+                    {
+                        return None;
+                    }
+                    if let Choice::One(_, index) = choice {
+                        std::slice::from_ref(p.items.get(index)?)
+                    } else {
+                        &p.items
+                    }
+                }
+                _ => return None,
+            };
+            for item in items {
+                let child = self.nodes.get(&item.id)?;
+                if p.category.is_some()
+                    && !child.job.is_empty()
+                    && !child
+                        .job
+                        .iter()
+                        .flatten()
+                        .any(|j| j == "[all]" || j == class)
+                {
+                    return None;
+                }
+                grants.push(Grant {
+                    id: item.id,
+                    count: item.quantity,
+                    binding: child.attach_type,
+                    expires_at: deadline(now, child.usable_period_days)?,
+                    upgrade: p.upgrade.unwrap_or(0),
+                    separate: p.separate.unwrap_or(0),
+                    extra: item.extra.clone(),
+                    flag: item.flag.unwrap_or(0),
+                });
+            }
+        }
+        let material = match node.sealing_removal.first().map(Vec::as_slice) {
+            None | Some([_, _, 0, ..]) => None,
+            Some([_, id, count, ..]) => Some((*id, *count)),
+            _ => return None,
+        };
+        (!grants.is_empty()).then_some(OpenPlan {
+            consume_box: source.id,
+            material,
+            grants,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::deadline;
+    #[test]
+    fn each_box_gets_the_next_service_reset_but_equipment_uses_creation_time() {
+        const DAY: i64 = 86400;
+        let reset = 20000 * DAY - 7200;
+        assert_eq!(deadline(reset - 1, 15), Some(Some(reset + 15 * DAY)));
+        assert_eq!(deadline(reset, 15), Some(Some(reset + 16 * DAY)));
+        assert_eq!(deadline(reset + 1, 30), Some(Some(reset + 1 + 30 * DAY)));
+        assert_eq!(deadline(reset, 0), Some(None));
+        assert_eq!(deadline(reset, 1), None);
+        assert_eq!(deadline(i64::MAX, 30), None);
+    }
+}
