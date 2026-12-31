@@ -1,7 +1,7 @@
 name: Native isolated CAP stored-role display codec
 on:
   push:
-    branches: ['hold/cap-stage-stored-role-codec-native']
+    branches: ['cap-stage-stored-role-codec-native']
     paths:
       - 'apps/native-host/src/store/stage_account_init_tests.rs'
       - '.github/workflows/rust-native-cap-stage-stored-role-codec.yml'
