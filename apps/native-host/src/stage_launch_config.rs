@@ -10,7 +10,9 @@ use dof100_domain::{
     stage_cap_progression::stage_chain_spec,
     stage_launch_policy::StageLaunch,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+#[path = "stage_realm_continuity.rs"]
+pub mod continuity;
 use std::{fs::File, io::Read, path::Path};
 
 const SCHEMA_VERSION: u32 = 1;
@@ -42,6 +44,7 @@ pub struct LaunchConfig {
     launch: StageLaunch,
     rule_version: Option<u32>,
     manifest: StageManifest,
+    continuity: Option<continuity::ManifestCommitment>,
 }
 
 impl LaunchConfig {
@@ -72,6 +75,7 @@ impl LaunchConfig {
             launch: StageLaunch::Legacy,
             rule_version: None,
             manifest: StageManifest::default(),
+            continuity: None,
         }
     }
 }
@@ -91,7 +95,7 @@ enum RawConfig {
     },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawRule {
     key: RawKey,
@@ -100,7 +104,7 @@ struct RawRule {
 
 /// Exact closed identity set; no arbitrary string-to-route or ID-to-era
 /// inference. The existing manifest validates source-known membership.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum RawKey {
     Tutorial { job: u8, dungeon: u32 },
@@ -116,7 +120,7 @@ enum RawKey {
     QuestOffer { quest: u16 },
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum RawRaidMode {
     OzmaNormal,
@@ -221,6 +225,14 @@ pub fn parse_local_launch_config(raw: Option<&[u8]>) -> Result<LaunchConfig, Lau
             if rules.len() > MAX_RULES {
                 return Err(E::TooManyRules);
             }
+            let commitment = continuity::commitment(
+                schema_version,
+                rule_version,
+                catalog_version,
+                release_highest,
+                &rules,
+            )
+            .map_err(|_| E::Malformed)?;
             let rules = rules
                 .into_iter()
                 .map(|rule| {
@@ -238,6 +250,7 @@ pub fn parse_local_launch_config(raw: Option<&[u8]>) -> Result<LaunchConfig, Lau
                 },
                 rule_version: Some(rule_version),
                 manifest,
+                continuity: Some(commitment),
             })
         }
     }

@@ -61,6 +61,7 @@ mod selection;
 mod session;
 mod stage_account_init;
 mod stage_launch_realm;
+mod stage_realm_bootstrap;
 pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
 #[cfg(test)]
 mod stage_account_init_tests;
@@ -235,6 +236,25 @@ impl NativeMysqlStore {
     }
     /// Explicit initialization is separate from open and accepts an empty selected schema only.
     pub fn initialize_empty(config: NativeMysqlConfig) -> Result<Self, StoreError> {
+        Self::initialize_empty_inner(config, None)
+    }
+
+    /// Explicit operator-only initialization candidate for a genuinely empty
+    /// selected schema. No command, registration, or startup caller.
+    pub fn initialize_empty_with_staged_realm(
+        config: NativeMysqlConfig,
+        launch: crate::stage_launch_config::LaunchConfig,
+    ) -> Result<Self, StoreError> {
+        // Reject historical mode before connecting or creating any objects.
+        crate::stage_launch_config::continuity::expected_new_realm(&launch)
+            .map_err(|_| StoreError::InvalidConfig)?;
+        Self::initialize_empty_inner(config, Some(launch))
+    }
+
+    fn initialize_empty_inner(
+        config: NativeMysqlConfig,
+        launch: Option<crate::stage_launch_config::LaunchConfig>,
+    ) -> Result<Self, StoreError> {
         let mut connection = Self::connection(&config)?;
         // Tables includes views; also refuse any visible routine or event in
         // this exact selected schema. Do not inspect other schemas or contents.
@@ -260,8 +280,14 @@ impl NativeMysqlStore {
             .map_err(|_| StoreError::Unavailable)?;
         tx.query_drop("INSERT INTO cn100_world VALUES (1,0,'{}')")
             .map_err(|_| StoreError::Unavailable)?;
+        if let Some(launch) = launch.as_ref() {
+            stage_realm_bootstrap::insert_new_realm_pair(&mut tx, launch)?;
+        }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
-        Self::open(config)
+        match launch {
+            Some(launch) => Self::open_with_launch_config(config, launch),
+            None => Self::open(config),
+        }
     }
     pub fn world_revision(&self) -> Result<i64, StoreError> {
         let mut connection = Self::connection(&self.config)?;
