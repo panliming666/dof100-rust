@@ -8,6 +8,10 @@ use dof100_domain::native_acceleration_9501_metadata::{
 use std::collections::BTreeSet;
 use std::io;
 
+#[path = "game_acceleration9502_returned9503.rs"]
+mod returned9503;
+pub(crate) use returned9503::{Next9503ReturnedCurrent, Returned9502};
+
 const ROUTE: SourceAccelerationRoute = SourceAccelerationRoute {
     dungeon: 9502,
     levels: &[10, 11, 12, 13, 14, 15, 16],
@@ -1099,6 +1103,7 @@ pub(super) fn return_known_settled(
     if plan.character != *row {
         return Err(db(crate::store::StoreError::InvalidRecord));
     }
+    let entry_ticks = s.room_runtime.dungeon_entered_at_ticks;
     s.room_runtime.apply_exit(plan.runtime);
     s.room_runtime.map_id = 0;
     s.room_runtime.room = 0;
@@ -1137,5 +1142,6 @@ pub(super) fn return_known_settled(
             packet.compressed,
         )?;
     }
+    s.returned9502 = Returned9502::after_actual_return(run, entry_ticks, s, v)?;
     Ok(true)
 }
