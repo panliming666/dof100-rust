@@ -12,6 +12,7 @@ using MySqlConnector;
 const string Pin="68d38fbd5e2a26e6cbef6a500325a27299ddac1f";
 const string Next3150Pin="fd72e69992bcdf9cf46257469944832420df8a28";
 string phase="isolated-setup";
+bool ordinaryTutorial=args.Length==2&&args[1]=="--ordinary-job2-tutorial-source";
 bool controlled3147=args.Length==2&&args[1]=="--controlled-3147";
 bool controlled3148=args.Length==2&&args[1]=="--controlled-3148-source";
 bool controlled3149=args.Length==2&&args[1]=="--controlled-3149";
@@ -47,7 +48,7 @@ try
     bool nextEntrySource=nextEntryCompare||args.Length==2&&args[1]=="--story-next-entry-source";
     bool storyHandIn=privateQuestIsolation||storyHandInCompare||nextEntrySource||args.Length==2&&args[1]=="--story-hand-in";
     bool storyOnly=storyCompare||storyHandIn||args.Length==2&&args[1]=="--story-only";
-    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!controlled3150&&!nameDecoration)||Required("SOURCE_COMMIT")!=(controlled3150?Next3150Pin:Pin))throw new InvalidDataException();
+    if((args.Length!=1&&!storyOnly&&!controlled10100&&!controlled3147&&!controlled3148&&!controlled3149&&!controlled3150&&!nameDecoration&&!ordinaryTutorial)||Required("SOURCE_COMMIT")!=((controlled3150||ordinaryTutorial)?Next3150Pin:Pin))throw new InvalidDataException();
     string connection=Required("CN100_MYSQL_CONNECTION");
     var options=new MySqlConnectionStringBuilder(connection);
     string user=Required("NATURAL_PREFLIGHT_SQL_USER"), account=Required("NATURAL_PREFLIGHT_OWNER");
@@ -236,7 +237,7 @@ try
         bool compareNextEntry=CompareNextEntryStep(name);
         object? handInBefore=compareHandIn||compareNextEntry?HandInPhysical(before):null;
         object? sceneBefore=compareNextEntry?NextEntryPhysical(before):null;
-        bool tutorialKill=op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
+        bool tutorialKill=!ordinaryTutorial&&op==39&&(name.StartsWith("tutorial-fight-",StringComparison.Ordinal)||name=="tutorial-repeat");
         bool eligible=false;
         if(tutorialKill){
             var owner=Current(before)??throw new InvalidOperationException();
@@ -300,14 +301,27 @@ try
         Need((await target.Exchange(8,[])).Any(f=>Opcode(f)==2));
     }
     try{
-        await ConnectNormal(client);
-        byte[] name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
-        byte[] create=new byte[5+name.Length+4+4];
-        create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
-        Need(Reply(await Step("fresh-create",5,create),5));
+        byte[] name=[],create=[];
+        if(ordinaryTutorial){
+            // Verified normal source CharStore creation from the fixed A115 fixture.
+            // This is not a client C5 claim or a seeded level/quest/asset.
+            phase="ordinary-job2-source-create";
+            byte grow=CharStore.NormalizeCareer(2,1);
+            Need(grow==1&&SkillBranches.HasBranch(2,grow));
+            var made=store.CreateCharacter(account,"战歌预览见证",2,0,grow)??throw new InvalidOperationException();
+            Need(made.AccountId==account&&made.Job==2&&made.Level==1&&made.Slot==0&&CharStore.GetGrowType(made)==grow);
+            await ConnectNormal(client);
+        }else{
+            await ConnectNormal(client);
+            name=Encoding.GetEncoding(54936).GetBytes("自然主线九");
+            create=new byte[5+name.Length+4+4];
+            create[0]=9;BitConverter.GetBytes((uint)name.Length).CopyTo(create,1);name.CopyTo(create,5);create[5+name.Length+2]=255;
+            Need(Reply(await Step("fresh-create",5,create),5));
+        }
         if(controlled10100)phase="controlled-10100-fresh-created";
         var born=Role(Capture())!;
-        Need(born.Level==1&&born.Job==9&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        Need(born.Level==1&&born.Job==(ordinaryTutorial?2:9)&&CharStore.GetExp(born)==0&&!CharStore.IsTutorialFinished(born)&&CharStore.GetFatigue(born)==156);
+        if(ordinaryTutorial)Need(CharStore.GetGrowType(born)==1&&born.AccountId==account);
         if(controlled3147){
             var summary=await Controlled3147Story.RunAsync(store,game,born,Capture,Role,Current,Step,
                 Quest,Area,OrdinaryRoomMove,label=>phase=label,Pin,Required("RUST_COMMIT"));
@@ -404,9 +418,10 @@ try
         Need(Reply(await Step("select",4,[0,0]),4));
         Need(Current(Capture())?.Phase=="Town");
 
-        var route=TutorialCatalog.Routes.Single(x=>x.Job==9&&!x.EventOnly);
+        var route=ordinaryTutorial?TutorialCatalog.For(born):TutorialCatalog.Routes.Single(x=>x.Job==9&&!x.EventOnly);
         var layout=TutorialCatalog.Find(route.Dungeon)!;
-        var rooms=layout.Rooms.ToArray();Need(rooms.Length==7);
+        var rooms=layout.Rooms.ToArray();Need(rooms.Length==(ordinaryTutorial?4:7));
+        if(ordinaryTutorial)Need(!route.EventOnly&&route.Dungeon==7110&&rooms.Select(x=>x.Id).SequenceEqual(new uint[]{53118,53119,53120,53121}));
         var begin=await Step("tutorial-begin",120,[]);
         Need(Reply(begin,15)&&Reply(begin,16)&&Has(begin,29));
         int kills=0,notices=0;bool duplicate=false;
@@ -443,6 +458,31 @@ try
             }
         }
         var completed=Role(Capture())!;
+        if(ordinaryTutorial){
+            // The original room layout has seven real enemies. Experience
+            // is observed per original actor above, never copied from job9.
+            phase="ordinary-job2-source-terminal";
+            var terminal=Current(Capture())??throw new InvalidOperationException();
+            Need(kills==7&&notices==1&&terminal.Op31Sent&&terminal.SettlementStarted&&CharStore.IsTutorialFinished(completed)&&completed.AccountId==account&&completed.Job==2);
+            ulong terminalExp=CharStore.GetExp(completed);
+            var settled=await Step("tutorial-finish",46,new byte[16]);
+            Need(!Has(settled,34)&&!Has(settled,35)&&!Reply(settled,46)&&CharStore.GetExp(Role(Capture())!)==terminalExp);
+            var beforeConfirm=Role(Capture())!;
+            ulong expected=beforeConfirm.Level<2?Math.Max(CharStore.GetExp(beforeConfirm),CharStore.TotalExpForLevel(2)):CharStore.GetExp(beforeConfirm);
+            var confirmed=await Step("tutorial-level-confirm",475,[]);
+            var actual=Role(Capture())!;
+            Need(Reply(confirmed,475)&&actual.Level==2&&CharStore.GetExp(actual)==expected&&CharStore.IsTutorialFinished(actual));
+            var returned=await Step("tutorial-return",42,[]);
+            var ordinaryHome=Current(Capture())!;
+            Need(Reply(returned,42)&&ordinaryHome.Phase=="Town"&&ordinaryHome.Town==38&&ordinaryHome.Area==0&&!ordinaryHome.InLoginRoom&&CharStore.GetFatigue(Role(Capture())!)==156);
+            var rejected=await Step("tutorial-restart-reject",120,[]);
+            Need(!Reply(rejected,16)&&Current(Capture())?.Phase=="Town"&&CharStore.GetExp(Role(Capture())!)==expected);
+            Need(CharStore.GetAcceptedQuests(Role(Capture())!).Count==0&&CharStore.GetCompletedQuests(Role(Capture())!).Count==0);
+            // Aggregate only; do not export raw account/role/sampled state.
+            File.WriteAllBytes(output,JsonSerializer.SerializeToUtf8Bytes(new{SourceCommit=Next3150Pin,RustCommit=Required("RUST_COMMIT"),Job=2,Grow=1,Rooms=4,Kills=kills,ClearNotices=notices,TerminalExp=terminalExp,Level=actual.Level,FinalExperience=expected,NormalReturn=true,Complete=true}));
+            Console.WriteLine("CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_PASS actual_rooms=4 actual_kills=7 level=2 normal_return=1 no_later_story=true");
+            return;
+        }
         Need(kills==16&&notices==1&&completed.Level==2&&CharStore.IsTutorialFinished(completed)&&CharStore.GetExp(completed)==1248);
         Need(tutorialWear.Count==17&&tutorialWearEligible==6);
         var settle=await Step("tutorial-finish",46,new byte[16]);
@@ -794,7 +834,7 @@ try
 catch
 {
     // Fixed phase labels only, never source data, login or exception contents.
-    Console.WriteLine((privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
+    Console.WriteLine((ordinaryTutorial?"CSHARP_ORDINARY_JOB2_NATURAL_TUTORIAL_FAIL phase=":privateQuestIsolation?"CSHARP_PRIVATE_QUEST_ISOLATION_FAIL phase=":controlled3147?"CSHARP_CONTROLLED_3147_FAIL phase=":controlled3148?"CSHARP_CONTROLLED_3148_FAIL phase=":controlled3150ReadyRecovery?"CSHARP_CONTROLLED_3150_READY_RECOVERY_FAIL phase=":controlled3150PendingRecovery?"CSHARP_CONTROLLED_3150_PENDING_RECOVERY_FAIL phase=":controlled3151Adjacent?"CSHARP_CONTROLLED_3151_ADJACENT_FAIL phase=":controlled3151Entry?"CSHARP_CONTROLLED_3151_FIRST_ROOM_FAIL phase=":controlled3151Accept?"CSHARP_CONTROLLED_3151_ACCEPT_FAIL phase=":controlled3150Settlement?"CSHARP_CONTROLLED_3150_SETTLEMENT_FAIL phase=":controlled3150Terminal?"CSHARP_CONTROLLED_3150_TERMINAL_FAIL phase=":controlled3150MiddleCells?"CSHARP_CONTROLLED_3150_MIDDLE_CELLS_FAIL phase=":controlled3150WholeCell?"CSHARP_CONTROLLED_3150_WHOLE_CELL_FAIL phase=":controlled3150Effects?"CSHARP_CONTROLLED_3150_EVENT_EFFECTS_FAIL phase=":controlled3150OneEvent?"CSHARP_CONTROLLED_3150_ONE_EVENT_FAIL phase=":controlled3150Adjacent?"CSHARP_CONTROLLED_3150_ADJACENT_FAIL phase=":controlled3150FirstReturn?"CSHARP_CONTROLLED_3150_FIRST_RETURN_FAIL phase=":controlled3150Cleanup?"CSHARP_CONTROLLED_3150_CLEANUP_FAIL phase=":controlled3150Directory?"CSHARP_CONTROLLED_3150_DIRECTORY_FAIL phase=":controlled3150?"CSHARP_CONTROLLED_3150_ENTRY_FAIL phase=":controlled3149?"CSHARP_CONTROLLED_3149_FAIL phase=":"CSHARP_NATURAL_3145_PREFLIGHT_FAIL phase=")+phase);
     Environment.ExitCode=1;
 }
 record PhysicalDocument(string Key,long Revision,string Raw);
