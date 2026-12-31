@@ -1,0 +1,174 @@
+name: Original natural first owned fruit juice ordinary use
+on:
+  push:
+    branches: ['hold/prd-a045-first-juice-use-source-20261230']
+    paths:
+      - 'tools/csharp-first-juice-use-source-oracle/**'
+      - '.github/workflows/csharp-a045-first-juice-use-source.yml'
+permissions:
+  contents: read
+concurrency:
+  group: a045-first-juice-use-source-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  RUST_COMMIT: ${{ github.sha }}
+  SOURCE_COMMIT: fd72e69992bcdf9cf46257469944832420df8a28
+jobs:
+  original-first-juice-use:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: panliming666/dof100
+          ref: fd72e69992bcdf9cf46257469944832420df8a28
+          path: .csharp-reference
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Verify fixed original source blobs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$RUST_COMMIT"
+          test "$(git -C .csharp-reference rev-parse HEAD)" = "$SOURCE_COMMIT"
+          # Preserve the independent actual #662 source project byte-for-byte;
+          # this new isolated source fixture reruns its lawful natural setup.
+          test "$(git rev-parse HEAD:tools/csharp-fruit-welfare-source-oracle/Program.cs)" = a584addb9cf7d464917ee4db0afe94caec830788
+          test "$(git rev-parse HEAD:tools/csharp-fruit-welfare-source-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-a046-fruit-welfare-source.yml)" = d10ea895c5efeb6b7fce80a4adfa75c42333df28
+          # Preserve actual #695 original first recipe; no prior source state is imported.
+          test "$(git rev-parse HEAD:tools/csharp-first-fruit-juice-source-oracle/Program.cs)" = 86a55fa4bd0fe36e6255e244fed6fc485cb807ea
+          test "$(git rev-parse HEAD:tools/csharp-first-fruit-juice-source-oracle/Oracle.csproj)" = e03e8a4ad18e6eaa73aee5dd17f0ae87f778f93d
+          test "$(git rev-parse HEAD:.github/workflows/csharp-a044-first-juice-source.yml)" = 9611c448baccce1ed8cd41f7ca2461eec0f19ea6
+          prefix='100CN/02-开发源码/精灵的诗歌/src/FreshRoot'
+          while read -r expected file; do
+            test "$(git -C .csharp-reference rev-parse "HEAD:$prefix/$file")" = "$expected"
+          done <<'BLOBS'
+          6734a2745272ca3eab8dfb10981c3b448235a040 GameServer.FestivalTime.cs
+          06f8388747bb352c8652f3148e523aef7e674c45 Activities03/GameServer.OnlineWelfare03.cs
+          1fe74265f4ee8d39fc40b350c704160cfc766504 Activities03/GameServer.ActivityPulse03.cs
+          14348361f30bd25b4643bcd8f0d2060cdbc7401c Activities03/GameServer.HoneyTime.cs
+          03635e0bed54fd94c31d9f9b844a432aa7f30cf9 ActivityControl.cs
+          de4cea8fa043b27da61222537c6a95024a78d05a GameServer.cs
+          97a1066d64b71d98a9fc48ede9b46bbeb4247227 GameSession.cs
+          47a8dee036b7bb82cb7fbc770596645680e9e256 AuthHttpHost.cs
+          ed009c25902103d9530925f34324e5c179a604ac AuctionHouse.cs
+          0a5c71035d4340701855f28001c46f865c32e720 AuctionSettlement.cs
+          3089558e25f6769729095f4d5d51686232a1b7c6 GameServer.ActivityReceipts.cs
+          a5158c1316ef4a1d46e5725f3cfbab675049275d GameServer.FestivalItems.cs
+          b37a3cf3d66c6dd4010b708a6ddad915bc7b5031 Activities03/GameServer.RewardMail03.cs
+          6e610a271266187d03a488b20fa6a59389164621 Wire.cs
+          34f42bccae177294711b01ea96d26c5d249be7b9 MySqlNativeStorage.cs
+          e0916ed72d44dc7a85c616514237e9dbe4743c48 GiftCatalog.cs
+          130b2eeadedb533b6a3585e160886ff6250f82f0 SummerFruit.Pvf.cs
+          7715ab19c48b2afd09674552670b3743920fe76e GameServer.Mailbox.cs
+          b7672e847a25fe0b8168af5c5ba0a0f1b3d9f11a GameServer.Gifts.cs
+          5bb4cd3536685c1199ab21f086bc9810eae291b1 Activities03/GameServer.SummerJuice03.cs
+          a812bac0cdbe86f60330fb8ec85962a50324199f CharStore.cs
+          d0fc67319d0f489bcc7179b99991a00f07a9d307 CharStore.MySql.cs
+          b4ca7e527c8e0766fa1117c7499dab8945ea894f CharStore.Bag.cs
+          ff372ddf4cde3a9c748c4bdb9aa696ff047b1918 CharStore.BagReceipts.cs
+          f3eaa4758c84555ae100108afb8add6e27b6d4f6 CharStore.Disassembly.cs
+          cfaf87bc90c904a722b1583b17e8a8d68cd4dbcf GameServer.FestivalRoutes.cs
+          3f88e01eff53e71ca8dc9ae985491392235a9fd3 RegularPotions.Pvf.cs
+          da329744e5dbc114a937d9f80a055f53b8c228e1 FestivalSupplies.cs
+          668d79cc33dc8ce9303bf41692a6371e844f4d4b GameServer.Transport.cs
+          dc9d839474025f6e1ba04986c0215c1ce7ea3185 Packets.cs
+          BLOBS
+          git diff --check
+      - name: Actual original natural earned fruit juice to first ordinary use
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          now="$(date -u +%s)"
+          remaining=$(( (79200 - now % 86400 + 86400) % 86400 ))
+          if (( remaining < 3000 )); then
+            echo 'A045 real source day boundary too near for natural timer and source use; no run'
+            exit 1
+          fi
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          label="a045-first-juice-use-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          private_dir="$(mktemp -d "$RUNNER_TEMP/fruit-juice-use-XXXXXX")"
+          cid=''
+          cleanup() {
+            local status=$? found
+            trap - EXIT
+            if ! found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"; then
+              status=1
+            elif [[ -n "$found" ]]; then
+              if [[ "$found" =~ ^[0-9a-f]{64}$ ]] &&
+                 [[ -z "$cid" || "$found" == "$cid" ]] &&
+                 [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" == "$found /$label $label" ]]; then
+                docker rm -fv "$found" >/dev/null 2>&1 || status=1
+              else status=1; fi
+            elif [[ -n "$cid" ]]; then
+              status=1
+            fi
+            rm -rf -- "$private_dir" || status=1
+            exit "$status"
+          }
+          trap cleanup EXIT
+          root_password="$(openssl rand -hex 24)"
+          password="$(openssl rand -hex 24)"
+          db_user="audit_$(openssl rand -hex 6)"
+          game_owner="fixture_$(openssl rand -hex 6)"
+          game_password="$(openssl rand -hex 24)"
+          game_mac="$(openssl rand -hex 6)"
+          printf -v suffix '%s%04d' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+          source_db="dnf100_fruit_juice_use_source_$suffix"
+          for value in "$root_password" "$password" "$db_user" "$game_owner" "$game_password" "$game_mac" "$source_db"; do
+            echo "::add-mask::$value"
+          done
+          export MYSQL_ROOT_PASSWORD="$root_password"
+          image=docker.io/library/mysql@sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea
+          docker pull "$image" > "$private_dir/pull.log" 2>&1
+          cid="$(docker run -d --name "$label" --label "dof100-audit=$label" -e MYSQL_ROOT_PASSWORD -p 127.0.0.1:33360:3306 "$image" --local-infile=OFF --skip-log-bin 2> "$private_dir/start.log")"
+          [[ "$cid" =~ ^[0-9a-f]{64}$ ]]
+          sql() { docker exec -i "$cid" sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" exec mysql -uroot --batch --skip-column-names'; }
+          ready=0
+          for _ in $(seq 1 90); do
+            if docker exec "$cid" sh -c 'test "$(cat /proc/1/comm)" = mysqld' >/dev/null 2>&1 && echo 'SELECT 1;' | sql >/dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" = 1
+          {
+            printf "CREATE USER '%s'@'%%' IDENTIFIED BY '%s';\n" "$db_user" "$password"
+            printf "CREATE DATABASE %s; GRANT ALL ON %s.* TO '%s'@'%%';\n" "$source_db" "$source_db" "$db_user"
+          } | sql > "$private_dir/setup.log" 2>&1
+          docker exec -e "MYSQL_PWD=$password" "$cid" mysql --protocol=TCP --host=127.0.0.1 --user="$db_user" --database="$source_db" --batch --skip-column-names -e "SELECT 1" >/dev/null 2>&1
+          unset MYSQL_ROOT_PASSWORD root_password
+          export RUST_AUTH_TEST_USER="$db_user" RUST_AUTH_TEST_PASSWORD="$password"
+          export CN100_TEST_GAME_OWNER="$game_owner" CN100_TEST_GAME_PASSWORD="$game_password" CN100_TEST_GAME_MAC="$game_mac"
+          export CN100_MYSQL_CONNECTION="Server=127.0.0.1;Port=33360;User ID=$db_user;Password=$password;Database=$source_db;SSL Mode=None;AllowPublicKeyRetrieval=true"
+          echo "::add-mask::$CN100_MYSQL_CONNECTION"
+          if ! dotnet run --project tools/csharp-first-juice-use-source-oracle/Oracle.csproj "-p:CSharpSourceRoot=$GITHUB_WORKSPACE/.csharp-reference/100CN/02-开发源码/精灵的诗歌/src/FreshRoot" -- "$private_dir" --first-juice-use > "$private_dir/source.log" 2>&1; then
+            grep -Ex '(CSHARP_FRUIT_WELFARE_STAGE:(operator-close|closed-auth|closed-entry|operator-enable|active-pulse|natural-online|reclosed-pulse|fresh-closed-auth|fresh-closed-pulse)|CSHARP_A044_JUICE_STAGE:(visible-earned-box|actual-own-box-attachment|actual-owned-deterministic-fruit-box|actual-first-juice-recipe)|CSHARP_A045_JUICE_USE_STAGE:(visible-own-juice|actual-own-juice-attachment|actual-first-juice-use|actual-stale-and-shared-cooldown-refusals))' "$private_dir/source.log" | tail -8 || true
+            grep -oE 'error CS[0-9]{4}|Program\.cs:(line )?[0-9]{1,5}' "$private_dir/source.log" | sort -u | tail -n 8 || true
+            echo 'Original own natural first juice use failed (private log withheld)'
+            exit 1
+          fi
+          grep -Fxq 'CSHARP_A045_FIRST_JUICE_USE_PASS real_auth=2 natural_minutes30=1 actual_own_fruit_box_claim_open=1 actual_recipe30=1 actual_own_juice_attachment=1 actual_juice_c44_use=1 real_shared_cooldown10s=1 duplicate_attachment_use_and_cooldown_denials_zero=true fresh_closed_unchanged=true no_extra_grant_or_persistent_effect=true' "$private_dir/source.log"
+          echo 'CSHARP_A045_FIRST_JUICE_USE_PASS real_auth=2 natural_minutes30=1 actual_own_fruit_box_claim_open=1 actual_recipe30=1 actual_own_juice_attachment=1 actual_juice_c44_use=1 real_shared_cooldown10s=1 duplicate_attachment_use_and_cooldown_denials_zero=true fresh_closed_unchanged=true no_extra_grant_or_persistent_effect=true'
+          unset CN100_MYSQL_CONNECTION CN100_TEST_GAME_OWNER CN100_TEST_GAME_PASSWORD CN100_TEST_GAME_MAC RUST_AUTH_TEST_USER RUST_AUTH_TEST_PASSWORD
+      - name: Remove only this run's isolated container and attached anonymous volume
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          label="a045-first-juice-use-source-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
+          found="$(docker ps -aq --no-trunc --filter "name=^/$label$" 2>/dev/null)"
+          if [[ -z "$found" ]]; then exit 0; fi
+          if [[ ! "$found" =~ ^[0-9a-f]{64}$ ]] ||
+             [[ "$(docker inspect --type container --format '{{.Id}} {{.Name}} {{index .Config.Labels "dof100-audit"}}' "$found" 2>/dev/null)" != "$found /$label $label" ]] ||
+             ! docker rm -fv "$found" >/dev/null 2>&1; then
+            echo 'A045 exact isolated cleanup failed'
+            exit 1
+          fi
