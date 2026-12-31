@@ -1,7 +1,7 @@
 name: O028 scoped public source catalog release artifact smoke
 on:
   push:
-    branches: ['draft/prd-o028-scoped-release-ticket-catalog']
+    branches: ['hold/prd-o028-scoped-release-ticket-catalog']
     paths:
       - 'apps/native-host/resources/native-entry/release-ticket-catalog-manifest.json'
       - 'apps/native-host/resources/native-entry/awakening-ticket-catalog.json'
