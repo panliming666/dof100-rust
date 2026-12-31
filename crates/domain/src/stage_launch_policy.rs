@@ -2,7 +2,7 @@
 //! Existing source eligibility remains authoritative in both modes.
 use crate::{
     content_stage::{ContentStage, ProgressionPolicy, StageExperiencePlan},
-    native_level_progression::OriginalLevelXp,
+    native_level_progression::{OriginalLevelXp, experience_for_level},
     native_stage_manifest::{StageContentKey, StageManifest},
 };
 
@@ -69,6 +69,7 @@ pub enum LaunchExperienceDeferred {
     MissingQualification,
     LaterStagePolicy,
     ExistingBeyondLimit,
+    InvalidSourceQuestFloor,
 }
 
 impl StageLaunch {
@@ -165,5 +166,122 @@ impl StageLaunch {
         ProgressionPolicy::new(effective)
             .plan_verified_amount(current, earned)
             .map_err(|_| D::ExistingBeyondLimit)
+    }
+    /// Additional XP from an independently resolved original quest hand-in
+    /// level floor (QuestCatalog.NextStoryLevel), evaluated AFTER its actual
+    /// ordinary awarded EXP. Zero is no floor. This does not resolve quests,
+    /// infer qualification, or modify rewards/tasks. In staged mode the same
+    /// effective cap clamps this distinct source XP path as the normal award.
+    pub fn compare_verified_quest_floor(
+        self,
+        qualified: Option<ContentStage>,
+        current: OriginalLevelXp,
+        source_floor: u8,
+    ) -> Result<StageExperiencePlan, LaunchExperienceDeferred> {
+        let required = if source_floor == 0 || source_floor <= current.level() {
+            0
+        } else {
+            experience_for_level(source_floor)
+                .map_err(|_| LaunchExperienceDeferred::InvalidSourceQuestFloor)?
+                .saturating_sub(current.total_exp())
+        };
+        self.compare_verified_exp(qualified, current, required)
+    }
+}
+
+#[cfg(test)]
+mod quest_floor_tests {
+    use super::*;
+    use ContentStage::{Level86, Level90};
+    use LaunchExperienceDeferred as D;
+
+    #[test]
+    fn original_quest_catch_up_cannot_bypass_effective_86_or_90_cap() {
+        // Source fd72 QuestCatalog.NextStoryLevel explicitly names floor86
+        // (3851 et al.) and floor96 (BoardAirshipQuest=12122). This is a
+        // mathematical comparison only, not an admitted or completed quest.
+        let cap86 = experience_for_level(86).unwrap();
+        let cap90 = experience_for_level(90).unwrap();
+        let floor96 = experience_for_level(96).unwrap();
+        let first = OriginalLevelXp::restore(85, cap86 - 10).unwrap();
+        let released90 = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        let earned = released90
+            .compare_verified_exp(Some(Level86), first, 4)
+            .unwrap();
+        let floor = released90
+            .compare_verified_quest_floor(Some(Level86), earned.original.after, 96)
+            .unwrap();
+        assert_eq!(floor.original.after.total_exp(), cap86);
+        assert_eq!(floor.original.after.level(), 86);
+        assert_eq!(floor.original.applied_character_exp, 6);
+        assert_eq!(floor.discarded_at_stage_cap, floor96 - cap86);
+        let repeat = released90
+            .compare_verified_quest_floor(Some(Level86), floor.original.after, 96)
+            .unwrap();
+        assert_eq!(repeat.original.after, floor.original.after);
+        assert_eq!(repeat.original.applied_character_exp, 0);
+        let released86 = StageLaunch::Staged {
+            release_highest: Level86,
+        };
+        assert_eq!(
+            released86
+                .compare_verified_quest_floor(Some(Level90), earned.original.after, 96)
+                .unwrap(),
+            floor
+        );
+        // A separately independently qualified90 account still receives only
+        // a NEW source event; the earlier discarded floor amount is not banked.
+        let next = released90
+            .compare_verified_quest_floor(Some(Level90), floor.original.after, 96)
+            .unwrap();
+        assert_eq!(next.original.after.total_exp(), cap90);
+        assert_eq!(next.original.applied_character_exp, cap90 - cap86);
+        assert_eq!(next.discarded_at_stage_cap, floor96 - cap90);
+    }
+
+    #[test]
+    fn original_floor_86_legacy_and_unknown_or_invalid_stage_inputs() {
+        let cap86 = experience_for_level(86).unwrap();
+        let current = OriginalLevelXp::restore(85, cap86 - 1).unwrap();
+        let staged = StageLaunch::Staged {
+            release_highest: Level90,
+        };
+        let exact = staged
+            .compare_verified_quest_floor(Some(Level90), current, 86)
+            .unwrap();
+        assert_eq!(exact.original.after.level(), 86);
+        assert_eq!(exact.original.applied_character_exp, 1);
+        assert_eq!(exact.discarded_at_stage_cap, 0);
+        assert_eq!(
+            staged.compare_verified_quest_floor(None, current, 0),
+            Err(D::MissingQualification)
+        );
+        assert_eq!(
+            staged.compare_verified_quest_floor(Some(Level86), current, 101),
+            Err(D::InvalidSourceQuestFloor)
+        );
+        let over = OriginalLevelXp::restore(86, cap86 + 1).unwrap();
+        assert_eq!(
+            staged.compare_verified_quest_floor(Some(Level86), over, 0),
+            Err(D::ExistingBeyondLimit)
+        );
+        let legacy = StageLaunch::Legacy
+            .compare_verified_quest_floor(None, current, 96)
+            .unwrap();
+        assert_eq!(
+            legacy.original.after.total_exp(),
+            experience_for_level(96).unwrap()
+        );
+        assert_eq!(legacy.discarded_at_stage_cap, 0);
+        assert_eq!(
+            StageLaunch::Legacy
+                .compare_verified_quest_floor(None, current, 0)
+                .unwrap()
+                .original
+                .after,
+            current
+        );
     }
 }
