@@ -287,14 +287,11 @@ impl NativeMysqlStore {
             return Err(StoreError::RevisionConflict);
         }
         let (account_ordinal, row, role_digest) = own_role(&mut tx, owner, role, false)?;
-        let own_registration = expected_registration(
-            owner,
-            role,
-            crate::growth_welcome_first::registration_level(&row, revision),
-            registered,
-            revision,
-        )
-        .ok_or(StoreError::RevisionConflict)?;
+        let own_registration =
+            crate::growth_welcome_first::admission::expected_registration_for_row(
+                &row, registered, revision,
+            )
+            .ok_or(StoreError::RevisionConflict)?;
         registration_matches(
             &mut tx,
             owner,
@@ -302,8 +299,13 @@ impl NativeMysqlStore {
             &world_digest,
             &own_registration,
         )?;
-        let (document, document_digest) =
-            document_read(&mut tx, owner, role, revision, registered, now)?;
+        let (document, document_digest) = if let Some(tier) =
+            crate::growth_welcome_first::level20_archive::Tier::from_observed_role(&row, revision)
+        {
+            reward_archive::document_read_rewarded(&mut tx, &row, tier, registered, now)?
+        } else {
+            document_read(&mut tx, owner, role, revision, registered, now)?
+        };
         // Exact actual same-transaction RosterRead for pending first only,
         // with private prior raw digests and default/absent document guard.
         let pending_roster_read = if revision == 1 {
@@ -821,3 +823,8 @@ pub(crate) use acceleration9501_paid::{
     Verified9503Settled, Verified9507Paid, Verified9507Settled, VerifiedAcceleration9501Entry,
     VerifiedLevel10Claim,
 };
+
+pub(crate) use acceleration9501_paid::Verified9503Reward;
+
+#[path = "growth_welcome_level20_archive.rs"]
+mod reward_archive;

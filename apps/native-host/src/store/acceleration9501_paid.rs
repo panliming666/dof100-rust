@@ -178,3 +178,5 @@ impl NativeMysqlStore {
         Ok(known)
     }
 }
+
+pub(crate) use clear::Verified9503Reward;

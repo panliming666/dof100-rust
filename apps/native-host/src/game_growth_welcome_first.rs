@@ -209,11 +209,20 @@ pub(super) fn publish_actual(
     }) {
         return Ok(());
     }
-    if admission.kind() == ArchiveKind::Retained {
+    if matches!(
+        admission.kind(),
+        ArchiveKind::Retained | ArchiveKind::Rewarded(_)
+    ) {
         if !admission.profile().is_closed()
             && current_owner(s, v, &admission).as_ref() == Some(&owner)
         {
-            packets(writer, &growth_welcome_first::info_packets(false))?;
+            let mut info = growth_welcome_first::info_packets(false);
+            for packet in &mut info {
+                if packet.class == 0 && packet.opcode == 1589 && packet.body.len() == 43 {
+                    packet.body[1] = admission.claimed_level_display();
+                }
+            }
+            packets(writer, &info)?;
             if admission.natural_lv2_confirmed_projection() {
                 // Real current retained C4 and its exact own publication
                 // only. No new command, role selection, or route permission.

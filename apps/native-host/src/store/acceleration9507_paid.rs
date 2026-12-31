@@ -370,3 +370,5 @@ mod next9502;
 pub(crate) use next9502::{
     Verified9502Paid, Verified9502Settled, Verified9503Paid, Verified9503Settled,
 };
+
+pub(crate) use next9502::Verified9503Reward;

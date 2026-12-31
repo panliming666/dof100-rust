@@ -303,3 +303,15 @@ impl NativeMysqlStore {
         result
     }
 }
+
+#[path = "acceleration9503_level20_reward.rs"]
+mod level20_reward;
+pub(crate) use level20_reward::Verified9503Reward;
+#[cfg(test)]
+#[path = "acceleration9503_reward_preimage.rs"]
+mod reward_preimage;
+impl Verified9503Settled {
+    pub(crate) fn document(&self) -> &JourneyDocument {
+        &self.settled.document
+    }
+}

@@ -1079,6 +1079,7 @@ pub(super) fn return_known_settled(
         guild_id: s.scene_guild,
         guild_group: s.scene_circle,
     };
+    let entry_ticks = s.room_runtime.dungeon_entered_at_ticks;
     let view = s.room_runtime.exit_view();
     let context = crate::town_exit::TownExitContext {
         selected: true,
@@ -1141,5 +1142,13 @@ pub(super) fn return_known_settled(
             packet.compressed,
         )?;
     }
+    // Optional new reward witness only after the original real return frames.
+    // Failure to observe it leaves the already-completed old return intact.
+    s.returned9503 = reward::Returned9503::after_actual_return(run, entry_ticks, s, v)
+        .ok()
+        .flatten();
     Ok(true)
 }
+
+#[path = "game_acceleration9503_reward.rs"]
+pub(crate) mod reward;
