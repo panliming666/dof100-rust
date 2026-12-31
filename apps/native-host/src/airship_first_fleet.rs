@@ -219,6 +219,7 @@ pub(crate) struct FirstFleetScope<'a> {
     row: &'a CharacterRecord,
     day: i32,
     market: i32,
+    now: i64,
 }
 impl<'a> FirstFleetScope<'a> {
     /// Only future existing actual authenticated/selected owner and validated
@@ -264,6 +265,7 @@ impl<'a> FirstFleetScope<'a> {
             row: physical,
             day,
             market,
+            now: trusted_now,
         }))
     }
 }
@@ -347,6 +349,101 @@ fn exact_side(default: &Value, day: i32) -> Value {
     next["Today"] = json!({"1":1,"7":1});
     next
 }
+/// Only the original exact A144 same-day claimed Pixel archive plus the
+/// independent initial Fleet/Ship fields. No other event/archive is accepted.
+fn cross_pixel_prior(raw: &Value, row: &CharacterRecord, now: i64) -> Result<bool, StoreError> {
+    let defaults = NativeFestivalCatalog::pinned()?.normalize_account(None)?;
+    let Some(owner) = raw
+        .get("Festivals")
+        .and_then(|v| v.get(&row.account_id))
+        .and_then(Value::as_object)
+    else {
+        return Ok(false);
+    };
+    if !owner.contains_key("Air2557") || !owner.contains_key("Ship") {
+        return Ok(false);
+    }
+    let mut prior = raw.clone();
+    prior["Festivals"][&row.account_id]["Air2557"] = defaults["Air2557"].clone();
+    prior["Festivals"][&row.account_id]["Ship"] = defaults["Ship"].clone();
+    Ok(crate::pixel_daily_side_claim::exact_claimed_archive(
+        &prior, row, now,
+    ))
+}
+fn cross_image(
+    raw: &Value,
+    row: &CharacterRecord,
+    day: i32,
+    now: i64,
+) -> Result<Option<Image>, StoreError> {
+    if service_day(now)? != day || !cross_pixel_prior(raw, row, now)? {
+        return Ok(None);
+    }
+    let defaults = NativeFestivalCatalog::pinned()?.normalize_account(None)?;
+    let owner = &raw["Festivals"][&row.account_id];
+    let fleet = &owner["Air2557"];
+    let side = &owner["Ship"];
+    if fleet == &defaults["Air2557"] && side == &defaults["Ship"] {
+        return Ok(Some(Image::Fresh {
+            document: raw.clone(),
+            owner: owner.clone(),
+        }));
+    }
+    let Some(sites) = Sites::from_fleet(fleet) else {
+        return Ok(None);
+    };
+    if fleet == &exact_fleet(&defaults["Air2557"], day, &sites)
+        && side == &exact_side(&defaults["Ship"], day)
+    {
+        Ok(Some(Image::SameDay(sites)))
+    } else {
+        Ok(None)
+    }
+}
+pub(crate) fn exact_cross_document(row: &CharacterRecord, raw: &Value, day: i32, now: i64) -> bool {
+    cross_image(raw, row, day, now).ok().flatten().is_some()
+}
+pub(crate) fn exact_cross_first_transition(
+    row: &CharacterRecord,
+    prior: &Value,
+    next: &Value,
+    day: i32,
+    now: i64,
+) -> bool {
+    if !matches!(
+        cross_image(prior, row, day, now),
+        Ok(Some(Image::Fresh { .. }))
+    ) || !matches!(
+        cross_image(next, row, day, now),
+        Ok(Some(Image::SameDay(_)))
+    ) {
+        return false;
+    }
+    let mut reversed = next.clone();
+    for key in ["Air2557", "Ship"] {
+        reversed["Festivals"][&row.account_id][key] =
+            prior["Festivals"][&row.account_id][key].clone();
+    }
+    &reversed == prior
+}
+/// A complete same-day mixed archive is only a selection support read,
+/// not a fleet formation, claim or spending witness.
+pub(crate) fn exact_cross_first_fleet_archive(
+    row: &CharacterRecord,
+    raw_owner: &Value,
+    normalized: &Value,
+    now: i64,
+    whole: &Value,
+) -> bool {
+    raw_owner == normalized
+        && whole.get("Festivals").and_then(|v| v.get(&row.account_id)) == Some(raw_owner)
+        && service_day(now).ok().is_some_and(|day| {
+            matches!(
+                cross_image(whole, row, day, now),
+                Ok(Some(Image::SameDay(_)))
+            )
+        })
+}
 enum Image {
     Fresh { document: Value, owner: Value },
     SameDay(Sites),
@@ -357,6 +454,11 @@ fn image(
 ) -> Result<Option<Image>, StoreError> {
     if saved.revision < 0 || (saved.revision == 0) != saved.document.is_none() {
         return Ok(None);
+    }
+    if let Some(raw) = saved.document.as_ref()
+        && let Some(cross) = cross_image(raw, scope.row, scope.day, scope.now)?
+    {
+        return Ok(Some(cross));
     }
     let default_doc = NativeJourneyCatalog::pinned()?.document(None)?;
     let document = saved
@@ -476,11 +578,13 @@ pub(crate) struct FirstFleetWrite {
     snapshot: FleetPhysical,
     expected: JourneyDocument,
     next: Value,
+    cross: Option<(i32, i64)>,
 }
 pub(crate) struct FirstFleetParts {
     pub(crate) snapshot: FleetPhysical,
     pub(crate) expected: JourneyDocument,
     pub(crate) next: Value,
+    pub(crate) cross: Option<(i32, i64)>,
 }
 impl FirstFleetWrite {
     pub(crate) fn into_parts(self) -> FirstFleetParts {
@@ -488,6 +592,7 @@ impl FirstFleetWrite {
             snapshot: self.snapshot,
             expected: self.expected,
             next: self.next,
+            cross: self.cross,
         }
     }
 }
@@ -509,6 +614,10 @@ pub(crate) fn plan_first_login(
     let Some(image) = image(scope, saved)? else {
         return Ok(None);
     };
+    let cross = saved
+        .document
+        .as_ref()
+        .is_some_and(|raw| exact_cross_document(scope.row, raw, scope.day, scope.now));
     let (write, sites) = match image {
         Image::SameDay(sites) => (None, sites),
         Image::Fresh {
@@ -528,6 +637,7 @@ pub(crate) fn plan_first_login(
                     snapshot: scope.snapshot.clone(),
                     expected: saved.clone(),
                     next: document,
+                    cross: cross.then_some((scope.day, scope.now)),
                 }),
                 sites,
             )
@@ -656,6 +766,96 @@ mod tests {
         }
         format!("{:x}", Sha256::digest(bytes))
     }
+    #[test]
+    fn exact_cross_first_fleet_preserves_pixel_claimed_archive() {
+        // Detached source shape comparison only, no real role or mail write.
+        let s = fixture();
+        let ctx = scope(&s);
+        let mut book = NativeFestivalCatalog::pinned()
+            .unwrap()
+            .normalize_account(None)
+            .unwrap();
+        book["Town601"]["Version"] = json!(1);
+        book["Pixel"]["Day"] = json!(ctx.day);
+        book["Pixel"]["Revision"] = json!(1);
+        book["Pixel"]["LastConnect"] = json!(ctx.day);
+        book["Pixel"]["PixelBossMask"] = json!(0);
+        book["Pixel"]["Today"] = json!({"0":1,"3":0});
+        book["Pixel"]["Total"] = json!({"0":1,"1":1,"2":1,"17":0});
+        let mut entered = crate::mailbox::default_document();
+        entered["Festivals"][&s.row().account_id] = book;
+        let prior = JourneyDocument {
+            revision: 1,
+            document: Some(entered),
+        };
+        let acquired = crate::pixel_daily_side_claim::expected_daily_claim(
+            &prior,
+            s.row(),
+            ctx.day,
+            NOW,
+            NOW,
+            &[0x59, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+        )
+        .unwrap()
+        .unwrap();
+        let claimed = acquired.document().clone();
+        let prior = JourneyDocument {
+            revision: 2,
+            document: Some(claimed.clone()),
+        };
+        assert!(read_existing(&ctx, &prior, true).unwrap().is_none());
+        let plan = plan_first_login(&ctx, &prior, true).unwrap().unwrap();
+        let parts = plan.write.unwrap().into_parts();
+        assert_eq!(parts.cross, Some((ctx.day, NOW)));
+        assert!(exact_cross_first_transition(
+            s.row(),
+            &claimed,
+            &parts.next,
+            ctx.day,
+            NOW,
+        ));
+        assert_eq!(parts.next["Mails"], claimed["Mails"]);
+        assert_eq!(parts.next["NextId"], claimed["NextId"]);
+        let owner = &parts.next["Festivals"][&s.row().account_id];
+        assert!(exact_cross_first_fleet_archive(
+            s.row(),
+            owner,
+            owner,
+            NOW,
+            &parts.next
+        ));
+        let retained = JourneyDocument {
+            revision: 3,
+            document: Some(parts.next.clone()),
+        };
+        let later = plan_first_login(&ctx, &retained, true).unwrap().unwrap();
+        assert!(later.write.is_none());
+        assert_eq!(later.body, plan.body);
+        for (field, bad) in [("PixelCoins", json!(1001)), ("Revision", json!(3))] {
+            let mut malformed = parts.next.clone();
+            malformed["Festivals"][&s.row().account_id]["Pixel"][field] = bad;
+            assert!(!exact_cross_document(s.row(), &malformed, ctx.day, NOW));
+        }
+        let mut malformed = parts.next.clone();
+        malformed["Mails"][0]["Items"][0]["Count"] = json!(41);
+        assert!(!exact_cross_document(s.row(), &malformed, ctx.day, NOW));
+        malformed = parts.next.clone();
+        malformed["Mails"][0]["ToCharId"] = json!(2);
+        assert!(!exact_cross_document(s.row(), &malformed, ctx.day, NOW));
+        malformed = parts.next.clone();
+        malformed["Festivals"][&s.row().account_id]["Air2557"]["Version"] = json!(2);
+        assert!(!exact_cross_document(s.row(), &malformed, ctx.day, NOW));
+        malformed = parts.next.clone();
+        malformed["Festivals"]["other"] = json!({});
+        assert!(!exact_cross_document(s.row(), &malformed, ctx.day, NOW));
+        assert!(!exact_cross_document(
+            s.row(),
+            &parts.next,
+            ctx.day + 1,
+            NOW + 86400
+        ));
+    }
+
     #[test]
     fn genuine_entropy_membership_canonical_first_login_same_day_stable() {
         let s = fixture();

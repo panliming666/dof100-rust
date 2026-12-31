@@ -215,12 +215,43 @@ fn current_document<Q: Queryable>(
     owner: &str,
     locked: bool,
 ) -> Result<Option<(i64, String)>, StoreError> {
+    current_document_mode(sql, owner, locked, None)
+}
+
+fn current_document_mode<Q: Queryable>(
+    sql: &mut Q,
+    owner: &str,
+    locked: bool,
+    cross: Option<(u16, i32)>,
+) -> Result<Option<(i64, String)>, StoreError> {
     let mut doc = crate::journey::NativeJourneyCatalog::pinned()?.document(None)?;
     doc.as_object_mut()
         .ok_or(StoreError::InvalidRecord)?
         .remove("Festivals")
         .ok_or(StoreError::InvalidRecord)?;
     let mut own = crate::festival::NativeFestivalCatalog::pinned()?.normalize_account(None)?;
+    if let Some((role, day)) = cross {
+        if role == 0 || day <= 0 {
+            return Err(StoreError::InvalidRecord);
+        }
+        doc["NextId"] = serde_json::json!(2);
+        doc["Mails"] = serde_json::json!([{
+            "Id":1,"ToCharId":role,"ToAccount":owner,
+            "Sender":"像素勇士大创造","Title":"像素勇士大创造","Body":"像素勇士大创造任务奖励已送达。",
+            "Gold":0,"Cera":0,"Items":[{"RawItem":null,"Transfer":null,"ItemId":490020712,"Count":40,"Claimed":false}],
+            "Read":false,"Claimed":false,"GoldClaimed":false,"Saved":false
+        }]);
+        own["Town601"]["Version"] = serde_json::json!(1);
+        let pixel = &mut own["Pixel"];
+        pixel["Day"] = serde_json::json!(day);
+        pixel["Revision"] = serde_json::json!(2);
+        pixel["LastConnect"] = serde_json::json!(day);
+        pixel["PixelBossMask"] = serde_json::json!(0);
+        pixel["Today"] = serde_json::json!({"0":1,"3":0});
+        pixel["Total"] = serde_json::json!({"0":1,"1":1,"2":1,"17":0});
+        pixel["DailyClaims"] = serde_json::json!(1);
+        pixel["PixelCoins"] = serde_json::json!(1000);
+    }
     for (section, keys) in [
         (
             "Air2557",
@@ -238,8 +269,25 @@ fn current_document<Q: Queryable>(
     let doc_default = crate::source_state_json::state(&doc)?;
     let own_fixed = crate::source_state_json::state(&own)?;
     let suffix = if locked { " FOR UPDATE" } else { "" };
+    // For the independent A146 branch only, compare the same full canonical
+    // document with the single already-known own Pixel attachment; its two
+    // timestamps are the sole additional integer fields and validated in Rust.
+    let shape = if cross.is_some() {
+        DOCUMENT_SHAPE
+            .replace(
+                "JSON_REMOVE(payload,'$.Festivals')",
+                "JSON_REMOVE(payload,'$.Festivals','$.Mails[0].CreatedAt','$.Mails[0].ExpiresAt')",
+            )
+            .replace(
+                "JSON_LENGTH(JSON_EXTRACT(payload,'$.Festivals'))=0 OR",
+                "FALSE OR",
+            )
+            + " AND JSON_TYPE(JSON_EXTRACT(payload,'$.Mails[0].CreatedAt'))='INTEGER' AND JSON_TYPE(JSON_EXTRACT(payload,'$.Mails[0].ExpiresAt'))='INTEGER'"
+    } else {
+        DOCUMENT_SHAPE.to_owned()
+    };
     let statement = format!(
-        "SELECT revision,CASE WHEN {DOCUMENT_SHAPE} THEN payload ELSE NULL END FROM cn100_documents WHERE document_key='auction-mailbox'{suffix}"
+        "SELECT revision,CASE WHEN {shape} THEN payload ELSE NULL END FROM cn100_documents WHERE document_key='auction-mailbox'{suffix}"
     );
     let raw: Option<(i64, Option<String>)> = sql
         .exec_first(
@@ -248,7 +296,7 @@ fn current_document<Q: Queryable>(
         )
         .map_err(|_| StoreError::Unavailable)?;
     match raw {
-        None => Ok(None),
+        None if cross.is_none() => Ok(None),
         Some((revision, Some(payload))) if revision > 0 && payload.len() <= RECORD_LIMIT => {
             Ok(Some((revision, payload)))
         }
@@ -324,6 +372,40 @@ impl NativeMysqlStore {
         Ok(saved)
     }
 
+    /// Independent exact same-day prior Pixel receipt plus initial Fleet only.
+    pub(crate) fn first_cross_fleet_document(
+        &self,
+        owner: &str,
+        selected: u16,
+        day: i32,
+        now: i64,
+    ) -> Result<JourneyDocument, StoreError> {
+        let mut conn = Self::connection(&self.config)?;
+        Self::require_schema(&mut conn)?;
+        let mut tx = conn
+            .start_transaction(
+                TxOpts::default()
+                    .set_isolation_level(Some(IsolationLevel::RepeatableRead))
+                    .set_access_mode(Some(AccessMode::ReadOnly))
+                    .set_with_consistent_snapshot(true),
+            )
+            .map_err(|_| StoreError::Unavailable)?;
+        singleton_owner_scope(&mut tx)?;
+        let _ = current_own_account(&mut tx, owner, false)?;
+        let row = current_own_single_role(&mut tx, owner, selected, false)?;
+        let (revision, raw) = current_document_mode(&mut tx, owner, false, Some((selected, day)))?
+            .ok_or(StoreError::InvalidRecord)?;
+        let value: Value = serde_json::from_str(&raw).map_err(|_| StoreError::InvalidRecord)?;
+        if !crate::airship_first_fleet::exact_cross_document(&row, &value, day, now) {
+            return Err(StoreError::InvalidRecord);
+        }
+        tx.rollback().map_err(|_| StoreError::Unavailable)?;
+        Ok(JourneyDocument {
+            revision,
+            document: Some(value),
+        })
+    }
+
     pub(crate) fn commit_first_fleet_current(
         &self,
         opaque: FirstFleetWrite,
@@ -332,6 +414,7 @@ impl NativeMysqlStore {
         let expected = parts.expected;
         let snapshot = parts.snapshot;
         let document = parts.next;
+        let cross = parts.cross;
         let own = snapshot.row();
         if snapshot.revision() <= 0
             || !document.is_object()
@@ -368,7 +451,17 @@ impl NativeMysqlStore {
         if revision != snapshot.revision() || world_digest != snapshot.world_digest() {
             return Err(StoreError::RevisionConflict);
         }
-        let stored = current_document(&mut tx, &own.account_id, true)?;
+        let cross_mode = cross.map(|(day, _)| (own.id, day));
+        let stored = current_document_mode(&mut tx, &own.account_id, true, cross_mode)?;
+        if let Some((day, now)) = cross
+            && !expected.document.as_ref().is_some_and(|prior| {
+                crate::airship_first_fleet::exact_cross_first_transition(
+                    own, prior, &document, day, now,
+                )
+            })
+        {
+            return Err(StoreError::RevisionConflict);
+        }
         match (&stored, expected.document.as_ref()) {
             (None, None) if expected.revision == 0 => {}
             (Some((revision, raw)), Some(prior))
@@ -410,6 +503,18 @@ impl NativeMysqlStore {
                 if tx.affected_rows() != 1 {
                     return Err(StoreError::RevisionConflict);
                 }
+            }
+        }
+        if let Some((day, now)) = cross {
+            let actual = current_document_mode(&mut tx, &own.account_id, true, cross_mode)?
+                .ok_or(StoreError::RevisionConflict)?;
+            if actual.0 != next
+                || serde_json::from_str::<Value>(&actual.1).ok().as_ref() != Some(&document)
+                || !crate::airship_first_fleet::exact_cross_document(own, &document, day, now)
+            {
+                tx.rollback()
+                    .map_err(|_| StoreError::CommitOutcomeUnknown)?;
+                return Err(StoreError::RevisionConflict);
             }
         }
         tx.commit().map_err(|_| StoreError::CommitOutcomeUnknown)?;
