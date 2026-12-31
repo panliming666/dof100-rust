@@ -599,6 +599,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         config,
         stage_config,
     )?);
+    store
+        .check_launch_realm_consistency()
+        .map_err(|_| "native stage launch realm inconsistent or unavailable")?;
     let (auth_address, game_address, game_config) = local_game_config()?;
     let pending = Arc::new(PendingLogins::default());
     let auth_listener = TcpListener::bind(auth_address)?;

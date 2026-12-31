@@ -508,6 +508,9 @@ impl NativeGameServer {
             .launch_config()
             .require_live_startup_ready()
             .map_err(|_| io::Error::other("native staged launch runtime not yet ready"))?;
+        store.check_launch_realm_consistency().map_err(|_| {
+            io::Error::other("native stage launch realm inconsistent or unavailable")
+        })?;
         let NativeActivityInput {
             file: activity_file,
             journey: journey_schedule_override,

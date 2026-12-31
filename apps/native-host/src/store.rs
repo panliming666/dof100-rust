@@ -57,6 +57,7 @@ mod roles;
 mod selection;
 mod session;
 mod stage_account_init;
+mod stage_launch_realm;
 pub(crate) use stage_account_init::FreshInsertWitness as FreshStageInsertWitness;
 #[cfg(test)]
 mod stage_account_init_tests;
