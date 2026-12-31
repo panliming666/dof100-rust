@@ -32,6 +32,8 @@ pub(in crate::game::airship_first_fleet_delivery) struct TradePublished {
     profile: Profile,
     evidence: FormationEvidence,
     stage: TradeStage,
+    queued_bytes: i32,
+    before_sale_refresh: bool,
 }
 
 fn formed_evidence(
@@ -98,6 +100,8 @@ pub(in crate::game::airship_first_fleet_delivery) fn observe_actual_formation_fo
         profile: context.profile.clone(),
         evidence: first,
         stage: TradeStage::Buy,
+        queued_bytes: 0,
+        before_sale_refresh: false,
     })
 }
 
@@ -120,6 +124,15 @@ impl TradePublished {
                 SALE_REQUEST
             },
         )
+    }
+    pub(in crate::game::airship_first_fleet_delivery) fn observe_frame(
+        &mut self,
+        len: usize,
+    ) -> io::Result<()> {
+        let len = i32::try_from(len).map_err(|_| io::Error::other("airship frame length"))?;
+        self.before_sale_refresh = self.sold() && self.queued_bytes > 0;
+        self.queued_bytes = self.queued_bytes.saturating_sub(len).max(0);
+        Ok(())
     }
     pub(in crate::game::airship_first_fleet_delivery) fn sold(&self) -> bool {
         self.stage == TradeStage::Sold
@@ -309,6 +322,7 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_trade(
     state: &State,
     context: &TradeContext,
     known: &KnownTrade,
+    unread: impl FnOnce() -> io::Result<i32>,
 ) -> io::Result<Option<TradePublished>> {
     if !current_active(
         session,
@@ -347,6 +361,11 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_trade(
     {
         return Ok(None);
     }
+    let queued_bytes = if context.stage == TradeStage::Sale {
+        unread().ok().filter(|n| *n >= 0).unwrap_or(0)
+    } else {
+        0
+    };
     send_packets(writer, known.packets())?;
     if context.stage != TradeStage::Sale
         || !current_active(
@@ -365,6 +384,8 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_known_trade(
         profile: context.profile.clone(),
         evidence: current.clone(),
         stage: TradeStage::Sold,
+        queued_bytes,
+        before_sale_refresh: false,
     }))
 }
 
@@ -442,6 +463,8 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_retained_trade(
                 profile: profile.clone(),
                 evidence: first,
                 stage: TradeStage::Sale,
+                queued_bytes: 0,
+                before_sale_refresh: false,
             },
         ))))
     } else {
@@ -504,7 +527,7 @@ pub(in crate::game::airship_first_fleet_delivery) fn confirm_actual_sale_ready(
 /// One no-write sequential empty-slot refusal only, after the current
 /// source sold panel and exact response. The source static default receipt
 /// text is used; the previous actual oracle asserted count/order only.
-/// No generic queued-cargo tracker or new positive authorization.
+/// Only actual prior sold publication and its queued local ordinary frame boundary; no new positive authorization.
 pub(in crate::game::airship_first_fleet_delivery) fn publish_empty_refusal(
     writer: &mut SharedWriter,
     session: &Session,
@@ -587,7 +610,11 @@ pub(in crate::game::airship_first_fleet_delivery) fn publish_empty_refusal(
     }
     crate::ordinary3_entry::feedback(
         &mut plan.exact_packets,
-        "飞空艇 · 交易未完成。请核对货舱和当前港口后重试。本次未扣货物或银币。",
+        if published.before_sale_refresh {
+            "飞空艇 · 上一笔交易后该格的货物有变化，请看刷新后的货舱再选。本次未扣货物或银币。"
+        } else {
+            "飞空艇 · 交易未完成。请核对货舱和当前港口后重试。本次未扣货物或银币。"
+        },
     )
     .map_err(db)?;
     send_packets(writer, &plan.exact_packets)?;

@@ -138,6 +138,12 @@ impl State {
             trade_fresh_account,
         });
     }
+    pub(super) fn observe_trade_frame(&mut self, len: usize) -> io::Result<()> {
+        if let Some(trade) = self.trade_published.as_mut() {
+            trade.observe_frame(len)?;
+        }
+        Ok(())
+    }
     pub(super) fn tracking(&self) -> bool {
         self.pending.is_some() || self.active_verified.is_some()
     }
@@ -945,6 +951,7 @@ pub(super) fn try_first_trade(
     services: &Services,
     state: &mut State,
     request: &[u8],
+    unread: impl FnOnce() -> io::Result<i32>,
 ) -> io::Result<bool> {
     if !trade_exact_request(request)
         || !state
@@ -973,7 +980,7 @@ pub(super) fn try_first_trade(
             state.rumor_ready = None;
             state.navigation_published = None;
             state.trade_published = trade_delivery::publish_known_trade(
-                writer, session, services, state, &context, &known,
+                writer, session, services, state, &context, &known, unread,
             )?;
             Ok(true)
         }
