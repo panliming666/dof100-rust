@@ -650,3 +650,9 @@ pub mod native_miang_odd_grade_display;
 pub mod native_worn_fame_source_lookup;
 
 pub mod native_wedding_result_observation;
+
+pub mod native_aeterna_disguise_interval_display;
+pub mod native_aeterna_talin_medicine_display;
+pub mod native_battle_pass_offer_description;
+pub mod native_black_crow_rescue_display;
+pub mod native_earring_refinement_description;

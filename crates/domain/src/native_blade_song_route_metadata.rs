@@ -719,3 +719,57 @@ pub fn source_display(dungeon: u32) -> Option<SourceDisplayMetadata> {
         .find(|row| row.dungeon == dungeon)
         .copied()
 }
+
+/// Original fd72 BladeSongDungeons.cs (1ddfe91ae1e0dab3b6eb15e67b62501fc9f8828b),
+/// BladeSongCatalog.cs (c16cea7d1c37d7fe3bffb76bb91e519281b8614f), and the
+/// blade-dungeon-layouts.json (51797844cef3eeaec449e732390c29d3defe6a49).
+/// Source recommendation and room-basis labels, never player level or gate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BladeStageLevelLabel {
+    pub stage: u8,
+    pub basis_level: u8,
+    pub recommended_min: u8,
+    pub recommended_max: u8,
+}
+
+const BLADE_STAGE_LEVEL_LABELS: [(u8, u8, u8); 10] = [
+    (20, 17, 27),
+    (35, 28, 36),
+    (45, 37, 45),
+    (55, 46, 53),
+    (65, 54, 62),
+    (75, 63, 71),
+    (85, 72, 81),
+    (95, 82, 91),
+    (110, 92, 99),
+    (120, 100, 100),
+];
+
+fn stage_level_label(stage: u8) -> Option<BladeStageLevelLabel> {
+    let &(basis_level, recommended_min, recommended_max) =
+        BLADE_STAGE_LEVEL_LABELS.get(usize::from(stage.checked_sub(1)?))?;
+    Some(BladeStageLevelLabel {
+        stage,
+        basis_level,
+        recommended_min,
+        recommended_max,
+    })
+}
+
+/// The ten activity stages have a recommendation table. Scenario maps do
+/// not use those stage labels, and unknown maps never acquire a default.
+pub fn source_stage_level_label(dungeon: u32) -> Option<BladeStageLevelLabel> {
+    let row = layout(dungeon)?;
+    if row.kind != LayoutKind::Activity {
+        return None;
+    }
+    stage_level_label(row.source_stage)
+}
+
+/// A source recommendation-table label, not a level or route decision.
+pub fn recommended_stage_label(level: u8) -> Option<BladeStageLevelLabel> {
+    let index = BLADE_STAGE_LEVEL_LABELS
+        .iter()
+        .position(|&(_, lo, hi)| (lo..=hi).contains(&level))?;
+    stage_level_label(u8::try_from(index + 1).ok()?)
+}
