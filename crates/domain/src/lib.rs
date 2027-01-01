@@ -671,4 +671,16 @@ pub mod native_guild_benefit_total_display;
 pub mod native_neo_ability_points_display;
 pub mod native_neo_book_experience_observation;
 
+pub mod native_adventure_queue_observation;
+pub mod native_amalgamation_fame_observation;
+pub mod native_blade_song_mission_row_comparison;
+pub mod native_completion_voucher_list_comparison;
+pub mod native_deferred_mail_pressure;
+pub mod native_enchant_fame_observation;
 pub mod native_oculus_named_bonus_display;
+pub mod native_ordinary_party_fatigue_layout;
+pub mod native_purgatory_tier_fame;
+pub mod native_real_jade_fame;
+pub mod native_story_hunt_retry_trace_comparison;
+pub mod native_weekly_special_counter_observation;
+pub mod native_worn_set_link_fame;
