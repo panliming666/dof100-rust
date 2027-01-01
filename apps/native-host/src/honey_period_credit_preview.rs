@@ -225,3 +225,149 @@ mod tests {
         assert!(preview_panel(&old, start).is_err());
     }
 }
+
+/// Display-only numeric labels corresponding to the fixed source
+/// HoneyBook.Status daily branch. These labels neither establish an
+/// entitlement nor indicate whether an actual operation would succeed.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HoneyDailyStatusLabel {
+    /// Already observed elapsed tiers not marked taken, in source order.
+    UntakenTierMinutes(Vec<i64>),
+    AllFourMarkedTaken,
+    NextTierCountdown {
+        tier_minutes: i64,
+        remaining_minutes: i64,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HoneyStatusLabels {
+    pub(crate) daily: HoneyDailyStatusLabel,
+    /// Already observed day-tier labels, independent of daily labels.
+    pub(crate) untaken_period_day_labels: Vec<i32>,
+}
+
+/// Numeric display portion of source HoneyBook.Status. Input must be an
+/// independently observed, already day-projected book. No clock, fresh
+/// projection, reward identity, permission or persisted state is produced.
+pub(crate) fn observed_status_labels(
+    observed: &HoneyCounters,
+) -> Result<HoneyStatusLabels, StoreError> {
+    observed.validate()?;
+    if observed.day < 0 {
+        return Err(invalid());
+    }
+    let tiers = observed.elapsed / STEP;
+    let daily_labels: Vec<i64> = (0i64..4)
+        .filter(|&i| i < tiers && observed.daily_taken & (1 << i) == 0)
+        .map(|i| (i + 1) * 30)
+        .collect();
+    let daily = if !daily_labels.is_empty() {
+        HoneyDailyStatusLabel::UntakenTierMinutes(daily_labels)
+    } else if tiers >= 4 {
+        HoneyDailyStatusLabel::AllFourMarkedTaken
+    } else {
+        HoneyDailyStatusLabel::NextTierCountdown {
+            tier_minutes: (tiers + 1) * 30,
+            remaining_minutes: (STEP - observed.elapsed % STEP + 59_999) / 60_000,
+        }
+    };
+    let untaken_period_day_labels = (0i32..4)
+        .filter(|&i| observed.days >= (i + 1) * 5 && observed.period_taken & (1 << i) == 0)
+        .map(|i| (i + 1) * 5)
+        .collect();
+    Ok(HoneyStatusLabels {
+        daily,
+        untaken_period_day_labels,
+    })
+}
+
+#[cfg(test)]
+mod status_label_tests {
+    use super::*;
+    use HoneyDailyStatusLabel::*;
+
+    // Synthetic value-only observations: no elapsed time is credited.
+    fn book(elapsed: i64, daily_taken: i32, days: i32, period_taken: i32) -> HoneyCounters {
+        HoneyCounters {
+            day: 1,
+            elapsed,
+            daily_taken,
+            days,
+            period_taken,
+            ..HoneyCounters::default()
+        }
+    }
+
+    #[test]
+    fn exact_minute_ceiling_and_daily_tier_boundary() {
+        for (elapsed, taken, tier, remaining) in [
+            (0, 0, 30, 30),
+            (1, 0, 30, 30),
+            (60_000, 0, 30, 29),
+            (STEP - 1, 0, 30, 1),
+            (STEP, 1, 60, 30),
+            (2 * STEP - 60_001, 1, 60, 2),
+            (2 * STEP - 60_000, 1, 60, 1),
+            (FULL - 1, 7, 120, 1),
+        ] {
+            assert_eq!(
+                observed_status_labels(&book(elapsed, taken, 0, 0))
+                    .unwrap()
+                    .daily,
+                NextTierCountdown {
+                    tier_minutes: tier,
+                    remaining_minutes: remaining
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn observed_labels_in_order_and_masks_independent() {
+        let observed = book(FULL, 0b0101, 20, 0b1010);
+        let prior = observed.clone();
+        assert_eq!(
+            observed_status_labels(&observed).unwrap(),
+            HoneyStatusLabels {
+                daily: UntakenTierMinutes(vec![60, 120]),
+                untaken_period_day_labels: vec![5, 15],
+            }
+        );
+        assert_eq!(observed, prior);
+        let all = observed_status_labels(&book(FULL, 15, 20, 15)).unwrap();
+        assert_eq!(all.daily, AllFourMarkedTaken);
+        assert!(all.untaken_period_day_labels.is_empty());
+        for (days, expected) in [
+            (4, vec![]),
+            (5, vec![5]),
+            (9, vec![5]),
+            (10, vec![5, 10]),
+            (15, vec![5, 10, 15]),
+            (20, vec![5, 10, 15, 20]),
+        ] {
+            assert_eq!(
+                observed_status_labels(&book(STEP, 0, days, 0)).unwrap(),
+                HoneyStatusLabels {
+                    daily: UntakenTierMinutes(vec![30]),
+                    untaken_period_day_labels: expected,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_or_invalid_observation_is_not_a_label() {
+        assert!(observed_status_labels(&HoneyCounters::default()).is_err());
+        for old in [
+            book(-1, 0, 0, 0),
+            book(FULL + 1, 0, 1, 0),
+            book(FULL, 0, 0, 0),
+            book(STEP - 1, 1, 1, 0),
+            book(STEP, 0, 4, 1),
+            book(STEP, 0, 21, 0),
+        ] {
+            assert!(observed_status_labels(&old).is_err());
+        }
+    }
+}

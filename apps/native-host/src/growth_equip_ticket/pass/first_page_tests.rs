@@ -299,3 +299,166 @@ fn expected_page_rejects_unobserved_owner_state_day_or_paid_image() -> Result<()
     assert!(expected_first_free_page(&json!({}), "synthetic", 1, seconds)?.is_none());
     Ok(())
 }
+
+#[test]
+fn source_legacy_monday_anchor_same_day_preserves_existing_reward_receipts()
+-> Result<(), StoreError> {
+    // Detached arithmetic over a synthetic old-format ledger; no owner,
+    // real time, persistence, claim or actual migration is involved.
+    let cat = catalog()?;
+    let today = 20_001;
+    let mut observed = State {
+        weekly_anchor: -1,
+        anchor_day: 19_989,
+        week: 19_996,
+        day: today,
+        last_login_day: today,
+        daily: Some(new_rows(&cat.daily[0])),
+        weekly: Some(new_rows(&cat.weekly[1])),
+        seasonal: Some(new_rows(&cat.seasonal)),
+        ..State::default()
+    };
+    // Existing synthetic receipt and claimed weekly row are observable data,
+    // not a path to issue either one.
+    observed.claimed.as_mut().unwrap()[0] = 1;
+    observed.weekly.as_mut().unwrap()[0]
+        .as_mut()
+        .unwrap()
+        .claimed = true;
+    let source_before = serde_json::to_value(&observed).unwrap();
+    let mut expected = source_before.clone();
+    // Source: rounds=(19996-19989)/7=1; current saved day falls in
+    // Thursday week 19999. The source preserves that rotation's rows.
+    expected["Week"] = json!(19_999);
+    expected["WeeklyAnchor"] = json!(19_992);
+    let mut comparison = observed.clone();
+    assert!(refresh(&mut comparison, today)?);
+    assert_eq!(serde_json::to_value(&comparison).unwrap(), expected);
+    assert_eq!(serde_json::to_value(&observed).unwrap(), source_before);
+
+    // A second mathematical comparison on the same day changes nothing.
+    assert!(!refresh(&mut comparison, today)?);
+    assert_eq!(serde_json::to_value(&comparison).unwrap(), expected);
+    // Original future-day guard preserves the entire recorded state.
+    let mut future = observed.clone();
+    assert!(!refresh(&mut future, today - 1)?);
+    assert_eq!(serde_json::to_value(&future).unwrap(), source_before);
+    Ok(())
+}
+
+#[test]
+fn source_first_hints_observed_text_matrix() -> Result<(), StoreError> {
+    // Value-only first-page fixtures; no runtime or task state operation.
+    let page = |day_remainder: i64| -> Result<ViewPlan, StoreError> {
+        expected_first_free_page(
+            &json!({"BattlePass":{}}),
+            "synthetic",
+            1,
+            (20_006 - 20_006 % 7 + day_remainder) * 86_400,
+        )?
+        .ok_or(StoreError::InvalidRecord)
+    };
+    let mut first = page(6)?;
+    let contribution =
+        "探险记 · 公会贡献度 70/150，单人通关推荐地下城每次计 10 点，不需要加入公会。";
+    let week = "每周任务可选其他项目。";
+    let season = "相关赛季任务需等该活动开启后通关。";
+    let neo = "探险记 · 魂·异界尚未开启。";
+    first
+        .state
+        .daily
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|r| r.id == 14)
+        .unwrap()
+        .count = 70;
+    let before = serde_json::to_value(&first.state).unwrap();
+    assert_eq!(
+        first.first_hints(false)?,
+        vec![contribution.to_owned(), format!("{neo}{week}{season}")]
+    );
+    assert_eq!(first.first_hints(true)?, vec![contribution.to_owned()]);
+    assert_eq!(serde_json::to_value(&first.state).unwrap(), before);
+
+    // At the source weekly claim cap, the seasonal advice remains.
+    assert_eq!(catalog()?.weekly_claim_limit, 3);
+    for row in first
+        .state
+        .weekly
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .filter(|r| r.id != 85)
+        .take(3)
+    {
+        row.claimed = true;
+    }
+    assert_eq!(
+        first.first_hints(false)?,
+        vec![contribution.to_owned(), format!("{neo}{season}")]
+    );
+
+    // Both seasonal rows are no longer pending under the source predicate.
+    for row in first.state.seasonal.as_mut().unwrap().iter_mut().flatten() {
+        if row.id == 86 {
+            row.ready = true;
+        } else if row.id == 87 {
+            row.claimed = true;
+        }
+    }
+    assert_eq!(first.first_hints(false)?, vec![contribution.to_owned()]);
+    for row in first.state.weekly.as_mut().unwrap().iter_mut().flatten() {
+        row.claimed = false;
+    }
+    assert_eq!(
+        first.first_hints(false)?,
+        vec![contribution.to_owned(), format!("{neo}{week}")]
+    );
+    first
+        .state
+        .weekly
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|r| r.id == 85)
+        .unwrap()
+        .ready = true;
+    first
+        .state
+        .daily
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|r| r.id == 14)
+        .unwrap()
+        .claimed = true;
+    assert!(first.first_hints(false)?.is_empty());
+
+    let mut hall = page(3)?;
+    let hall_text = "探险记 · 进入公会大厅也可单人完成。解锁赫顿玛尔后，从城镇走进月光酒馆即可。";
+    assert_eq!(
+        hall.first_hints(false)?,
+        vec![hall_text.to_owned(), format!("{neo}{week}{season}")]
+    );
+    hall.state
+        .daily
+        .as_mut()
+        .unwrap()
+        .iter_mut()
+        .flatten()
+        .find(|r| r.id == 19)
+        .unwrap()
+        .ready = true;
+    assert_eq!(
+        hall.first_hints(false)?,
+        vec![format!("{neo}{week}{season}")]
+    );
+    hall.first = false;
+    assert!(hall.first_hints(false)?.is_empty());
+    Ok(())
+}

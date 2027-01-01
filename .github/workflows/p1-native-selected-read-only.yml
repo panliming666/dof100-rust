@@ -1,0 +1,45 @@
+name: P1 native selected read-only unit tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  selected:
+    if: github.head_ref == 'test-p1-native-selected-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust 1.88
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Existing pure native unit functions only
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_one() {
+            local target="$1" test_name="$2"
+            shift 2
+            cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml "$@" "$test_name" -- --exact 2>&1 | tee "/tmp/p1-${target}.log"
+            grep -F '1 passed; 0 failed' "/tmp/p1-${target}.log"
+            echo "P1_SELECTED_PASS ${target}"
+          }
+          run_one assault game_live_activity::tests::assault_gift_owner_receipt_and_malformed_are_read_only --lib
+          run_one honey_subsecond honey_first_claim::tests::source_panel_truncates_subsecond_display_without_rounding_a_tier --lib
+          run_one arad_matrix arad_catalog::capsule_boundary_observation_tests::original_arad_capsule_boundary_matrix --lib
+          run_one arad_login adventure_day::warm_arad_reward::tests::original_login_remaining_read_only_clamp_and_date_boundaries --lib
+          run_one legacy_anchor growth_equip_ticket::pass::first_page_tests::source_legacy_monday_anchor_same_day_preserves_existing_reward_receipts --lib
+          run_one first_hints growth_equip_ticket::pass::first_page_tests::source_first_hints_observed_text_matrix --lib
+          run_one journey_calendar journey::detached_source_calendar_boundaries::observed_day_and_thursday_week_reset_only_the_source_period_fields --lib
+          run_one journey_values journey::detached_source_calendar_boundaries::observed_challenge_readability_preserves_source_integer_boundaries --lib
+          run_one honey_minutes honey_period_credit_preview::status_label_tests::exact_minute_ceiling_and_daily_tier_boundary --test honey_period_credit_audit
+          run_one honey_masks honey_period_credit_preview::status_label_tests::observed_labels_in_order_and_masks_independent --test honey_period_credit_audit
+          run_one honey_invalid honey_period_credit_preview::status_label_tests::unknown_or_invalid_observation_is_not_a_label --test honey_period_credit_audit
+          echo P1_SELECTED_ALL_PASS

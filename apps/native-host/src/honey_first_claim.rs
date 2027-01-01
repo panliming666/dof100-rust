@@ -1117,6 +1117,31 @@ mod tests {
         assert!(c.prior.is_none());
     }
     #[test]
+    fn source_panel_truncates_subsecond_display_without_rounding_a_tier() {
+        // Detached elapsed scalars only: no clock observation, timer owner,
+        // historical document, reward or claim is created by this test.
+        for (elapsed, displayed_seconds) in [
+            (0, 0i32),
+            (1, 0),
+            (999, 0),
+            (1000, 1),
+            (1001, 1),
+            (STEP - 1, 1799),
+            (STEP, 1800),
+            (STEP + 999, 1800),
+            (STEP + 1000, 1801),
+        ] {
+            let book = Book {
+                elapsed,
+                ..Book::default()
+            };
+            let mut expected = vec![0; 52];
+            expected[..4].copy_from_slice(&displayed_seconds.to_le_bytes());
+            assert_eq!(book.panel(), expected);
+        }
+    }
+
+    #[test]
     fn pure_first_slot_transition_exact_panel_and_duplicate_from_static_vectors() {
         let snap = snapshot();
         let scope = HoneyScope::checked(&snap, &snap.characters[0], &snap.characters, true)

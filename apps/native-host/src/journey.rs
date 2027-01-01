@@ -871,3 +871,84 @@ pub fn publish_decision(
         },
     )
 }
+
+#[cfg(test)]
+mod detached_source_calendar_boundaries {
+    use super::*;
+
+    #[test]
+    fn observed_day_and_thursday_week_reset_only_the_source_period_fields() {
+        // Detached existing-history arithmetic; no real clock or owner.
+        // For the original (day - 3) / 7, 740001 opens the next week.
+        let prior = JourneyBook {
+            version: 17,
+            day: 739_999,
+            week: 105_713,
+            login_day: 739_999,
+            today_proper: 2,
+            today_monsters: 3,
+            week_logins: 4,
+            week_proper: 5,
+            week_growth: 6,
+            dismantled_applied: 8,
+            progress: Some(vec![i64::MAX; 12]),
+            taken: Some(vec![9; 12]),
+            power: i32::MAX,
+            gifts: (1u32 << 27) - 1,
+            period_claims: Some(vec![Some("D739999/0".to_owned())]),
+            ..JourneyBook::default()
+        };
+        assert!(prior.readable(prior.day));
+        assert_eq!(prior.at(prior.day), prior);
+
+        let mut daily = prior.clone();
+        daily.day = 740_000;
+        daily.today_proper = 0;
+        daily.today_monsters = 0;
+        assert_eq!(prior.at(740_000), daily);
+
+        let mut weekly = daily.clone();
+        weekly.day = 740_001;
+        weekly.week = 105_714;
+        weekly.week_logins = 0;
+        weekly.week_proper = 0;
+        weekly.week_growth = 0;
+        assert_eq!(daily.at(740_001), weekly);
+        assert_eq!(prior.at(740_001), weekly);
+        assert_eq!(weekly.at(740_001), weekly);
+        // Source refuses reading a future-dated book; At alone does not
+        // rewind its observed period.
+        assert!(!weekly.readable(740_000));
+        assert_eq!(weekly.at(740_000), weekly);
+    }
+
+    #[test]
+    fn observed_challenge_readability_preserves_source_integer_boundaries() {
+        let day = 740_001;
+        let valid = JourneyBook {
+            day,
+            version: i64::MAX - 1,
+            power: i32::MAX,
+            progress: Some(vec![i64::MAX; 12]),
+            taken: Some(vec![9; 12]),
+            gifts: (1u32 << 27) - 1,
+            ..JourneyBook::default()
+        };
+        assert!(valid.readable(day));
+        let mut wrong = valid.clone();
+        wrong.version = i64::MAX;
+        assert!(!wrong.readable(day));
+        let mut wrong = valid.clone();
+        wrong.progress.as_mut().unwrap()[11] = -1;
+        assert!(!wrong.readable(day));
+        let mut wrong = valid.clone();
+        wrong.taken.as_mut().unwrap()[11] = 10;
+        assert!(!wrong.readable(day));
+        let mut wrong = valid.clone();
+        wrong.gifts |= 1u32 << 27;
+        assert!(!wrong.readable(day));
+        let mut wrong = valid.clone();
+        wrong.power = -1;
+        assert!(!wrong.readable(day));
+    }
+}
