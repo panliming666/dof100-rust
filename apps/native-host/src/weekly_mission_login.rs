@@ -525,4 +525,98 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn special_numeric_normalization_never_relaxes_existing_read_or_plan_guard() {
+        use dof100_domain::native_weekly_special_counter_observation::{
+            ObservedSpecialCounterField::*, observed_special_counter_pair,
+        };
+        let (snapshot, row) = fixture(NOW);
+        let week = week_for(service_day(NOW).unwrap()).unwrap();
+        assert_eq!(
+            observed_special_counter_pair(Some(week), Absent),
+            Some((0, 0))
+        );
+        assert!(current_view(&snapshot, &row, &absent(), NOW).is_ok());
+        assert_eq!(observed_special_counter_pair(Some(week), Unknown), None);
+
+        // Synthetic observations only. Even source-normalizable zero
+        // values remain outside both current narrow reader and planner.
+        let cases = [
+            (
+                Present {
+                    week,
+                    daily: 0,
+                    weekly: 0,
+                },
+                json!([week, 0, 0]),
+                (0, 0),
+            ),
+            (
+                Present {
+                    week,
+                    daily: 12,
+                    weekly: 2,
+                },
+                json!([week, 12, 2]),
+                (12, 2),
+            ),
+            (
+                Present {
+                    week,
+                    daily: 13,
+                    weekly: 3,
+                },
+                json!([week, 13, 3]),
+                (12, 2),
+            ),
+            (
+                Present {
+                    week: week - 1,
+                    daily: 2,
+                    weekly: 1,
+                },
+                json!([week - 1, 2, 1]),
+                (0, 0),
+            ),
+            (
+                Present {
+                    week: week + 1,
+                    daily: 2,
+                    weekly: 1,
+                },
+                json!([week + 1, 2, 1]),
+                (0, 0),
+            ),
+            (
+                Present {
+                    week,
+                    daily: -1,
+                    weekly: 1,
+                },
+                json!([week, -1, 1]),
+                (0, 0),
+            ),
+            (Malformed, json!([week, 1]), (0, 0)),
+            (Malformed, json!([week, "1", 1]), (0, 0)),
+            (Malformed, json!(null), (0, 0)),
+        ];
+        for (observed, raw, expected) in cases {
+            assert_eq!(
+                observed_special_counter_pair(Some(week), observed),
+                Some(expected)
+            );
+            let mut changed = row.clone();
+            let mut state = changed.state().unwrap();
+            state["weekly_mission_special_rewards"] = raw;
+            changed.state_json = state.to_string();
+            let mut physical = snapshot.clone();
+            physical.characters[0] = changed.clone();
+            let saved = absent();
+            let before = saved.clone();
+            assert!(current_view(&physical, &changed, &saved, NOW).is_err());
+            assert!(plan_login(&physical, &changed, &saved, NOW).is_err());
+            assert_eq!(saved, before);
+        }
+    }
 }
