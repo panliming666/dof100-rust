@@ -206,13 +206,17 @@ pub fn skill19_body(
     let mut learned = learned_skills(row)?;
     let level = row.level.clamp(1, 100);
     let natural = natural_points_for_level(level).map_err(|_| invalid())?;
-    let panel = (i64::from(natural.sp) + i64::from(bonus(&state, "gm_sp"))).clamp(0, 65535);
-    let spent = state
-        .get("sp_spent")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .max(0);
-    let sp = panel.saturating_sub(spent).max(0) as u32;
+    use dof100_domain::native_skill_point_display::{ObservedSpFacts, project_sp_display};
+    let spent = state.get("sp_spent").and_then(Value::as_i64).unwrap_or(0);
+    let sp = u32::from(
+        project_sp_display(ObservedSpFacts {
+            level,
+            raw_bonus: Some(bonus(&state, "gm_sp")),
+            raw_spent: Some(spent),
+        })
+        .map_err(|_| invalid())?
+        .available_sp,
+    );
     let mut tp = if row.level < 50 {
         0
     } else {
@@ -250,10 +254,40 @@ pub fn skill19_body(
     let awakening = first_awakening_skill(row.job, grow)
         .unwrap_or(None)
         .map(u32::from);
-    for (id, rank, _) in &mut learned {
+    for (id, rank, slot) in &mut learned {
         if *rank == 0 {
             continue;
         }
+        if *id != 174 && Some(*id) != awakening {
+            continue;
+        }
+        use dof100_domain::native_fixed_skill_display::{
+            ObservedLearnedSkillRow, display_observed_skill,
+        };
+        let observed = u16::try_from(*id)
+            .ok()
+            .zip(u8::try_from(*rank).ok())
+            .zip(u8::try_from(*slot).ok())
+            .and_then(|((skill, learned_rank), slot)| {
+                display_observed_skill(
+                    row.job,
+                    grow,
+                    level,
+                    Some(contract_active),
+                    ObservedLearnedSkillRow {
+                        skill,
+                        learned_rank,
+                        slot,
+                    },
+                )
+                .ok()
+            });
+        if let Some(display) = observed {
+            *rank = u32::from(display.display_rank);
+            continue;
+        }
+        // The typed helper is narrower than the existing legacy display
+        // domain. Keep prior rendering for wide rows or unrecognized grow.
         if *id == 174 {
             *rank = u32::from(level);
         } else if Some(*id) == awakening && level >= 50 {
@@ -290,4 +324,158 @@ pub fn skill19_body(
     let mut result = (panel.len() as u32).to_le_bytes().to_vec();
     result.extend(panel);
     Ok(result)
+}
+
+#[cfg(test)]
+mod ordinary_skill_sp_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    // Read only the existing produced numeric display field.
+    fn next_varint(bytes: &[u8], at: &mut usize) -> u32 {
+        let mut value = 0u32;
+        for shift in (0..35).step_by(7) {
+            let byte = bytes[*at];
+            *at += 1;
+            value |= u32::from(byte & 127) << shift;
+            if byte & 128 == 0 {
+                return value;
+            }
+        }
+        panic!("invalid display integer")
+    }
+
+    #[test]
+    fn existing_ordinary_skill_reader_preserves_source_sp_and_legacy_input_fallback() {
+        let catalog = NativeTpCatalog::pinned().unwrap();
+        // Detached display fixtures only; no skill training, point change,
+        // current actor, or authoritative role state is established.
+        for (level, raw_bonus, raw_spent, bonus, spent) in [
+            (1u8, json!(0), json!(0), 0i32, 0i64),
+            (20, json!(30), json!(10), 30, 10),
+            (20, json!(i32::MAX), json!(1), i32::MAX, 1),
+            (20, json!(i32::MIN), json!(0), i32::MIN, 0),
+            (20, json!(0), json!(i64::MAX), 0, i64::MAX),
+            (20, json!(0), json!(i64::MIN), 0, 0),
+            (20, json!("unknown"), json!("unknown"), 0, 0),
+            (20, json!(i64::from(i32::MAX) + 1), json!(null), 0, 0),
+            (0, json!(0), json!(0), 0, 0),
+            (255, json!(0), json!(0), 0, 0),
+        ] {
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "fixture".into(),
+                slot: 0,
+                name: "Fixture".into(),
+                level,
+                job: 2,
+                state_json: json!({
+                    "grow_type": 0,
+                    "gm_sp": raw_bonus,
+                    "sp_spent": raw_spent,
+                    "skills": [[174,1,102]]
+                })
+                .to_string(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let before = row.clone();
+            let bytes = skill19_body(&row, catalog, false).unwrap();
+            let body = &bytes[4..];
+            assert_eq!(&body[..3], &[8, 19, 18]);
+            let mut at = 3;
+            let len = next_varint(body, &mut at) as usize;
+            let first = &body[at..at + len];
+            assert_eq!(first[0], 8);
+            let mut within = 1;
+            let actual_sp = next_varint(first, &mut within);
+            // Exact prior/source SP calculation; preserve the existing host
+            // level clamp, getter defaults and overflow-safe signed bounds.
+            let natural = natural_points_for_level(level.clamp(1, 100)).unwrap();
+            let panel = (i64::from(natural.sp) + i64::from(bonus)).clamp(0, 65535);
+            assert_eq!(actual_sp, panel.saturating_sub(spent).max(0) as u32);
+            at += len;
+            assert_eq!(body[at], 18);
+            at += 1;
+            assert_eq!(next_varint(body, &mut at) as usize, len);
+            assert_eq!(&body[at..], first);
+            assert_eq!(row, before);
+        }
+    }
+
+    #[test]
+    fn existing_ordinary_skill_reader_reuses_fixed_rank_and_retains_legacy_rows() {
+        let catalog = NativeTpCatalog::pinned().unwrap();
+        // Detached existing numeric rows, not acquired skills or a
+        // real actor. Job2 branch1 has first-awakening skill64.
+        for (level, grow, contract, basic, first, basic_slot, first_slot, expected) in [
+            (50u8, 0x11u8, false, 1u32, 3u32, 102u32, 7u32, (50u32, 1u32)),
+            (50, 0x11, true, 1, 3, 102, 7, (50, 2)),
+            (49, 0x11, false, 1, 3, 102, 7, (49, 3)),
+            (100, 0x31, true, 0, 300, 102, 255, (0, 12)),
+            (255, 0xff, false, 300, 5, 255, 500, (100, 5)),
+            (0, 0x11, false, 1, 3, 102, 7, (1, 3)),
+        ] {
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "fixture".into(),
+                slot: 0,
+                name: "Fixture".into(),
+                level,
+                job: 2,
+                state_json: json!({
+                    "grow_type": grow,
+                    "skills": [[174,basic,basic_slot],[64,first,first_slot]]
+                })
+                .to_string(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let before = row.clone();
+            let bytes = skill19_body(&row, catalog, contract).unwrap();
+            let body = &bytes[4..];
+            assert_eq!(&body[..3], &[8, 19, 18]);
+            let mut at = 3;
+            let len = next_varint(body, &mut at) as usize;
+            let style = &body[at..at + len];
+            assert_eq!(style[0], 8);
+            let mut within = 1;
+            let _sp = next_varint(style, &mut within);
+            assert_eq!(style[within], 16);
+            within += 1;
+            let _tp = next_varint(style, &mut within);
+            let mut displayed = BTreeMap::new();
+            while within < style.len() {
+                assert_eq!(style[within], 26);
+                within += 1;
+                let size = next_varint(style, &mut within) as usize;
+                let skill = &style[within..within + size];
+                assert_eq!(skill[0], 8);
+                let mut i = 1;
+                let slot = next_varint(skill, &mut i);
+                assert_eq!(skill[i], 16);
+                i += 1;
+                let id = next_varint(skill, &mut i);
+                assert_eq!(skill[i], 24);
+                i += 1;
+                let rank = next_varint(skill, &mut i);
+                assert_eq!(i, skill.len());
+                assert!(displayed.insert(id, (rank, slot)).is_none());
+                within += size;
+            }
+            assert_eq!(
+                displayed,
+                BTreeMap::from([
+                    (174, (expected.0, basic_slot)),
+                    (64, (expected.1, first_slot)),
+                ])
+            );
+            at += len;
+            assert_eq!(body[at], 18);
+            at += 1;
+            assert_eq!(next_varint(body, &mut at) as usize, len);
+            assert_eq!(&body[at..], style);
+            assert_eq!(row, before);
+        }
+    }
 }

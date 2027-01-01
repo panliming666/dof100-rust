@@ -278,8 +278,31 @@ impl NativeCraftView {
                         .copy_from_slice(&e.to_le_bytes());
                 }
             }
-            if c.quality > 0 {
-                row[6..10].copy_from_slice(&c.quality.to_le_bytes());
+            use dof100_domain::native_worn_quality_display::{
+                ObservedCraftQuality, ObservedWornQuality, observe_worn_quality_display,
+            };
+            let template_quality =
+                u32::from_le_bytes(row[6..10].try_into().map_err(|_| invalid())?);
+            let displayed_quality = observe_worn_quality_display(ObservedWornQuality {
+                item_template: Some(item),
+                template_quality: Some(template_quality),
+                craft: Some(ObservedCraftQuality::Recorded {
+                    item_template: c.item,
+                    quality: c.quality,
+                }),
+            })
+            .map_or_else(
+                |_| {
+                    if c.quality > 0 {
+                        c.quality
+                    } else {
+                        template_quality
+                    }
+                },
+                |observed| observed.displayed_quality,
+            );
+            if displayed_quality != template_quality {
+                row[6..10].copy_from_slice(&displayed_quality.to_le_bytes());
             }
             if c.myth.encode_utf16().count() == 10 {
                 row[114..119].copy_from_slice(&hex(&c.myth)?);
@@ -506,6 +529,54 @@ mod worn_quality_reader_tests {
         row[5..9].copy_from_slice(&template_quality.to_le_bytes());
         let original = row;
         absent.apply_actor(&mut row, key, item).unwrap();
+        assert_eq!(row, original);
+    }
+}
+
+#[cfg(test)]
+mod inventory_quality_reader_tests {
+    use super::*;
+
+    #[test]
+    fn existing_inventory_quality_reader_preserves_matching_zero_and_legacy_fallback() {
+        // Original ApplyCraftAttributes reads the template field at +6
+        // and only replaces it for a matching positive quality record.
+        // Detached numerical rows, not a real inventory or transaction.
+        let item = 100050017u32;
+        let template_quality = 44u32;
+        for key in [12, 65548, 131084] {
+            for (shown_item, recorded_item, quality, expected) in [
+                (item, i64::from(item), 0, 44),
+                (item, i64::from(item), 44, 44),
+                (item, i64::from(item), 73, 73),
+                (item, i64::from(item) + 1, 73, 44),
+                (0, 0, 73, 73), // original out-of-domain display fallback
+            ] {
+                let mut state = serde_json::json!({"equipment_craft":{}});
+                state["equipment_craft"][key.to_string()] = serde_json::to_value(CraftState {
+                    item: recorded_item,
+                    quality,
+                    ..Default::default()
+                })
+                .unwrap();
+                let before_state = state.clone();
+                let view = NativeCraftView::read(&state).unwrap();
+                let mut row = [0u8; 153];
+                row[2..6].copy_from_slice(&shown_item.to_le_bytes());
+                row[6..10].copy_from_slice(&template_quality.to_le_bytes());
+                let mut expected_row = row;
+                expected_row[6..10].copy_from_slice(&u32::to_le_bytes(expected));
+                view.apply_core(&mut row, key).unwrap();
+                assert_eq!(row, expected_row);
+                assert_eq!(state, before_state);
+            }
+        }
+        let view = NativeCraftView::read(&serde_json::json!({})).unwrap();
+        let mut row = [0u8; 153];
+        row[2..6].copy_from_slice(&item.to_le_bytes());
+        row[6..10].copy_from_slice(&template_quality.to_le_bytes());
+        let original = row;
+        view.apply_core(&mut row, 12).unwrap();
         assert_eq!(row, original);
     }
 }

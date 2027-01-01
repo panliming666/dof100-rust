@@ -125,29 +125,90 @@ pub(crate) fn equipment_for_client(state: &Value, now: i64) -> Result<Vec<(u8, u
             if slot == 32 && crate::medal_rune::MedalRuneCatalog::pinned()?.hidden(item) {
                 continue;
             }
-            let actor = match slot {
-                11 => 12,
-                12 => 15,
-                13 => 14,
-                14 => 18,
-                15 => 16,
-                16 => 17,
-                17 => 13,
-                18 => 22,
-                19 => 23,
-                20 => 25,
-                21 => 19,
-                22 => 20,
-                23 => 21,
-                24 => 11,
-                25 => 24,
-                _ => slot,
-            };
-            result.push((actor as u8, item as u32));
+            // The existing valid-slot guard above confines the cast to
+            // original internal slots. The typed display helper covers
+            // 11..=25; preserve the old 0..=10 and medal passthrough.
+            let actor =
+                dof100_domain::native_equipment_slot_display::observe_equipment_display_slot(Some(
+                    slot as i32,
+                ))
+                .map_or(slot as u8, |observed| observed.display_index);
+            result.push((actor, item as u32));
         }
     }
     if result.len() > u8::MAX as usize {
         return Err(StoreError::InvalidRecord);
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod existing_equipment_display_slot_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_roster_reader_uses_shared_one_way_slots_and_retains_order() {
+        // Detached source display vectors only. Repeated templates illustrate
+        // row order and do not create equipment, ownership or wear eligibility.
+        let item = 400080187u32;
+        let mut observed_rows: Vec<_> = (0..=25).rev().map(|slot| json!([slot, item])).collect();
+        observed_rows.extend([
+            json!([32, 100380017]),
+            json!([13, item]),
+            json!([26, item]),
+            json!([31, item]),
+            json!([-1, item]),
+            json!([33, item]),
+            json!([12, 0]),
+        ]);
+        let state = json!({"equipment": observed_rows});
+        let original = state.clone();
+        let mut expected: Vec<_> = [
+            24u8, 11, 21, 20, 19, 25, 23, 22, 13, 17, 16, 18, 14, 15, 12, 10, 9, 8, 7, 6, 5, 4, 3,
+            2, 1, 0,
+        ]
+        .into_iter()
+        .map(|actor| (actor, item))
+        .collect();
+        expected.extend([(32, 100380017), (14, item)]);
+        assert_eq!(equipment_for_client(&state, 100).unwrap(), expected);
+        assert_eq!(state, original);
+    }
+
+    #[test]
+    fn existing_expiry_and_hidden_medal_filters_run_before_display_mapping() {
+        let state = json!({
+            "equipment": [[13, 400080187], [13, 400080184], [12, 400180181], [32, 100380017]],
+            "equipment_craft": {
+                "65549": {"Item": 400080187, "GrowthUntil": 100},
+                "65548": {"Item": 400180181, "GrowthUntil": 101}
+            }
+        });
+        let original = state.clone();
+        assert_eq!(
+            equipment_for_client(&state, 99).unwrap(),
+            [
+                (14, 400080187),
+                (14, 400080184),
+                (15, 400180181),
+                (32, 100380017)
+            ]
+        );
+        assert_eq!(
+            equipment_for_client(&state, 100).unwrap(),
+            [(14, 400080184), (15, 400180181), (32, 100380017)]
+        );
+        assert_eq!(
+            equipment_for_client(&state, 101).unwrap(),
+            [(14, 400080184), (32, 100380017)]
+        );
+        assert_eq!(state, original);
+        // Fixed pinned hidden flag is already excluded by the old reader.
+        let hidden = 260923001;
+        let catalog = crate::medal_rune::MedalRuneCatalog::pinned().unwrap();
+        assert!(catalog.hidden(hidden));
+        let state = json!({"equipment": [[32, hidden]]});
+        assert!(equipment_for_client(&state, 100).unwrap().is_empty());
+    }
 }

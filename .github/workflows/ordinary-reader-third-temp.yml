@@ -1,0 +1,47 @@
+name: Existing ordinary reader third scoped tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.head_ref == 'feat/ordinary-reader-integration-third'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Focused existing reader tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'craft::worn_quality_reader_tests::' 2>&1 | tee /tmp/third-reader-1.log
+          grep -F '1 passed; 0 failed;' /tmp/third-reader-1.log
+          echo 'THIRD_READER_PASS_1_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'craft::inventory_quality_reader_tests::' 2>&1 | tee /tmp/third-reader-2.log
+          grep -F '1 passed; 0 failed;' /tmp/third-reader-2.log
+          echo 'THIRD_READER_PASS_2_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'jar_progress_panel::tests::' 2>&1 | tee /tmp/third-reader-3.log
+          grep -F '3 passed; 0 failed;' /tmp/third-reader-3.log
+          echo 'THIRD_READER_PASS_3_3'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'roster::existing_equipment_display_slot_tests::' 2>&1 | tee /tmp/third-reader-4.log
+          grep -F '2 passed; 0 failed;' /tmp/third-reader-4.log
+          echo 'THIRD_READER_PASS_4_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'skills::ordinary_skill_sp_display_tests::' 2>&1 | tee /tmp/third-reader-5.log
+          grep -F '2 passed; 0 failed;' /tmp/third-reader-5.log
+          echo 'THIRD_READER_PASS_5_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'personal_cargo::existing_seal_reader_tests::' 2>&1 | tee /tmp/third-reader-6.log
+          grep -F '1 passed; 0 failed;' /tmp/third-reader-6.log
+          echo 'THIRD_READER_PASS_6_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'quest_arrival::npc_tests::ordinary_hunt_query_nonready_three_lane_response' -- --exact 2>&1 | tee /tmp/third-reader-7.log
+          grep -F '1 passed; 0 failed;' /tmp/third-reader-7.log
+          echo 'THIRD_READER_PASS_7_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'quest_progress::typed_clear_progress_tests::' 2>&1 | tee /tmp/third-reader-8.log
+          grep -F '2 passed; 0 failed;' /tmp/third-reader-8.log
+          echo 'THIRD_READER_PASS_8_2'
+          echo 'THIRD_READER_ALL_PASS_13'
