@@ -13,6 +13,8 @@ fn invalid() -> StoreError {
 /// meeting can settle all four colours, but advances the pool revision once.
 pub(crate) fn delta(id: u32) -> Option<[i64; 5]> {
     match id {
+        _ if crate::campaign86::awakening_cost(id) => Some([0, 0, 0, 0, -100]),
+        12829 if crate::campaign86::anton_enabled() => Some([0, 0, 0, 0, -100]),
         3181 => Some([0, 0, 0, 0, 30]),
         3182 => Some([0, 0, 0, 0, -30]),
         3209 => Some([0, 0, 0, 0, -100]),

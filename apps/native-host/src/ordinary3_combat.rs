@@ -1696,6 +1696,20 @@ fn plan39_core(
     if !story && !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)? {
         return Err(invalid());
     }
+    if !story
+        && runtime.hell86.is_some()
+        && snapshot.account.id == row.account_id
+        && !context.battle_pass_open
+        && combat_supported(snapshot, row, runtime)?
+        && crate::ordinary_hell::report(
+            &mut out.runtime,
+            body,
+            &mut TrustedLootRandom,
+            &mut out.packets,
+        )?
+    {
+        return Ok(out);
+    }
     let source_maps = if route == CombatRoute::Story3147 {
         story3147_combat_maps()?
     } else if route == CombatRoute::Story3148 {

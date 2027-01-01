@@ -150,6 +150,8 @@ pub(crate) fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
         4873 | 4875 => Some(&[(38, 0)]),
         // Original ordinary side meetings: NPC2's town-phase table.
         3100 | 3101 => Some(&[(38, 1), (68, 0)]),
+        // NPC 45 uses the same ordinary-town fallback as 3287.
+        4539 | 2002 if crate::campaign86::configured().ok().flatten().is_some() => Some(&[]),
         10100 => Some(&[(39, 0)]),
         // Original ordinary NPC58 fallback. The two distinct gunner
         // career restrictions remain in CharacterEligible.
@@ -205,6 +207,15 @@ pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
+    if crate::campaign86::awakening_cost(id)
+        || id == 12829 && crate::campaign86::anton_enabled()
+        || crate::campaign86::configured()
+            .ok()
+            .flatten()
+            .is_some_and(|book| book.second_collection(id))
+    {
+        return Some(id);
+    }
     matches!(
         id,
         3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270 | 3284 | 3293
@@ -232,10 +243,14 @@ pub(crate) fn collection_progress_response(
     quest: u32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    if !matches!(
+    let supported = matches!(
         quest,
         3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270 | 3284 | 3293
-    ) || !current_owner
+    ) || crate::campaign86::awakening_cost(quest)
+        || quest == 12829 && crate::campaign86::anton_enabled()
+        || crate::campaign86::configured()?.is_some_and(|book| book.second_collection(quest));
+    if !supported
+        || !current_owner
         || runtime.phase != "Town"
         || snapshot.account.id != selected.account_id
         || !runtime.accepted_quests.contains(&quest)
@@ -281,6 +296,7 @@ pub(crate) fn collection_progress_response(
     // 3284/3293 read only normal physically held non-shared materials.
     // Counts always come from the existing checked owner projection.
     if let Some((minimum, prior)) = match quest {
+        12829 => Some((85, 3779)),
         3270 => Some((38, 3269)),
         3284 => Some((40, 3283)),
         3293 => Some((41, 3292)),
@@ -354,7 +370,8 @@ fn plan_npc_current(
     };
     let in_town = runtime.phase == "Town"
         && npc_locations(id).is_some_and(|loc| {
-            (id == 3287 && loc.is_empty()) || loc.contains(&(runtime.town, runtime.area))
+            (matches!(id, 3287 | 4539 | 2002) && loc.is_empty())
+                || loc.contains(&(runtime.town, runtime.area))
         });
     let in_story = runtime.campaign86
         && runtime.phase == "Dungeon"
@@ -413,7 +430,8 @@ fn plan_npc_current(
                     &done.iter().copied().collect(),
                 )
                 || (runtime.town == 11
-                    && (3618..=3694).contains(&id)
+                    && ((3618..=3694).contains(&id)
+                        || crate::campaign86::configured()?.is_some_and(|b| b.second_step(id)))
                     && (row.level < 75 || !done.contains(&3616)))))
         || !accepted.contains(&id)
         || done.contains(&id)

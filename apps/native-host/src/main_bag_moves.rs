@@ -132,6 +132,9 @@ fn slot_evidence(state: &Value, key: i32) -> bool {
                     | "pet_inventory"
                     | "accepted_quests"
                     | "completed_quests"
+                    // Achievement counters include ordinary numbers such as
+                    // 11 clears. They never refer to inventory positions.
+                    | "title_actions"
             ) && (same(name, key) || (value.is_array() || value.is_object()) && nested(value, key))
         })
     })

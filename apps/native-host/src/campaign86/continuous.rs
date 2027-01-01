@@ -20,11 +20,114 @@ fn remaining(s: &NativeAccountSnapshot, row: &CharacterRecord, id: u32) -> u32 {
     .remaining(id)
     .unwrap()
 }
+#[derive(Default)]
+struct Loot {
+    seed: u64,
+    kills: usize,
+    pickups: usize,
+}
+impl crate::ordinary3_combat::LootRandom for Loot {
+    fn draw(
+        &mut self,
+        _: crate::ordinary3_combat::DrawKind,
+        min: i64,
+        max: i64,
+    ) -> Result<i64, StoreError> {
+        self.seed = self
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        Ok(min + ((u128::from(self.seed) * (max - min) as u128) >> 64) as i64)
+    }
+}
+impl Loot {
+    fn kill(
+        &mut self,
+        s: &mut NativeAccountSnapshot,
+        row: &mut CharacterRecord,
+        room: &mut RoomRuntime,
+        uid: u32,
+    ) {
+        let book = configured().unwrap().unwrap();
+        self.kills += 1;
+        if room.dungeon_entered_at_ticks == 0 {
+            room.dungeon_entered_at_ticks = NOW * 10000000 + self.kills as i64;
+        }
+        let first = 202000 + room.ground_drops.len() as u32;
+        book.world_loot(room, uid, self).unwrap();
+        let keys = room
+            .ground_drops
+            .range(first..)
+            .filter_map(|(&key, d)| {
+                ((self.kills < 9000 && matches!(d.item, 3027 | 3020))
+                    || Campaign::story_gear(d.item).is_some())
+                .then_some(key)
+            })
+            .collect::<Vec<_>>();
+        for key in keys {
+            s.characters[0] = row.clone();
+            let p = book
+                .pickup_story(s, row, room, &key.to_le_bytes(), NOW, &json!([]))
+                .unwrap();
+            assert!(
+                p.candidate.is_some(),
+                "pickup {} in {} at {}",
+                room.ground_drops[&key].item,
+                room.map_id,
+                room.siroco_chain_quest
+            );
+            *room = p.runtime;
+            *row = p.character;
+            s.characters[0] = row.clone();
+            self.pickups += 1;
+        }
+    }
+    fn provision(&mut self, s: &mut NativeAccountSnapshot, row: &mut CharacterRecord, id: u32) {
+        let bag = crate::tutorial_flags::inventory(&row.state().unwrap(), NOW);
+        if bag.iter().filter(|r| (9..=40).contains(&r.0)).count() >= 14
+            || matches!(id, 3209 | 3270 | 3346 | 3622 | 3729)
+        {
+            crate::ordinary_starter_disassembly::recycle_loot(s, row, NOW, self);
+        }
+        if matches!(id, 3346 | 3622 | 3617 | 3729) {
+            eprintln!(
+                "provision {id} kills={} pool={} materials={:?}",
+                self.kills,
+                s.globals["AccountFixedMaterials"][&row.account_id]["Counts"],
+                crate::tutorial_flags::inventory(&row.state().unwrap(), NOW)
+                    .iter()
+                    .filter(|b| matches!(b.1, 3166 | 3020 | 3027))
+                    .collect::<Vec<_>>()
+            );
+        }
+        if id == 3617 {
+            *row = crate::roger_ordinary::quest_material(row, NOW);
+            s.characters[0] = row.clone();
+        }
+        let needs: &[u32] = match id {
+            3346 => &[30],
+            3729 => &[200, 200, 200, 200],
+            _ => &[],
+        };
+        for (idx, &amount) in needs.iter().enumerate() {
+            let pool = &s.globals["AccountFixedMaterials"][&row.account_id]["Counts"];
+            let deficit = amount.saturating_sub(pool[idx].as_u64().unwrap() as u32);
+            assert!(
+                pool[4].as_u64().unwrap() >= u64::from(deficit) * 5,
+                "exchange {id} pool {pool}"
+            );
+            if deficit > 0 {
+                crate::seria_gold_shop::quest_exchange(s, row, 3033 + idx as u32, deficit);
+            }
+        }
+    }
+}
 fn objectives(
     s: &mut NativeAccountSnapshot,
     mut row: CharacterRecord,
     parent: u32,
     id: u32,
+    loot: &mut Option<Loot>,
 ) -> CharacterRecord {
     let book = configured().unwrap().unwrap();
     let n = &book.nodes[&id];
@@ -40,9 +143,41 @@ fn objectives(
         ..Default::default()
     };
     let mut dungeon = None;
-    if n.kind != "[quest clear]"
+    if !awakening_cost(id)
+        && n.kind != "[quest clear]"
         && let Some(l) = book.layout(id).or_else(|| book.layout(parent))
     {
+        // Re-run the Energy Center layout while its quest remains active.
+        // Only use the regular monster rolls and C43 receipts. Like the other
+        // encounter fixtures this does not simulate a calendar or fatigue.
+        if id == 3708
+            && let Some(source) = loot
+        {
+            for run in 0..1000 {
+                let pool = &s.globals["AccountFixedMaterials"][&row.account_id]["Counts"];
+                let cost = (0..4)
+                    .map(|i: usize| 200_u64.saturating_sub(pool[i].as_u64().unwrap()) * 5)
+                    .sum::<u64>();
+                if pool[4].as_u64().unwrap() >= cost {
+                    eprintln!("supplemental runs {run}");
+                    break;
+                }
+                let mut farm = runtime(l);
+                farm.accepted_quests = active.clone();
+                for (index, cell) in l.rooms.iter().enumerate() {
+                    farm.map_id = cell.id;
+                    farm.room = index as i32;
+                    for &uid in &book.rooms[&cell.id].enemies {
+                        let Some(updated) = book.record(&mut farm, &row, Some(uid)).unwrap() else {
+                            continue;
+                        };
+                        row = updated;
+                        source.kill(s, &mut row, &mut farm, uid);
+                    }
+                }
+                source.provision(s, &mut row, id);
+            }
+        }
         for _ in 0..30 {
             let mut room = runtime(l);
             room.accepted_quests = active.clone();
@@ -82,6 +217,9 @@ fn objectives(
                         continue;
                     };
                     row = r;
+                    if let Some(loot) = loot {
+                        loot.kill(s, &mut row, &mut room, uid);
+                    }
                     if let Some(m) = book.rooms[&cell.id].monsters.iter().find(|m| m[0] == uid) {
                         row = book
                             .collect(&room, &row, m[1], if m[3] == 5 { 2 } else { 1 }, NOW)
@@ -196,16 +334,22 @@ fn objectives(
 #[test]
 #[ignore = "requires private AradForge story86 index"]
 fn gunner_full_chain() {
-    chain(false);
+    chain(false, None);
 }
 
 #[test]
 #[ignore = "requires private AradForge story86 index"]
 fn blank_account_pays_3209_from_quest_equipment() {
-    chain(true);
+    chain(true, None);
 }
 
-fn chain(blank: bool) {
+#[test]
+#[ignore = "requires private AradForge story86 index"]
+fn gunner_from_drops_and_recipes() {
+    chain(true, Some(Loot::default()));
+}
+
+fn chain(blank: bool, mut loot: Option<Loot>) {
     let mut row = starter_gunner();
     let mut s = snapshot(&row);
     if !blank {
@@ -219,14 +363,29 @@ fn chain(blank: bool) {
         ]);
         row.state_json = state.to_string();
         s.characters[0] = row.clone();
-        s.globals["AccountFixedMaterials"][&row.account_id]["Counts"] =
-            json!([230, 200, 200, 200, 620, 0, 0, 0, 0, 0, 0, 0]);
+        s.globals["AccountFixedMaterials"][&row.account_id]["Counts"] = json!([
+            230,
+            200,
+            200,
+            200,
+            if single_awakening() { 720 } else { 620 },
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+        ]);
     }
     let catalog = NativeQuestCatalog::pinned().unwrap();
     let path = gunner_path();
     for &id in path.iter().skip(9) {
         eprintln!("C31 {id} lv {}", row.level);
-        if blank
+        if let Some(source) = &mut loot {
+            s.characters[0] = row.clone();
+            source.provision(&mut s, &mut row, id);
+        } else if blank
             && (id == 3209
                 || crate::tutorial_flags::inventory(&row.state().unwrap(), NOW)
                     .iter()
@@ -259,7 +418,7 @@ fn chain(blank: bool) {
                 continue;
             }
             s.characters[0] = row.clone();
-            row = objectives(&mut s, row, id, step);
+            row = objectives(&mut s, row, id, step, &mut loot);
             s.characters[0] = row.clone();
             if crate::quest_shared_cube::delta(step).is_some() {
                 let globals = crate::quest_shared_cube::updated_globals(&s, &row.account_id, step)
@@ -279,15 +438,23 @@ fn chain(blank: bool) {
                 .unwrap_or_else(|| panic!("handin {id} remaining {}", remaining(&s, &row, id)));
         }
         assert!(done(&row, id));
-        if blank && id == 3209 {
+        if blank && loot.is_none() && id == 3209 {
             return;
         }
     }
-    assert!(!blank);
+    assert!(!blank || loot.is_some());
     assert_eq!(row.level, 86);
     let pool = &s.globals["AccountFixedMaterials"][&row.account_id];
-    assert_eq!(pool["Counts"], json!(vec![0; 12]));
-    assert_eq!(pool["Revision"], 7);
+    if let Some(loot) = loot {
+        assert!(loot.pickups > 0);
+        eprintln!(
+            "campaign end kills {} picked {} fixed {}",
+            loot.kills, loot.pickups, pool
+        );
+    } else {
+        assert_eq!(pool["Counts"], json!(vec![0; 12]));
+        assert_eq!(pool["Revision"], 7 + u64::from(single_awakening()));
+    }
     for id in path {
         assert!(done(&row, id));
     }

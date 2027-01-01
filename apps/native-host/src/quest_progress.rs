@@ -284,9 +284,24 @@ impl NativeQuestProgressCatalog {
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
-                Self::from_source_json(include_bytes!(
+                let mut catalog = Self::from_source_json(include_bytes!(
                     "../resources/native-entry/quest-progress.json"
-                ))
+                ))?;
+                if crate::campaign86::single_awakening() {
+                    for (id, _) in crate::quests::NativeQuestCatalog::pinned()?.awakening_steps() {
+                        catalog.kinds.insert(id, "collection".into());
+                        catalog.npc.remove(&id);
+                        catalog.clears.remove(&id);
+                        catalog.wisdom.remove(&id);
+                        catalog.collections.insert(
+                            id,
+                            Collection {
+                                requirements: vec![crate::quest_shared_cube::ITEM, 100],
+                            },
+                        );
+                    }
+                }
+                Ok(catalog)
             })
             .as_ref()
             .map_err(|e| *e)
@@ -378,7 +393,7 @@ impl NativeQuestProgressCatalog {
             && i32::from(pet.level) >= step.level
             && (serial == 0 || serial == pet.serial))
     }
-    fn equipment(&self, item: u32) -> (i32, i32, i32) {
+    pub(crate) fn equipment(&self, item: u32) -> (i32, i32, i32) {
         self.equipment
             .binary_search_by_key(&i64::from(item), |r| r[0])
             .map(|i| {
@@ -864,12 +879,7 @@ impl<'a> NativeQuestProgressView<'a> {
                     if id == 20738 && !self.requires(id) {
                         1
                     } else {
-                        let req = &self
-                            .catalog
-                            .collections
-                            .get(&id)
-                            .ok_or_else(invalid)?
-                            .requirements;
+                        let req = self.catalog.collection_costs(id).ok_or_else(invalid)?;
                         let mut totals = BTreeMap::<i64, i64>::new();
                         for pair in req.chunks_exact(2) {
                             *totals.entry(pair[0]).or_default() += pair[1];
@@ -995,9 +1005,16 @@ impl NativeQuestProgressCatalog {
             let entries = npc.data.len().saturating_sub(1) / 2;
             return npc.data[..entries * 2].to_vec();
         }
-        self.collections
-            .get(&id)
-            .map_or_else(Vec::new, |q| q.requirements.clone())
+        self.collection_costs(id).unwrap_or_default().to_vec()
+    }
+    // The staged radio client uses 100 colourless cubes for Anton.
+    // Progress and actual payment must agree, including the shared slot.
+    fn collection_costs(&self, id: u32) -> Option<&[i64]> {
+        if id == 12829 && crate::campaign86::anton_enabled() {
+            Some(&[crate::quest_shared_cube::ITEM, 100])
+        } else {
+            Some(&self.collections.get(&id)?.requirements)
+        }
     }
     pub(crate) fn is_npc_or_collection_objective(&self, id: u32) -> bool {
         self.npc.contains_key(&id) || self.collections.contains_key(&id)

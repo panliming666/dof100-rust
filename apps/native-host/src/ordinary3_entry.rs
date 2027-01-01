@@ -643,6 +643,7 @@ pub fn plan(
     runtime.pre_dungeon_y = runtime.y;
     runtime.pre_dungeon_dir = runtime.dir;
     let mut state = crate::daily_fatigue::normalize_fatigue(&row.state()?, context.now)?;
+    runtime.hell86 = None;
     let number = |value: Option<&Value>, default: i32| {
         value
             .and_then(Value::as_i64)
@@ -655,14 +656,37 @@ pub fn plan(
         .and_then(Value::as_i64)
         .and_then(|value| i32::try_from(value).ok())
         .map_or(156, |value| value.clamp(0, raw_limit.max(0)));
-    if readable <= 0 {
+    let tournament = story && matches!(dungeon, 123 | 124);
+    if readable <= 0 && !tournament {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         feedback(&mut packets, "疲劳值已耗尽，请恢复疲劳后再进入地下城。")?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
+    if crate::ordinary_hell::requested(body)
+        && (crate::campaign86::configured()?.is_some()
+            || crate::stage_resources::configured()?.is_some())
+    {
+        let admission = match crate::stage_resources::configured()? {
+            Some(resources) if !story && context.entered_ticks > 0 => {
+                crate::ordinary_hell::admit(resources, row, &runtime, body, &state, context.now)?
+            }
+            _ => None,
+        };
+        let Some((run, paid)) = admission else {
+            packets.push(packet(1, 16, vec![0, 20, 0]));
+            feedback(&mut packets, "深渊派对 · 请确认地区任务、难度和入场材料。")?;
+            return Ok(finish(row.clone(), context.runtime.clone(), packets, false));
+        };
+        runtime.hell86 = Some(run);
+        state = paid;
+    }
     let limit = raw_limit.clamp(0, 65535);
     let current = number(state.get("fatigue"), limit).clamp(0, limit);
-    let remaining = current.saturating_sub(1).max(0);
+    let remaining = if tournament {
+        current
+    } else {
+        current.saturating_sub(1).max(0)
+    };
     state["fatigue"] = json!(remaining);
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
@@ -816,6 +840,13 @@ pub fn plan(
             0,
         ],
     ));
+    if runtime.hell86.is_some() {
+        packets.extend(crate::wisdom_pillar::entry::inventory_changes(
+            row,
+            &character,
+            context.now,
+        )?);
+    }
     packets.push(packet(1, 16, reply));
     if changed {
         let quests = crate::quests::NativeQuestCatalog::pinned()?;
@@ -843,6 +874,24 @@ pub fn plan(
         dungeon,
         permission,
     )?);
+    let fatigue = (limit - remaining) as u16;
+    let mut fatigue_body = fatigue.to_le_bytes().to_vec();
+    fatigue_body.extend((limit as u16).to_le_bytes());
+    fatigue_body.extend([0; 6]);
+    if tournament {
+        if !crate::campaign86::second::start(&mut runtime, &character, context.now, &mut packets)? {
+            return Ok(finish(
+                row.clone(),
+                context.runtime.clone(),
+                vec![packet(1, 16, vec![0, 20, 0])],
+                false,
+            ));
+        }
+        runtime.room_load = context.loopback;
+        runtime.backpack_init_sent = true;
+        packets.push(packet(0, 36, fatigue_body));
+        return Ok(finish(character, runtime, packets, true));
+    }
     let (info, map) = if let Some((l, d)) = campaign {
         let first = l.rooms.get(runtime.room as usize).ok_or_else(invalid)?;
         (
@@ -864,10 +913,6 @@ pub fn plan(
     runtime.backpack_init_sent = true;
     packets.push(packet(0, 28, info));
     packets.push(packet(0, 29, map));
-    let fatigue = (limit - remaining) as u16;
-    let mut fatigue_body = fatigue.to_le_bytes().to_vec();
-    fatigue_body.extend((limit as u16).to_le_bytes());
-    fatigue_body.extend([0; 6]);
     packets.push(packet(0, 36, fatigue_body));
     packets.push(packet(
         0,
@@ -906,6 +951,9 @@ fn ordinary_bodies(
     let mut info = STANDARD.decode(raw_info).map_err(|_| invalid())?;
     if info.len() < 10 {
         return Err(invalid());
+    }
+    if let Some(run) = &runtime.hell86 {
+        run.info(&mut info)?;
     }
     if let Some(route) = route {
         info[7] = if route.maze != 255 {

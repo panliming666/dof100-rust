@@ -32,6 +32,9 @@ pub(crate) fn requested(
         return Ok(false);
     }
     let active = quests::accepted_ids(&row.state()?)?;
+    if matches!(dungeon, 123 | 124) {
+        return Ok(active.iter().any(|id| book.in_tournament(*id, dungeon)));
+    }
     Ok(book.directory.entries.iter().any(|e| {
         e.dungeon == dungeon
             && e.layouts
@@ -97,6 +100,9 @@ impl Campaign {
         now: i64,
         packets: &mut Vec<EntryPacket>,
     ) -> Result<CharacterRecord, StoreError> {
+        if matches!(r.dungeon_id, 123 | 124) {
+            return Ok(row.clone()); // only N372 opponents count in this arena
+        }
         let started = r.settlement_started;
         let Some(mut updated) = self.record(r, row, actor)? else {
             return Ok(row.clone());
@@ -160,6 +166,9 @@ impl Campaign {
         b: &[u8],
         now: i64,
     ) -> Result<(CharacterRecord, Vec<EntryPacket>), StoreError> {
+        if matches!(r.dungeon_id, 123 | 124) {
+            return self.tournament_command(r, snapshot, row, op, b, now);
+        }
         let mut packets = vec![];
         let mut next = row.clone();
         if self

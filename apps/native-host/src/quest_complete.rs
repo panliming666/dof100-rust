@@ -43,6 +43,26 @@ struct Reward {
     fix: Vec<Vec<i64>>,
     sel: Vec<Vec<i64>>,
 }
+impl Rewards {
+    // C# quest-rewards, 2eeba68f. Each of the 63 routes has the same
+    // no-item, level-scaled award. The sixth step explicitly disables gold.
+    pub(crate) fn insert_second_step(&mut self, id: u32, terminal: bool) -> Result<(), StoreError> {
+        let reward = Reward {
+            lv: 75,
+            exp: 545256,
+            diff: 110,
+            epic: 0,
+            ign: 1,
+            gold: if terminal { -1 } else { 0 },
+            fix: vec![],
+            sel: vec![],
+        };
+        if self.quests.insert(id, Some(reward)).is_some() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
 // Exact fixed-source metadata and 83 detached source Resolve samples for
 // the ordinary 10100 side dialogue. This adds no completion or reward path:
 // the existing actual C34 owner/physical/accepted/ready/CAS checks still run.
@@ -435,6 +455,75 @@ fn midline_catalog() -> Result<&'static Rewards, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+impl Rewards {
+    // quest-rewards.json.gz @ 2eeba68f45a1a86259722db908173d7841723825
+    // Reuse the pinned curve and category table. These are side quests,
+    // never prerequisites injected into the epic story graph.
+    pub(crate) fn add_single_awakenings(&mut self) -> Result<(), StoreError> {
+        for (id, stage) in NativeQuestCatalog::pinned()?.awakening_steps() {
+            if crate::quests::northmyre(id) {
+                if !self.quests.contains_key(&id) {
+                    return Err(invalid());
+                }
+            } else if stage == 2 {
+                self.insert_second_step(id, true)?;
+            } else {
+                let reward = Reward {
+                    lv: 50,
+                    exp: 180840,
+                    diff: 110,
+                    epic: 0,
+                    ign: 1,
+                    gold: -1,
+                    fix: vec![],
+                    sel: vec![],
+                };
+                if self.quests.insert(id, Some(reward)).is_some() {
+                    return Err(invalid());
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn add_entry_quests(&mut self) -> Result<(), StoreError> {
+        for (id, lv, exp, diff) in [
+            (4539, 81, 623411, 30),
+            (2002, 85, 710417, 30),
+            (12829, 85, 765595, 110),
+        ] {
+            let fix = if id == 12829 {
+                vec![
+                    vec![10095688, 3, -1, -1],
+                    vec![10095689, 3, -1, -1],
+                    vec![10095690, 3, -1, -1],
+                    vec![10095687, 1, -1, -1],
+                ]
+            } else {
+                Vec::new()
+            };
+            if self.quests.contains_key(&id)
+                || fix.iter().any(|r| self.item_cats.get(&r[0]) != Some(&2))
+            {
+                return Err(invalid());
+            }
+            self.quests.insert(
+                id,
+                Some(Reward {
+                    lv,
+                    exp,
+                    diff,
+                    epic: 0,
+                    ign: 1,
+                    gold: -1,
+                    fix,
+                    sel: Vec::new(),
+                }),
+            );
+        }
+        Ok(())
+    }
+}
+
 fn late_catalog() -> Result<&'static Rewards, StoreError> {
     static DATA: OnceLock<Result<Rewards, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -900,8 +989,24 @@ fn plan(
     now: i64,
     missing_equipment: &mut usize,
 ) -> Result<Option<Candidate>, StoreError> {
+    let entry = matches!(id, 4539 | 2002 | 12829) && crate::campaign86::configured()?.is_some();
+    if entry
+        && (phase != "Town"
+            || row.level > 86
+            || (id == 12829
+                && (!crate::campaign86::anton_enabled()
+                    || !ids(&row.state()?, "completed_quests")?.contains(&3779))))
+    {
+        return Ok(None);
+    }
+    let single = crate::campaign86::awakening_cost(id);
+    if single && (phase != "Town" || row.level > 86) {
+        return Ok(None);
+    }
     let is_shared = shared::delta(id).is_some();
-    let data = if matches!(id, 3181 | 3182 | 3209) {
+    let data = if single {
+        &crate::campaign86::configured()?.ok_or_else(invalid)?.awards
+    } else if matches!(id, 3181 | 3182 | 3209) {
         shared_catalog()?
     } else if catalog()?.quests.contains_key(&id) {
         catalog()?
@@ -910,7 +1015,7 @@ fn plan(
     } else if late_catalog()?.quests.contains_key(&id) {
         late_catalog()?
     } else if let Some(book) = crate::campaign86::configured()?
-        && book.nodes.contains_key(&id)
+        && (entry || book.nodes.contains_key(&id))
     {
         &book.awards
     } else {
@@ -941,6 +1046,7 @@ fn plan(
         || !(matches!(id, 13050 | 13053)
             || ordinary_title
             || quests.manual_acceptance_scope(id)
+            || crate::campaign86::configured()?.is_some_and(|b| b.second_step(id))
             || id == 3273 && crate::campaign86::configured()?.is_some())
         || (progress.is_npc_objective(id) && phase != "Town")
     {
@@ -989,7 +1095,8 @@ fn plan(
         || flags.contains(&id)
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
-        || ((ordinary_title
+        || ((single
+            || ordinary_title
             || crate::campaign86::configured()?.is_some_and(|book| book.nodes.contains_key(&id)))
             && !quests.requirements_state(id, &flags))
         || (matches!(id, 3100 | 3101)
@@ -1003,6 +1110,13 @@ fn plan(
             && (!quests.requirements_state(id, &flags)
                 || !(crate::quests::starter_history(row, id)?
                     || crate::story3148_archive::meeting_current(Some(snapshot), row, true)?)))
+    {
+        return Ok(None);
+    }
+    if let Some(book) = crate::campaign86::configured()?
+        && book.second_step(id)
+        && (!book.current_second_step(row, id)?
+            || (progress.is_npc_objective(id) && !flags.contains(&3616)))
     {
         return Ok(None);
     }
@@ -1034,7 +1148,8 @@ fn plan(
     // in slots 363..374 and are settled through their own transaction.
     let physical_story = !is_shared
         && row.level <= 86
-        && crate::campaign86::configured()?.is_some_and(|book| book.nodes.contains_key(&id));
+        && (entry
+            || crate::campaign86::configured()?.is_some_and(|book| book.nodes.contains_key(&id)));
     let original = if physical_story {
         crate::tutorial_flags::inventory(&state, now)
     } else {
@@ -1197,7 +1312,7 @@ fn plan(
     candidate.state_json = next.to_string();
     // Northmyre's branch-specific clear grants first awakening on the
     // pre-reward level. A ticket user keeps their existing stage and ranks.
-    if physical_story && crate::quests::northmyre(id) && quests.awakening(id) == 1 {
+    if (single || physical_story && crate::quests::northmyre(id)) && quests.awakening(id) == 1 {
         let grow = crate::completion_projection::grow(row)?;
         if grow >> 4 == 0 {
             if row.level < 50 {
@@ -1205,6 +1320,14 @@ fn plan(
             }
             candidate = crate::premium_reconcile::grant_awakening_stage(&candidate, grow | 0x10)?;
         }
+    }
+    if (single || physical_story) && quests.awakening(id) == 2 {
+        let grow = crate::completion_projection::grow(row)?;
+        if grow >> 4 != 1 || row.level < 75 {
+            return Ok(None);
+        }
+        candidate =
+            crate::premium_reconcile::grant_awakening_stage(&candidate, (grow & 15) | 0x20)?;
     }
     candidate = apply_original_award_growth(candidate, row.level, &mut award, quests, id)?;
     if candidate.level >= 100
@@ -1529,7 +1652,9 @@ pub fn packets_with_pool(
         .to_vec();
         result.push(packet(0, 37, body, false));
     }
-    let awakened = crate::quests::northmyre(quest)
+    let awakened = (crate::campaign86::awakening_cost(quest)
+        || crate::quests::northmyre(quest)
+        || crate::campaign86::configured()?.is_some_and(|b| b.second_step(quest)))
         && crate::completion_projection::grow(before)? != crate::completion_projection::grow(row)?;
     let mut awakening_ack = None;
     if row.level > before.level || awakened {

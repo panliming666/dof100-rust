@@ -93,6 +93,35 @@ fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+fn hell_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let resources = crate::stage_resources::configured()?.ok_or_else(invalid)?;
+        let mut items = Vec::new();
+        for item in resources.hell.legacy_equipment() {
+            items.push(ItemRule {
+                item: i64::from(item),
+                equipment: true,
+                start: 9,
+                end: 64,
+                rarity: 4,
+                worn_slot: -1,
+                durability: crate::repair_catalog::max_durability(item)?,
+                stack_capacity: 1,
+                separate_copies: false,
+                voucher_days: 0,
+                shared_stone: false,
+            });
+        }
+        Ok(Catalog {
+            items,
+            power_objects: vec![],
+            power_reward: None,
+        })
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
 fn campaign_pickup_catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -978,7 +1007,14 @@ fn plan43_inner(
         return Err(invalid());
     }
     let pickup_data = || {
-        if context.runtime.campaign86 {
+        if context
+            .runtime
+            .hell86
+            .as_ref()
+            .is_some_and(|r| r.owns(drop))
+        {
+            hell_pickup_catalog()
+        } else if context.runtime.campaign86 {
             campaign_pickup_catalog()
         } else if context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
             && context.runtime.wisdom.is_some()

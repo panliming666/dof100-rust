@@ -120,6 +120,7 @@ impl NativeMysqlStore {
             // Story routes need independent quest-layer and signed entry authorities.
             let rt = &entry.runtime;
             if !entry.admitted
+                || rt.hell86.is_some()
                 || rt.campaign86
                 || rt.active_dungeon_route.is_some()
                 || rt.siroco_chain_quest != 0

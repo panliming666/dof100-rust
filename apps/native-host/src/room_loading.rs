@@ -71,6 +71,11 @@ impl NativeRoomLoadingCatalog {
 pub struct RoomRuntime {
     #[serde(skip)]
     pub campaign86: bool,
+    #[serde(skip)]
+    pub tournament_choices: Option<[u8; 2]>,
+    /// Only assigned on a paid, single-player C16 from the live 86 stage.
+    #[serde(skip)]
+    pub hell86: Option<crate::ordinary_hell::Run>,
     /// Created by successful paid Wisdom entry, never read from an external room view.
     #[serde(skip)]
     pub wisdom: Option<crate::wisdom_pillar::Run>,

@@ -1,4 +1,4 @@
-//! Local opt-in single-player season. An owned session and an admitted
+//! Optional single-player season. An owned session and an admitted
 //! lobby are required in addition to the dungeon number.
 use super::*;
 use crate::{
@@ -8,6 +8,33 @@ use crate::{
     town_entry::EntryPacket,
 };
 use dof100_domain::anton86::{AntonRaid, AntonState};
+#[path = "game_anton86_resume.rs"]
+mod resume;
+#[path = "game_anton86_shop.rs"]
+mod shop;
+pub(super) use resume::{Resumes, suspend};
+
+fn physical(s: &Session) -> Result<CharacterRecord, StoreError> {
+    let row = s.selected.as_ref().ok_or(StoreError::InvalidRecord)?;
+    let snapshot = s.owner_snapshot.as_ref().ok_or(StoreError::InvalidRecord)?;
+    let cached = snapshot
+        .characters
+        .iter()
+        .find(|r| r.id == row.id && r.account_id == row.account_id)
+        .ok_or(StoreError::RevisionConflict)?;
+    if row != cached && *row != crate::selection_switch::source_selected_runtime(snapshot, cached)?
+    {
+        return Err(StoreError::RevisionConflict);
+    }
+    Ok(cached.clone())
+}
+
+fn card_payload(loot: &crate::store::anton86::Loot) -> Option<(u8, u32, u16)> {
+    u16::try_from(loot.count)
+        .ok()
+        .filter(|&n| n > 0)
+        .map(|n| (loot.flags, loot.item, n))
+}
 const GROUP: u8 = 99;
 const LINE: u8 = 14;
 pub(super) struct Trial {
@@ -116,12 +143,6 @@ fn staging(s: &mut Session, id: u16, gate: bool) -> Vec<EntryPacket> {
     }
 }
 fn send_packet(w: &mut SharedWriter, packet: EntryPacket) -> io::Result<()> {
-    eprintln!(
-        "anton-local out class={} op={} len={}",
-        packet.class,
-        packet.opcode,
-        packet.body.len()
-    );
     w.write_packet(
         MessageKey {
             class: packet.class,
@@ -220,6 +241,7 @@ pub(super) fn dispatch(
     op: u16,
     b: &[u8],
     ms: u64,
+    remote: bool,
 ) -> io::Result<bool> {
     let now = ms / 1000;
     let Some(row) = s.selected.as_ref() else {
@@ -227,11 +249,15 @@ pub(super) fn dispatch(
         return Ok(false);
     };
     let id = row.id;
-    if s.anton86.as_ref().is_some_and(|t| t.owner != id) || matches!(op, 1 | 4 | 8) {
-        s.anton86 = None;
+    if s.anton86.as_ref().is_some_and(|t| t.owner != id) || matches!(op, 1 | 4 | 7 | 8) {
+        if remote {
+            suspend(s, svc, now);
+        } else {
+            s.anton86 = None;
+        }
         return Ok(false);
     }
-    let luke = row.level == 90;
+    let luke = !remote && row.level == 90;
     let (home, wait) = if luke {
         ((32, 3), (32, 4))
     } else {
@@ -243,8 +269,17 @@ pub(super) fn dispatch(
     } else {
         radio
     };
-    let lobby = radio || warp;
-    if s.anton86.is_none() && !lobby {
+    let purchase = remote && op == 21 && shop::routed(b);
+    let rejoin = if remote && op == 660 {
+        let Some(Request::Rejoin(id)) = wire::parse(op, b) else {
+            return deny(w, op);
+        };
+        Some(id)
+    } else {
+        None
+    };
+    let lobby = radio || warp || rejoin.is_some();
+    if s.anton86.is_none() && !lobby && !purchase {
         return Ok(false);
     }
     if !current_town_owner(s, svc)? {
@@ -260,6 +295,18 @@ pub(super) fn dispatch(
     else {
         return deny(w, op);
     };
+    if remote && (row.level != 86 || s.ordinary_run.is_some()) {
+        return deny(w, op);
+    }
+    if purchase {
+        if s.room_runtime.phase != "Town" || s.anton86.as_ref().is_some_and(|t| t.map.is_some()) {
+            return deny(w, op);
+        }
+        return shop::purchase(w, s, svc, b, now as i64);
+    }
+    if remote && s.anton86.is_some() && matches!(op, 10 | 11 | 14) {
+        return deny(w, op);
+    }
     if lobby && s.anton86.is_none() {
         if svc
             .town_presence
@@ -277,9 +324,26 @@ pub(super) fn dispatch(
         {
             return deny(w, op);
         }
+        if remote {
+            if let Some(items) = resume::resume(s, svc, &row, &binding, now, rejoin)? {
+                return packets(w, items);
+            }
+            if rejoin.is_some() {
+                return deny(w, op);
+            }
+        }
         s.anton86 = Some(Trial::lobby(id, luke));
         return packets(w, area(s, id, home.0, home.1 as u8, 875, 305));
     }
+    let physical_row = if matches!(op, 36 | 652 | 658) {
+        if remote {
+            physical(s).ok()
+        } else {
+            Some(row.clone())
+        }
+    } else {
+        None
+    };
     let Some(t) = s.anton86.as_mut() else {
         return Ok(false);
     };
@@ -359,10 +423,12 @@ pub(super) fn dispatch(
         }
         return Ok(false);
     }
-    // PVF E provides a labelled move confirmation at Zactor. Only the
-    // disposable UI fixture opts into it. Never reinterpret a regular
-    // character's travel or a delayed C36 on a live channel as a purchase.
-    let confirmed = cfg!(test)
+    // The standalone gateway pins radio-E, where Zactor explicitly
+    // confirms the cost. Ordinary travel never starts a raid: C650 stage 1,
+    // the bound solo lobby, and the exact waiting area must agree.
+    let radio_menu =
+        remote || (cfg!(test) && std::env::var("ANTON_QA_ZACTOR").as_deref() == Ok("radio-E"));
+    let confirmed = radio_menu
         && warp
         && loc == wait
         && t.team.is_some()
@@ -371,8 +437,7 @@ pub(super) fn dispatch(
         && matches!(
             t.raid.state(),
             AntonState::Recruiting | AntonState::Intermission
-        )
-        && std::env::var("ANTON_QA_ZACTOR").as_deref() == Ok("radio-E");
+        );
     #[cfg(test)]
     if op == 36 && b.len() == 21 {
         eprintln!(
@@ -380,14 +445,13 @@ pub(super) fn dispatch(
             &b[..5]
         );
     }
-    let menu_select = cfg!(test)
+    let menu_select = radio_menu
         && warp
         && loc == wait
         && t.team.is_some()
         && t.map.is_none()
         && t.paid
-        && t.raid.state() == AntonState::Fighting
-        && std::env::var("ANTON_QA_ZACTOR").as_deref() == Ok("radio-E");
+        && t.raid.state() == AntonState::Fighting;
     if op == 36 && t.map.is_none() && !confirmed && !menu_select {
         if t.team.is_some() {
             return deny(w, 36);
@@ -657,8 +721,15 @@ pub(super) fn dispatch(
                     .map_err(db)?;
                     return packets(w, items);
                 }
-                let Ok(saved) = svc.store.commit_anton86_start(&row, &mut t.raid, now) else {
+                let Some(physical) = &physical_row else {
                     return deny(w, op);
+                };
+                let saved = match svc.store.commit_anton86_start(physical, &mut t.raid, now) {
+                    Ok(saved) => saved,
+                    Err(StoreError::CommitOutcomeUnknown) => {
+                        return Err(db(StoreError::CommitOutcomeUnknown));
+                    }
+                    Err(_) => return deny(w, op),
                 };
                 t.paid = true;
                 items.extend(saved.packets);
@@ -681,26 +752,24 @@ pub(super) fn dispatch(
             if t.raid.selected_card(kind) == Some(card) {
                 return packets(w, vec![wire::ack(op)]);
             }
-            let Ok(saved) = svc
-                .store
-                .commit_anton86_card(&row, &mut t.raid, kind, card, now)
-            else {
+            let Some(physical) = &physical_row else {
                 return deny(w, op);
+            };
+            let saved = match svc
+                .store
+                .commit_anton86_card(physical, &mut t.raid, kind, card, now)
+            {
+                Ok(saved) => saved,
+                Err(StoreError::CommitOutcomeUnknown) => {
+                    return Err(db(StoreError::CommitOutcomeUnknown));
+                }
+                Err(_) => return deny(w, op),
             };
             let results = crate::store::anton86::rewards(&saved.character).map_err(db)?;
             items.extend(saved.packets);
             items.push(wire::ack(op));
             for loot in results {
-                items.push(
-                    team.reward(
-                        loot.kind,
-                        loot.card,
-                        u16::try_from(loot.count)
-                            .ok()
-                            .filter(|&count| count > 0)
-                            .map(|n| (loot.flags, loot.item, n)),
-                    ),
-                );
+                items.push(team.reward(loot.kind, loot.card, card_payload(&loot)));
             }
             if t.raid.rewards_complete() {
                 items.push(wire::notice(31, vec![1]))

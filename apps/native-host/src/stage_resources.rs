@@ -125,6 +125,22 @@ impl Gate {
             })
     }
 }
+/// Optional, pinned operator pack. A broken installation must never turn into
+/// an unrestricted or partially loaded catalog.
+pub fn configured() -> Result<Option<&'static StageResources>, crate::store::StoreError> {
+    use crate::store::StoreError;
+    static PACK: std::sync::OnceLock<Result<Option<StageResources>, StoreError>> =
+        std::sync::OnceLock::new();
+    PACK.get_or_init(|| {
+        std::env::var_os("DNF100_STAGE_RESOURCES")
+            .map(|dir| StageResources::load(Path::new(&dir)).map_err(|_| StoreError::InvalidRecord))
+            .transpose()
+    })
+    .as_ref()
+    .map(Option::as_ref)
+    .map_err(|e| *e)
+}
+
 pub struct StageResources {
     entries: EntryFile,
     pub hell: HellCatalog,

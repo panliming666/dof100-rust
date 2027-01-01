@@ -2,7 +2,7 @@ use super::*;
 use crate::room_loading::RoomRuntime;
 use serde_json::json;
 
-fn fixture(level: u8, state: serde_json::Value) -> CharacterRecord {
+pub(super) fn fixture(level: u8, state: serde_json::Value) -> CharacterRecord {
     CharacterRecord {
         id: 1,
         account_id: "story-test".into(),
@@ -16,7 +16,7 @@ fn fixture(level: u8, state: serde_json::Value) -> CharacterRecord {
     }
 }
 
-fn runtime(l: &Ordinary3Layout) -> RoomRuntime {
+pub(super) fn runtime(l: &Ordinary3Layout) -> RoomRuntime {
     RoomRuntime {
         campaign86: true,
         phase: "Dungeon".into(),
@@ -55,7 +55,11 @@ fn all_routes_and_overlay_protocol() {
             book.grids.len(),
             book.directory.entries.len()
         ),
-        (657, 404, 121)
+        if single_awakening() {
+            (657, 404, 121)
+        } else {
+            (1035, 467, 122)
+        }
     );
     for &q in book.grids.keys() {
         let l = book.layout(q).unwrap();
@@ -159,7 +163,9 @@ fn gunner_prerequisite_and_reward_curve() {
             "level {} before {id}",
             row.level
         );
-        if let Some(l) = book.layout(id) {
+        if let Some(l) = book.layout(id)
+            && !awakening_cost(id)
+        {
             let e = book
                 .directory
                 .entries
@@ -294,7 +300,7 @@ fn gunner_prerequisite_and_reward_curve() {
     eprintln!("Plain clear hand-ins: {checked}");
     assert!(rejected.is_empty(), "{rejected:?}");
     // 217 map clears minus five tutorial and four scripted objectives.
-    assert_eq!(checked, 208);
+    assert_eq!(checked, if single_awakening() { 207 } else { 208 });
     assert_eq!(meetings, 131);
     assert_eq!(hunts, 44);
     eprintln!("Gunner: {} milestones, level {}", ordered.len(), row.level);
@@ -302,7 +308,7 @@ fn gunner_prerequisite_and_reward_curve() {
     assert_eq!(capped_exp(&row, 99999).unwrap(), 0)
 }
 
-fn snapshot(row: &CharacterRecord) -> crate::store::NativeAccountSnapshot {
+pub(super) fn snapshot(row: &CharacterRecord) -> crate::store::NativeAccountSnapshot {
     crate::store::NativeAccountSnapshot {
         revision: 1,
         globals: json!({"AccountFixedMaterials":{(row.account_id.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
@@ -625,7 +631,7 @@ fn native_entry_to_terminal_and_handin() {
     );
 }
 
-fn accept(row: &CharacterRecord, id: u32) -> Option<CharacterRecord> {
+pub(super) fn accept(row: &CharacterRecord, id: u32) -> Option<CharacterRecord> {
     let state = row.state().unwrap();
     let active = quests::accepted_ids(&state).unwrap();
     let done = quests::ids(&state, "completed_quests")
@@ -732,6 +738,11 @@ fn northmyre_branch_awakens_before_successor() {
     assert!(accept(&row, 3357).is_none());
     assert!(accept(&row, 3427).is_none());
     let mut active = accept(&row, 3378).expect("gunner branch");
+    if single_awakening() {
+        let saved = super::second::tests::pay(&active, 3378, 1);
+        assert!(accept(&saved, 3427).is_some());
+        return;
+    }
     let l = book.layout(3378).unwrap();
     let mut room = runtime(l);
     room.map_id = l.target;
@@ -906,3 +917,6 @@ fn gunner_path() -> Vec<u32> {
 
 #[path = "continuous.rs"]
 mod continuous;
+
+#[path = "access_tests.rs"]
+mod access_tests;
