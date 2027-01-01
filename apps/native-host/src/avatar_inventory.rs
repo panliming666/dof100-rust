@@ -331,6 +331,10 @@ pub(crate) fn color_scene(bytes: &mut Vec<u8>, state: &Value) -> Result<(), Stor
     }
     for part in (0..=7).rev() {
         let at = rows + part * 25;
+        // Source Scene also matches the actual row's part index.
+        if bytes[at] != part as u8 {
+            continue;
+        }
         let item = i64::from(u32::from_le_bytes(
             bytes[at + 1..at + 5].try_into().map_err(|_| invalid())?,
         ));
@@ -509,5 +513,52 @@ mod tests {
             display_expiry(1, i64::MAX, started).unwrap(),
             (u32::MAX, i64::MAX.wrapping_add(604_800) as u32)
         );
+    }
+}
+
+#[cfg(test)]
+mod scene_part_display_tests {
+    use super::*;
+
+    #[test]
+    fn existing_scene_tint_requires_source_part_and_matching_item() {
+        // Detached internal display image only, not a real role, item or dye.
+        let part = 2usize;
+        let rows = 157usize;
+        let at = rows + part * 25;
+        let item = 39000u32;
+        let mut template = vec![0u8; 511];
+        template[rows - 1] = 14;
+        for n in 0..14 {
+            template[rows + n * 25] = n as u8;
+        }
+        template[at + 1..at + 5].copy_from_slice(&item.to_le_bytes());
+        for (part_id, recorded_item, color, expect_color) in [
+            (2, item, 17, true),
+            (3, item, 17, false),
+            (2, item + 1, 17, false),
+            (2, item, 0, false),
+            (2, item, 48, false),
+        ] {
+            let mut image = template.clone();
+            image[at] = part_id;
+            let state = json!({
+                "avatar_dyes": {
+                    "65538": {"Item":recorded_item,"Color":color}
+                }
+            });
+            let original_state = state.clone();
+            let mut expected = image.clone();
+            if expect_color {
+                expected.splice(at + 5..at + 9, [4, 0, 0, 0, 17, 0, 0, 0]);
+            }
+            color_scene(&mut image, &state).unwrap();
+            assert_eq!(image, expected);
+            assert_eq!(state, original_state);
+        }
+        let state = json!({});
+        let mut image = template.clone();
+        color_scene(&mut image, &state).unwrap();
+        assert_eq!(image, template);
     }
 }

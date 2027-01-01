@@ -66,6 +66,44 @@ struct Identity {
     binding: OwnerBinding,
     day: i32,
 }
+/// Connection-local UI memory, independent of Added tracking and all
+/// ready/owner evidence. No persisted receipt or authority.
+#[derive(Default)]
+struct DisplayMemory {
+    last: std::cell::RefCell<Option<(String, u16, i32)>>,
+}
+impl DisplayMemory {
+    fn selected(&mut self, owner: &str, character: u16) {
+        if self
+            .last
+            .get_mut()
+            .as_ref()
+            .is_some_and(|(account, id, _)| account != owner || *id != character)
+        {
+            *self.last.get_mut() = None;
+        }
+    }
+    fn first(&self, owner: &str, character: u16, day: i32) -> bool {
+        !self
+            .last
+            .borrow()
+            .as_ref()
+            .is_some_and(|(account, id, shown)| {
+                account == owner && *id == character && *shown == day
+            })
+    }
+    fn after_panel(
+        &self,
+        owner: &str,
+        character: u16,
+        day: i32,
+        sent: io::Result<()>,
+    ) -> io::Result<()> {
+        sent?;
+        *self.last.borrow_mut() = Some((owner.to_owned(), character, day));
+        Ok(())
+    }
+}
 #[derive(Default)]
 pub(super) struct State {
     pending: Option<(u16, Profile)>,
@@ -74,18 +112,24 @@ pub(super) struct State {
     // Actual C1715-observed only: source TownIds Added-based default
     // publication, not operator revision or independent action.
     visible_seen: bool,
+    display_memory: DisplayMemory,
 }
 impl State {
     /// ONLY actual successful staged C4 completed or ordinary prepared
     /// selection adoption. Failed C4 never creates/resets this marker.
-    pub(super) fn completed_selection(&mut self, id: u16, captured: Option<Profile>) {
-        *self = Self::default();
+    pub(super) fn completed_selection(&mut self, owner: &str, id: u16, captured: Option<Profile>) {
+        self.retire();
+        self.display_memory.selected(owner, id);
         self.pending = captured
             .filter(|p| p.kind == FlowerDefaultProfile::Closed)
             .map(|p| (id, p));
     }
     pub(super) fn retire(&mut self) {
-        *self = Self::default();
+        let display_memory = std::mem::take(&mut self.display_memory);
+        *self = Self {
+            display_memory,
+            ..Self::default()
+        };
     }
     pub(super) fn tracking(&self) -> bool {
         self.pending.is_some() || self.closed_selection.is_some() || self.ready.is_some()
@@ -324,24 +368,104 @@ pub(super) fn publish_ready(
     if fresh != saved || !current(session, services, &initial, &identity, false) {
         return Ok(());
     }
-    let Some(body) = flower_default_display::ready_body(
+    let Some(display) = flower_default_display::ready_display(
         saved.own_document.document.as_ref(),
         &identity.binding.account,
         identity.binding.character,
         saved.row.level,
         identity.day,
+        state.display_memory.first(
+            &identity.binding.account,
+            identity.binding.character,
+            identity.day,
+        ),
     ) else {
         return Ok(());
+    };
+    let hint = match display.hint.as_deref() {
+        Some(text) => match crate::town_entry::activity_body(text, false) {
+            Ok(body) => Some(body),
+            Err(_) => return Ok(()),
+        },
+        None => None,
     };
     if !current(session, services, &initial, &identity, false) {
         return Ok(());
     }
-    writer.write_packet(
+    let sent = writer.write_packet(
         MessageKey {
             class: 0,
             opcode: 1198,
         },
-        &body,
+        &display.body,
         false,
-    )
+    );
+    state.display_memory.after_panel(
+        &identity.binding.account,
+        identity.binding.character,
+        identity.day,
+        sent,
+    )?;
+    // The source display-day advances after the successful panel, even if
+    // the subsequent same-owner detail send fails.
+    if let Some(body) = hint {
+        writer.write_packet(
+            MessageKey {
+                class: 0,
+                opcode: 488,
+            },
+            &body,
+            false,
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod successful_flower_display_tests {
+    use super::*;
+
+    #[test]
+    fn ephemeral_day_tracks_successful_panel_not_visibility_or_role_reselect() {
+        let mut state = State::default();
+        let day = 739_979;
+        state.completed_selection("owner", 1, None);
+        assert!(state.display_memory.first("owner", 1, day));
+        assert!(
+            state
+                .display_memory
+                .after_panel(
+                    "owner",
+                    1,
+                    day,
+                    Err(io::Error::other("synthetic send failure"))
+                )
+                .is_err()
+        );
+        assert!(state.display_memory.first("owner", 1, day));
+        state
+            .display_memory
+            .after_panel("owner", 1, day, Ok(()))
+            .unwrap();
+        assert!(!state.display_memory.first("owner", 1, day));
+        // A subsequent text error does not undo the successful panel.
+        let text_result: io::Result<()> = Err(io::Error::other("synthetic detail failure"));
+        assert!(text_result.is_err());
+        state.visible_seen = true;
+        state.retire();
+        assert!(!state.visible_seen);
+        assert!(!state.display_memory.first("owner", 1, day));
+        state.completed_selection("owner", 1, None);
+        assert!(!state.display_memory.first("owner", 1, day));
+        assert!(state.display_memory.first("owner", 1, day + 1));
+        state.completed_selection("owner", 2, None);
+        assert!(state.display_memory.first("owner", 1, day));
+        state
+            .display_memory
+            .after_panel("owner", 2, day, Ok(()))
+            .unwrap();
+        state.completed_selection("other", 2, None);
+        assert!(state.display_memory.first("owner", 2, day));
+        assert!(state.display_memory.first("other", 2, day));
+    }
 }

@@ -3630,9 +3630,11 @@ fn try_staged_selection(
             session
                 .honey_first
                 .completed_selection(row.id, honey_profile.as_ref().cloned());
-            session
-                .flower_default
-                .completed_selection(row.id, flower_profile.as_ref().cloned());
+            session.flower_default.completed_selection(
+                &row.account_id,
+                row.id,
+                flower_profile.as_ref().cloned(),
+            );
             session
                 .airship_first_fleet
                 .completed_selection(row.id, airship_profile.as_ref().cloned());
@@ -10989,9 +10991,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session
                             .honey_first
                             .completed_selection(row.id, honey_profile);
-                        session
-                            .flower_default
-                            .completed_selection(row.id, flower_profile);
+                        session.flower_default.completed_selection(
+                            &row.account_id,
+                            row.id,
+                            flower_profile,
+                        );
                         session
                             .airship_first_fleet
                             .completed_selection(row.id, airship_profile);

@@ -134,14 +134,26 @@ pub(in crate::game) fn try_default_daily_refusal(
         return Ok(false);
     }
     for packet in packets {
-        writer.write_packet(
+        let sent = writer.write_packet(
             MessageKey {
                 class: packet.class,
                 opcode: packet.opcode,
             },
             &packet.body,
             packet.compressed,
-        )?;
+        );
+        if packet.class == 0 && packet.opcode == 1198 {
+            // Observe only the already-existing successful self panel.
+            // The refusal, its guards and every outgoing byte stay intact.
+            state.display_memory.after_panel(
+                &identity.binding.account,
+                identity.binding.character,
+                identity.day,
+                sent,
+            )?;
+        } else {
+            sent?;
+        }
     }
     Ok(true)
 }
