@@ -130,13 +130,41 @@ fn initial_done(row: &[i16; 6]) -> bool {
     row[2] == 0 && row[1] < 0
 }
 
-fn initial_variant(kind: i16, tag: i16) -> i32 {
+// Fixed source Defense03.Variant: the same max selector for a known set
+// of completed research rows. This is display arithmetic, not a research
+// decision or a placement permission.
+fn max_variant(kind: i16, tag: i16, completed: impl Fn(&[i16; 6]) -> bool) -> i32 {
     RESEARCH
         .iter()
-        .filter(|row| row[3] == kind && row[4] == tag && initial_done(row))
+        .filter(|row| row[3] == kind && row[4] == tag && completed(row))
         .map(|row| i32::from(row[5]))
         .max()
         .unwrap_or(0)
+}
+
+fn initial_variant(kind: i16, tag: i16) -> i32 {
+    max_variant(kind, tag, initial_done)
+}
+
+// Detached complete observations only. No derivation or validation of
+// research progression, eligibility, or actual runtime state. An unknown
+// catalog node is outside this source projection rather than defaulting it.
+#[cfg(test)]
+fn observed_variant(kind: i16, tag: i16, completed: Option<&[i16]>) -> Option<i32> {
+    let completed = completed?;
+    let known_group = match kind {
+        0 => (0..11).contains(&tag),
+        1 => (0..9).contains(&tag),
+        _ => false,
+    };
+    if !known_group
+        || completed
+            .iter()
+            .any(|node| !RESEARCH.iter().any(|row| row[0] == *node))
+    {
+        return None;
+    }
+    Some(max_variant(kind, tag, |row| completed.contains(&row[0])))
 }
 
 fn initial_research_state(row: &[i16; 6]) -> i32 {
@@ -344,5 +372,54 @@ mod tests {
             assert_eq!(default_body(Some(&doc), "owner", day), None);
             assert_eq!(doc, before);
         }
+    }
+}
+
+#[cfg(test)]
+mod observed_variant_tests {
+    use super::*;
+
+    #[test]
+    fn original_variant_max_is_separate_for_each_kind_and_tag() {
+        // Detached known catalog rows; neither completion nor placement is
+        // performed by this test. Existing parent and child both display max.
+        let done = [700, 100, 101, 701, 103, 400, 401, 402, 403, 500];
+        assert_eq!(observed_variant(0, 0, Some(&done)), Some(3));
+        assert_eq!(observed_variant(0, 1, Some(&done)), Some(2));
+        assert_eq!(observed_variant(1, 0, Some(&done)), Some(4));
+        assert_eq!(observed_variant(1, 3, Some(&done)), Some(1));
+        assert_eq!(observed_variant(0, 5, Some(&done)), Some(0));
+        let reversed: Vec<_> = done.into_iter().rev().collect();
+        assert_eq!(observed_variant(0, 0, Some(&reversed)), Some(3));
+        assert_eq!(observed_variant(0, 0, Some(&[700, 100, 101, 101])), Some(3));
+    }
+
+    #[test]
+    fn original_initial_variant_is_unchanged_for_every_catalog_group() {
+        let done: Vec<_> = RESEARCH
+            .iter()
+            .filter(|row| initial_done(row))
+            .map(|row| row[0])
+            .collect();
+        assert_eq!(done, [400, 500, 700, 701, 702, 703, 704, 705, 706, 707]);
+        for (kind, count) in [(0, 11), (1, 9)] {
+            for tag in 0..count {
+                assert_eq!(
+                    observed_variant(kind, tag, Some(&done)),
+                    Some(initial_variant(kind, tag))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn absent_or_unsupported_observations_are_not_zero_variants() {
+        // Known empty is a mathematical observation, not a real new run.
+        assert_eq!(observed_variant(0, 0, Some(&[])), Some(0));
+        assert_eq!(observed_variant(0, 0, None), None);
+        assert_eq!(observed_variant(0, 0, Some(&[700, -1])), None);
+        assert_eq!(observed_variant(0, 11, Some(&[700])), None);
+        assert_eq!(observed_variant(1, 9, Some(&[400])), None);
+        assert_eq!(observed_variant(2, 0, Some(&[])), None);
     }
 }
