@@ -190,3 +190,67 @@ pub fn observed_medal_gem_fame_subtotal(
         missing,
     })
 }
+
+/// Base medal fame only, for the complete 47 ordinary source descriptors.
+/// Fixed fd72 GrowthDungeons.Gear.Pvf.cs 47b90982 (917 explicit ranges)
+/// and AradRoster.Gear.Pvf.cs b0b4c689 (29433 GearPower ranges) both
+/// have no matching range for any of these 47 ordinary flags. The known
+/// rarity fallback is therefore exact when no ModCatalog.Flag override
+/// was independently observed. This is not total worn fame, compatibility,
+/// ownership, equipment eligibility or a user-supplied admission fact.
+pub fn observed_ordinary_medal_base_fame(
+    item_template: u32,
+    source_mod_override_absent: Option<bool>,
+) -> Option<MedalFameFallback> {
+    if source_mod_override_absent != Some(true) {
+        return None;
+    }
+    let medal = metadata(item_template)?;
+    if medal.raw_flag || !(100380017..=100380063).contains(&item_template) {
+        return None;
+    }
+    Some(observed_medal_fame_fallback(i32::from(medal.raw_rarity)))
+}
+
+#[cfg(test)]
+mod ordinary_base_fame_tests {
+    use super::*;
+
+    #[test]
+    fn all_47_public_ordinary_flags_have_fixed_base_fallback() {
+        // Literal source row sequence from medal-daphne.json and equipment
+        // metadata, independent of the Rust lookup under comparison.
+        let expected = [
+            20, 40, 60, 80, 20, 20, 20, 20, 20, 40, 40, 40, 40, 40, 60, 60, 60, 60, 60, 60, 60, 80,
+            80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 100, 100, 100, 100, 100, 100, 100, 100,
+            100, 100, 100, 100, 100,
+        ];
+        assert_eq!(expected.len(), 47);
+        for (id, points) in (100380017..=100380063).zip(expected) {
+            assert_eq!(
+                observed_ordinary_medal_base_fame(id, Some(true)),
+                Some(MedalFameFallback {
+                    points,
+                    missing: false
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn absent_override_observation_and_nonordinary_flags_never_infer_base() {
+        for id in [0, 100380016, 100380064, 500380000, 260923001, u32::MAX] {
+            assert_eq!(observed_ordinary_medal_base_fame(id, Some(true)), None);
+        }
+        for override_absent in [None, Some(false)] {
+            assert_eq!(
+                observed_ordinary_medal_base_fame(100380017, override_absent),
+                None
+            );
+            assert_eq!(
+                observed_ordinary_medal_base_fame(100380063, override_absent),
+                None
+            );
+        }
+    }
+}

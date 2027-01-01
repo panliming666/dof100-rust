@@ -692,3 +692,6 @@ pub mod native_story_hunt_retry_trace_comparison;
 pub mod native_weekly_special_counter_observation;
 pub mod native_worn_set_link_fame;
 pub mod native_worn_stone_fame;
+
+pub mod native_avatar_enchant_fame_source_lookup;
+pub mod native_awakening_trial_counter_observation;
