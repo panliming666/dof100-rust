@@ -41,32 +41,7 @@ pub(crate) struct OwnView<'a> {
 }
 
 fn canonical_pending(owner: &str, role: u16, level: u8, at: i64) -> Value {
-    json!({
-        "AccountId": owner,
-        "Revision": 1,
-        "CharId": role,
-        "RosterIndex": 0,
-        "InitialLevel": level,
-        "RegisteredAt": at,
-        "RequiresAccelerationChoice": true,
-        "AccelerationConfirmed": false,
-        "AccelerationPrompt": 0,
-        "AccelerationGuideManual": false,
-        "AdditionalCharacters": null,
-        "FirstRewardSent": false,
-        "GrowthWelcomePending": true,
-        "GuidePreference": false,
-        "InfoFirstPending": true,
-        "ClaimedLevelReward": 0,
-        "Missions": (0..100).map(|id| json!({"Id":id,"Progress":0,"Claimed":false})).collect::<Vec<_>>(),
-        "MissionDay": "",
-        "MissionWeek": "",
-        "GrowthEntryDay": "",
-        "GrowthEntries": {},
-        "TrainLevel": 0,
-        "TrainExp": 0,
-        "BadgeExchanges": []
-    })
+    crate::growth_roster_designation::source_image(owner, role, level, at)
 }
 
 fn canonical_sent(
@@ -560,6 +535,48 @@ mod tests {
                 (0, 2085, &[0u8; 808][..])
             );
             assert!(packets.iter().all(|p| !p.compressed));
+        }
+    }
+
+    #[test]
+    fn designation_and_welcome_share_exact_source_initial_member_image() {
+        // Frozen source-format value comparison only. No actual account,
+        // role, registration, welcome, time sampling, or write occurs.
+        for (owner, role, level, at) in [
+            ("fixture-one", 7u16, 1u8, 123456i64),
+            ("fixture-two", 251u16, 2u8, 654321i64),
+        ] {
+            let expected = json!({
+                "AccountId": owner,
+                "Revision": 1,
+                "CharId": role,
+                "RosterIndex": 0,
+                "InitialLevel": level,
+                "RegisteredAt": at,
+                "RequiresAccelerationChoice": true,
+                "AccelerationConfirmed": false,
+                "AccelerationPrompt": 0,
+                "AccelerationGuideManual": false,
+                "AdditionalCharacters": null,
+                "FirstRewardSent": false,
+                "GrowthWelcomePending": true,
+                "GuidePreference": false,
+                "InfoFirstPending": true,
+                "ClaimedLevelReward": 0,
+                "Missions": (0..100).map(|id| json!({"Id":id,"Progress":0,"Claimed":false})).collect::<Vec<_>>(),
+                "MissionDay": "",
+                "MissionWeek": "",
+                "GrowthEntryDay": "",
+                "GrowthEntries": {},
+                "TrainLevel": 0,
+                "TrainExp": 0,
+                "BadgeExchanges": []
+            });
+            assert_eq!(
+                crate::growth_roster_designation::source_image(owner, role, level, at),
+                expected
+            );
+            assert_eq!(canonical_pending(owner, role, level, at), expected);
         }
     }
 }

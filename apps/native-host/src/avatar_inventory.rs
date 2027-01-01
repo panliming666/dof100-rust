@@ -111,6 +111,19 @@ pub fn expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), StoreEr
 // positive overflow is already expired for real Unix time, not a usable item.
 // Keep the stricter expiry calculation for all state-changing callers.
 fn display_expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), StoreError> {
+    use dof100_domain::native_avatar_period_display::{
+        ObservedAvatarPeriod, observe_avatar_period_display,
+    };
+    // The existing avatar read already supplies all three source fields.
+    // Reuse the typed normal display calculation, keeping the legacy
+    // unchecked display behavior for values outside its verified domain.
+    if let Ok(display) = observe_avatar_period_display(ObservedAvatarPeriod {
+        raw_period: Some(period),
+        purchased_at_unix: Some(started),
+        now_unix: Some(now),
+    }) {
+        return Ok((display.remaining_value, display.expires_at));
+    }
     if now >= 0 && (1..=2).contains(&period) {
         let duration = if period == 1 { 7 * 86400 } else { 30 * 86400 };
         if started.checked_add(duration).is_none() {
@@ -454,6 +467,47 @@ mod tests {
         assert_eq!(
             original.state().unwrap()["avatar_inventory"][1][3],
             json!(started)
+        );
+    }
+
+    #[test]
+    fn existing_avatar_read_reuses_normal_period_math_without_changing_legacy_boundary() {
+        let started = 1_700_000_000_i64;
+        for (period, duration) in [(1, 604_800_i64), (2, 2_592_000_i64)] {
+            let end = started + duration;
+            for (now, remaining) in [
+                (started, duration as u32),
+                (end - 1, 1),
+                (end, u32::MAX),
+                (end + 1, u32::MAX),
+            ] {
+                assert_eq!(
+                    display_expiry(period, started, now).unwrap(),
+                    (remaining, end as u32)
+                );
+                assert_eq!(
+                    display_expiry(period, started, now),
+                    expiry(period, started, now)
+                );
+            }
+        }
+        assert_eq!(display_expiry(3, started, started).unwrap(), (0, 0));
+        // Out-of-scope old display inputs still retain the existing fallback;
+        // no state-changing expiry check is replaced by this display helper.
+        for (period, start, now) in [
+            (0, started, started),
+            (1, -1, started),
+            (1, i64::from(u32::MAX), started),
+            (3, i64::MIN, -1),
+        ] {
+            assert_eq!(
+                display_expiry(period, start, now),
+                expiry(period, start, now)
+            );
+        }
+        assert_eq!(
+            display_expiry(1, i64::MAX, started).unwrap(),
+            (u32::MAX, i64::MAX.wrapping_add(604_800) as u32)
         );
     }
 }

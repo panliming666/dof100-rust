@@ -132,7 +132,7 @@ pub(crate) fn supported_designation_role(row: &CharacterRecord) -> bool {
         && state.get("cera").is_none_or(|v| v.as_i64() == Some(0))
 }
 
-fn source_image(owner: &str, role: u16, initial_level: u8, at: i64) -> Value {
+pub(super) fn source_image(owner: &str, role: u16, initial_level: u8, at: i64) -> Value {
     json!({
         "AccountId": owner,
         "Revision": 1,

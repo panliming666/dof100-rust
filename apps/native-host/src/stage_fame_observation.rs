@@ -9,6 +9,14 @@ use crate::{
     collect_box::{ExistingCollectBoxBonus, observe_existing_collect_box_bonus},
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
 };
+use dof100_domain::{
+    native_modeled_worn_equipment_subtotal::{
+        ObservedCraftSubtotal, ObservedLightSubtotal, ObservedSourceFameFields,
+        ObservedWornSubtotalRow, observe_modeled_worn_equipment_subtotal,
+        select_observed_source_basis,
+    },
+    native_secondary_weapon_fame_display::ObservedSecondaryWeapon,
+};
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -35,6 +43,40 @@ fn original_points(slot: u16, item: u32) -> Option<i32> {
         .chain(std::iter::once(&EARNED_COAT))
         .find(|(part, template, _)| *part == slot && *template == item)
         .map(|(_, _, points)| *points)
+}
+
+// The seven independently source-verified plain templates above have
+// observed zero direct/title/extra fields and known fallback power.
+fn plain_worn_basis(slot: u16, points: i32) -> Result<ObservedWornSubtotalRow, StoreError> {
+    let slot = u8::try_from(slot).map_err(|_| StoreError::InvalidRecord)?;
+    let basis = select_observed_source_basis(
+        slot,
+        ObservedSourceFameFields {
+            direct: Some(0),
+            title: Some(0),
+            fallback_power: Some(points),
+            extra: Some(0),
+        },
+    )
+    .map_err(|_| StoreError::InvalidRecord)?;
+    Ok(ObservedWornSubtotalRow {
+        slot,
+        basis,
+        craft: ObservedCraftSubtotal::KnownAbsent,
+        light: ObservedLightSubtotal::KnownNotApplicable,
+    })
+}
+
+fn plain_worn_subtotal(rows: &[ObservedWornSubtotalRow]) -> Result<Option<i32>, StoreError> {
+    let subtotal =
+        observe_modeled_worn_equipment_subtotal(rows, ObservedSecondaryWeapon::KnownAbsent)
+            .map_err(|_| StoreError::InvalidRecord)?;
+    if subtotal.unknown_components != 0 {
+        return Ok(None);
+    }
+    let total =
+        i32::try_from(subtotal.known_modeled_subtotal).map_err(|_| StoreError::InvalidRecord)?;
+    Ok(Some(total))
 }
 
 fn absent_or_empty_object(state: &Value, field: &str) -> bool {
@@ -104,7 +146,7 @@ pub fn observe_existing_natural_coat_fame(
     }
     let catalog = AradCatalog::pinned()?;
     let mut slots = BTreeSet::new();
-    let mut equipment_fame: i32 = 0;
+    let mut observed_basis = Vec::with_capacity(STARTER.len());
     for entry in equipment {
         let Some(entry) = entry.as_array().filter(|v| v.len() == 2) else {
             return Ok(None);
@@ -123,10 +165,11 @@ pub fn observe_existing_natural_coat_fame(
         }
         // All known source fields in this exact scope are complete; no
         // crafted, title, pet, jade, talisman, avatar, set or remodel bonus.
-        equipment_fame = equipment_fame
-            .checked_add(points)
-            .ok_or(StoreError::InvalidRecord)?;
+        observed_basis.push(plain_worn_basis(slot, points)?);
     }
+    let Some(equipment_fame) = plain_worn_subtotal(&observed_basis)? else {
+        return Ok(None);
+    };
     let Some(box_bonus) = observe_existing_collect_box_bonus(snapshot, row, current_owner)? else {
         return Ok(None);
     };
@@ -157,5 +200,21 @@ mod tests {
         assert_eq!(16 - STARTER[2].2 + EARNED_COAT.2, 38);
         assert_eq!(original_points(12, EARNED_COAT.1), None);
         assert_eq!(original_points(13, 400080188), None);
+    }
+
+    #[test]
+    fn guarded_plain_reader_reuses_shared_source_basis_and_subtotal() {
+        // These are the exact fixed template observations already accepted
+        // by the existing reader, not character or inventory fixtures.
+        let mut rows: Vec<_> = STARTER
+            .into_iter()
+            .map(|(slot, _, points)| plain_worn_basis(slot, points).unwrap())
+            .collect();
+        assert_eq!(plain_worn_subtotal(&rows).unwrap(), Some(16));
+        rows[2] = plain_worn_basis(EARNED_COAT.0, EARNED_COAT.2).unwrap();
+        assert_eq!(plain_worn_subtotal(&rows).unwrap(), Some(38));
+        rows[2].basis =
+            dof100_domain::native_modeled_worn_equipment_subtotal::ObservedBasis::UnknownInclusion;
+        assert_eq!(plain_worn_subtotal(&rows).unwrap(), None);
     }
 }

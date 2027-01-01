@@ -765,15 +765,11 @@ fn plan46_inner(
         notice.extend(text);
         out.packets.push(packet(0, 488, notice));
     }
-    let elapsed = if out.runtime.dungeon_entered_at_ticks == 0 {
-        0
-    } else {
-        context
-            .now_ticks
-            .saturating_sub(out.runtime.dungeon_entered_at_ticks)
-            .div_euclid(10_000)
-            .clamp(0, i64::from(i32::MAX)) as u32
-    };
+    let elapsed =
+        dof100_domain::native_second_awakening_result_display::source_ordinary_result_elapsed_ms(
+            Some(out.runtime.dungeon_entered_at_ticks),
+            context.now_ticks,
+        );
     out.packets.push(packet(
         0,
         34,
