@@ -66,6 +66,26 @@ pub enum Plan {
 /// Existing verified item families only. None is an implementation boundary,
 /// not a claim that the original source rejected an unknown item.
 pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
+    // Prefer the category that actually issued the reward in the growth
+    // profile. The older protection catalog predates the starter package.
+    if crate::campaign86::k_profile() {
+        if let Some(start) = crate::classic_jar::reward_start(item) {
+            return Ok(Some((start, start + 55)));
+        }
+        if matches!(item, 3330 | 10007367) {
+            return Ok(Some((121, 176)));
+        }
+        if matches!(
+            item,
+            15 | 51 | 498000001..=498000008 | crate::classic_jar::JAR
+        ) || crate::starter86::is_box(item)
+        {
+            return Ok(Some((65, 120)));
+        }
+        if crate::ordinary_gear_wear::staged_instance(item) {
+            return Ok(Some((9, 64)));
+        }
+    }
     if let Some(range) = catalog::lookup(item)? {
         return Ok(Some(range));
     }
@@ -209,6 +229,14 @@ fn reject(opcode: u16) -> Execution {
         unsupported_item: None,
     }
 }
+// Unknown templates cannot acquire protection. Keep the diagnostic for
+// callers, but reply with the same failure as a mismatched bag category.
+fn unmapped(opcode: u16, item: i64) -> Execution {
+    Execution {
+        unsupported_item: Some(item),
+        ..reject(opcode)
+    }
+}
 fn success(
     request: Request,
     after: CharacterRecord,
@@ -285,14 +313,7 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
     };
     let next = match plan(&logical, request, scope.now, known_category)? {
         Plan::Reject => return Ok(reject(scope.opcode)),
-        Plan::Unmapped(item) => {
-            return Ok(Execution {
-                after: None,
-                saved: None,
-                packets: Vec::new(),
-                unsupported_item: Some(item),
-            });
-        }
+        Plan::Unmapped(item) => return Ok(unmapped(scope.opcode, item)),
         // Source SetProtection returns before without consulting durable CAS.
         Plan::Keep => return Ok(success(request, logical, None)),
         Plan::Save(next) => next,
@@ -350,11 +371,6 @@ impl Execution {
         publication: Publication<'_>,
         mut emit: impl FnMut(EntryPacket) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        if self.unsupported_item.is_some() {
-            return Err(std::io::Error::other(
-                "bag protection item category is not implemented",
-            ));
-        }
         if let Some(after) = self.after {
             let accepted =
                 crate::quests::accepted_ids(&after.state().map_err(std::io::Error::other)?)
@@ -387,4 +403,85 @@ pub fn replay(
     emit: impl FnMut(EntryPacket) -> Result<(), StoreError>,
 ) -> Result<(), StoreError> {
     crate::bag_protection_replay::replay(raw, emit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn starter86_unmapped_lock_rejects_without_closing_or_replacing_selection() {
+        let mut accepted = vec![3146];
+        let mut replies = Vec::new();
+        for opcode in [267, 705] {
+            let outcome = unmapped(opcode, i64::MAX);
+            assert_eq!(outcome.unsupported_item, Some(i64::MAX));
+            assert!(outcome.saved.is_none() && outcome.after.is_none());
+            outcome
+                .publish(
+                    Publication {
+                        selected: &mut None,
+                        cached: &mut None,
+                        roster: &mut [],
+                        authority: &mut Default::default(),
+                        accepted: &mut accepted,
+                    },
+                    |packet| {
+                        replies.push((packet.class, packet.opcode, packet.body));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(accepted, [3146]);
+        assert_eq!(
+            replies,
+            [(1, 267, vec![0, 20, 0]), (1, 705, vec![0, 20, 0])]
+        );
+    }
+
+    #[test]
+    #[ignore = "requires stage K or later"]
+    fn starter86_c705_material_pin_replay_and_unpin() {
+        assert!(crate::campaign86::k_profile());
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "lock-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "fixture".into(),
+            level: 86,
+            job: 0,
+            state_json: json!({"inventory":[[124,3330,600]]}).to_string(),
+            other: Default::default(),
+        };
+        let action = |r: &CharacterRecord, opcode| {
+            let req = request(opcode, &[0, 124, 0]).unwrap();
+            plan(r, req, 1800000000, known_category).unwrap()
+        };
+        assert!(matches!(action(&row, 267), Plan::Reject));
+        let Plan::Save(pinned) = action(&row, 705) else {
+            panic!("position lock failed")
+        };
+        assert_eq!(pinned.state().unwrap()[POSITION]["124"], 3330);
+        assert!(matches!(action(&pinned, 705), Plan::Keep));
+        let mut packets = Vec::new();
+        replay(&pinned.state_json, |p| {
+            packets.push((p.class, p.opcode, p.body));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(packets, [(1, 705, vec![1, 0, 124, 0, 0, 0, 0, 0])]);
+        let Plan::Save(unpinned) = action(&pinned, 706) else {
+            panic!("unlock failed")
+        };
+        assert_eq!(row.state().unwrap(), unpinned.state().unwrap());
+        for item in [
+            15, 30, 31, 43, 44, 51, 498000002, 498000107, 498000109, 498000112,
+        ] {
+            assert_eq!(known_category(item).unwrap(), Some((65, 120)), "{item}");
+        }
+        assert_eq!(known_category(i64::MAX).unwrap(), None);
+    }
 }

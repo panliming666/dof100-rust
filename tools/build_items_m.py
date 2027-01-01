@@ -66,15 +66,26 @@ def weapon_preview(s):
     return out
 
 
-def main():
+def patch_m(items, read, edit, paths):
+    for item in CONTRACTS + (498000002, 498000003):
+        path = items[item]
+        edit(path, use_box(read(path), {498000002: 671, 498000003: 208}.get(item)))
+    path = items[498000109]
+    edit(path, weapon_preview(read(path)))
+    for shop in ("raidshop_fiendwar", "prey_wait"):
+        path = "itemshop/" + shop + ".shp"
+        edit(path, two_tabs(read(path), shop == "prey_wait"))
+
+
+def run(source_sha, target_sha, edit_profile, count, reason):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--forge", type=pathlib.Path, required=True)
     parser.add_argument("--pvf", type=pathlib.Path, required=True)
     parser.add_argument("--output", type=pathlib.Path)
     args = parser.parse_args()
     src, dest, forge = (args.pvf, args.output, args.forge)
-    if hashlib.sha256(src.read_bytes()).hexdigest() != L_SHA:
-        raise ValueError("expected shop L")
+    if hashlib.sha256(src.read_bytes()).hexdigest() != source_sha:
+        raise ValueError("unexpected input PVF")
     if dest and dest.resolve().parent != src.resolve().parent:
         raise ValueError("keep output beside the input for AradForge readback")
     if dest and (dest.exists() or dest.is_symlink()):
@@ -139,14 +150,7 @@ def main():
     proc = start()
     items = paths("stackable")
 
-    for item in CONTRACTS + (498000002, 498000003):
-        path = items[item]
-        edit(path, use_box(read(path), {498000002: 671, 498000003: 208}.get(item)))
-    path = items[498000109]
-    edit(path, weapon_preview(read(path)))
-    for shop in ("raidshop_fiendwar", "prey_wait"):
-        path = "itemshop/" + shop + ".shp"
-        edit(path, two_tabs(read(path), shop == "prey_wait"))
+    edit_profile(items, read, edit, paths)
     stop()
 
     def eq(p, s, t):
@@ -155,8 +159,8 @@ def main():
         ]
 
     batch = [{"path": k, "content": v} for k, v in changes.items()]
-    if len(batch) != 13:
-        raise ValueError("unexpected M edit count")
+    if len(batch) != count:
+        raise ValueError("unexpected edit count")
     proc = start()
     if not do(op="edit", batch=batch, dry_run=True).get("passed"):
         raise ValueError("preflight failed")
@@ -168,7 +172,7 @@ def main():
     if do(
         op="edit",
         batch=batch,
-        reason="成长服任务券和契约直接使用，武器自选预览与攻坚商店双页签适配",
+        reason=reason,
     ).get("count") != len(batch):
         raise ValueError("edit incomplete")
     stop()
@@ -179,9 +183,9 @@ def main():
     stop()
     digest = hashlib.sha256(dest.read_bytes()).hexdigest()
     print("verified", len(changes), digest)
-    if digest != M_SHA:
-        raise ValueError("different digest, do not pair with M server")
+    if digest != target_sha:
+        raise ValueError("different digest, do not pair with server")
 
 
 if __name__ == "__main__":
-    main()
+    run(L_SHA, M_SHA, patch_m, 13, "成长服任务券和契约直接使用，武器自选预览与攻坚商店双页签适配")

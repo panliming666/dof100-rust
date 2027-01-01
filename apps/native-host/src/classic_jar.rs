@@ -384,6 +384,25 @@ pub(crate) fn mail_reward(item: i64, count: i64) -> bool {
                 .is_some_and(|grades| grades.iter().any(|g| contains(&g["Items"]))))
 }
 
+fn reward_rule(item: i64) -> Option<&'static Value> {
+    catalog().ok()?["Classic"]["Rewards"]
+        .as_array()?
+        .iter()
+        .find(|r| r["Item"].as_i64() == Some(item))
+}
+
+pub(crate) fn reward_start(item: i64) -> Option<i32> {
+    i32::try_from(reward_rule(item)?["Start"].as_i64()?).ok()
+}
+
+pub(crate) fn consumable_cap(item: i64) -> Option<i64> {
+    let rule = reward_rule(item)?;
+    if rule["Start"] != 65 || rule["Single"] != false {
+        return None;
+    }
+    rule["Stack"].as_i64().filter(|cap| *cap > 0)
+}
+
 fn place_with_policy(
     row: &CharacterRecord,
     item: i64,
@@ -391,15 +410,7 @@ fn place_with_policy(
     now: i64,
     allocate_quick_slot: bool,
 ) -> Result<Option<CharacterRecord>, StoreError> {
-    let catalog = catalog()?;
-    let Some(rule) = catalog["Classic"]["Rewards"]
-        .as_array()
-        .ok_or_else(invalid)?
-        .iter()
-        .find(|r| r["Item"].as_i64() == Some(item))
-    else {
-        return Err(invalid());
-    };
+    let rule = reward_rule(item).ok_or_else(invalid)?;
     if count <= 0 {
         return Ok(None);
     }
@@ -456,10 +467,7 @@ fn place_with_policy(
         bag.push((slot, item, i64::from(count)));
     }
     tutorial_flags::write_received_untimed(row, state, &bag, now, |template| {
-        catalog["Classic"]["Rewards"]
-            .as_array()?
-            .iter()
-            .find(|r| r["Item"].as_i64() == Some(template))?;
+        reward_rule(template)?;
         crate::repair_catalog::max_durability(u32::try_from(template).ok()?).ok()
     })
 }

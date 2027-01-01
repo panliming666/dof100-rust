@@ -262,6 +262,65 @@ fn code(v: u32) -> i64 {
 fn supported(item: i64) -> bool {
     item == 0 || plain_range(item).is_some() || bag_instance(item)
 }
+
+// Growth C19 also carries previously issued starter boxes and jar rewards.
+// The occupied slot alone is not evidence that an item is a consumable.
+fn growth_supply(stack: ItemStack, state: &Value, now: i64) -> bool {
+    let (slot, item, count) = stack;
+    let key = slot.to_string();
+    if !crate::bag_protection::category_position_open(state, slot as u16, (65, 120))
+        || [
+            "unsealed",
+            "durability",
+            "equipment_craft",
+            "change_ability",
+        ]
+        .iter()
+        .any(|name| {
+            state
+                .get(*name)
+                .filter(|v| !v.is_null())
+                .is_some_and(|v| v.as_object().is_none_or(|map| map.contains_key(&key)))
+        })
+    {
+        return false;
+    }
+    let expiry = &state["adventure_item_expiry"][&key];
+    if item == 0 {
+        return expiry.is_null();
+    }
+    if count <= 0
+        || bag_instance(item)
+        || !matches!(
+            crate::bag_protection::known_category(item),
+            Ok(Some((65, 120)))
+        )
+        || count > growth_cap(item)
+    {
+        return false;
+    }
+    match crate::period_inventory::classify(item) {
+        0 => expiry.is_null(),
+        crate::period_inventory::VOUCHER => {
+            count == 1
+                && expiry.as_array().is_some_and(|v| {
+                    v.len() == 2
+                        && v[0].as_i64() == Some(item)
+                        && v[1].as_i64().is_some_and(|end| end > now)
+                })
+        }
+        _ => false,
+    }
+}
+
+fn growth_cap(item: i64) -> i64 {
+    if crate::starter86::is_box(item) || matches!(item, 498000001..=498000008) {
+        1
+    } else {
+        crate::classic_jar::consumable_cap(item).unwrap_or_else(|| stack_cap(item))
+    }
+}
+
 fn stack_cap(item: i64) -> i64 {
     match item {
         PROTOTYPE | 51 => 1,
@@ -770,7 +829,8 @@ fn plan(
     if code(request.first) != a.1 || code(request.second) != b.1 {
         return Ok(Plan::Reject(true));
     }
-    if !supported(a.1) || !supported(b.1) {
+    let growth = !supported(a.1) || !supported(b.1);
+    if growth && !crate::campaign86::k_profile() {
         return Ok(Plan::Unsupported);
     }
     // The catalog broadens only ordinary rows without unsupported positional
@@ -778,7 +838,8 @@ fn plan(
     // should be transferred. Existing fully verified explicit families retain
     // their previous independent behavior.
     let recovery = ordinary_custody_stack(a.1) || ordinary_custody_stack(b.1);
-    if recovery
+    if !growth
+        && recovery
         && [a, b].iter().any(|stack| {
             stack.1 > 0
                 && (!ordinary_custody_stack(stack.1)
@@ -806,7 +867,16 @@ fn plan(
             })
         }
     };
-    if (newly_cataloged(a.1) || newly_cataloged(b.1))
+    if growth {
+        if phase != "Town"
+            || !gear_positions_known(&state, &[first, second])
+            || ![a, b].into_iter().all(|s| clean_slot(s) && growth_supply(s, &state, now))
+            // Without a verified stack limit only relocation is allowed.
+            || (request.count > 0 && b.1 > 0 && crate::classic_jar::consumable_cap(a.1).is_none())
+        {
+            return Ok(Plan::Reject(false));
+        }
+    } else if (newly_cataloged(a.1) || newly_cataloged(b.1))
         && (unmapped(&state, false)
             || slot_evidence(&state, first)
             || slot_evidence(&state, second)
@@ -822,8 +892,9 @@ fn plan(
     {
         return Ok(Plan::Reject(false));
     }
-    if (a.1 > 0 && !allowed_bag(&state, a.1, second))
-        || (b.1 > 0 && !allowed_bag(&state, b.1, first))
+    if !growth
+        && ((a.1 > 0 && !allowed_bag(&state, a.1, second))
+            || (b.1 > 0 && !allowed_bag(&state, b.1, first)))
     {
         return Ok(Plan::Reject(false));
     }
@@ -891,9 +962,11 @@ fn plan(
         }
         updated.push((second, a.1, b.2 + moved));
     }
-    if updated.iter().any(|r| {
-        r.2 > stack_cap(r.1) && !(r.0 == first && r.1 == PROTOTYPE && a.1 == r.1 && a.2 > r.2)
-    }) {
+    let cap = if growth { growth_cap } else { stack_cap };
+    if updated
+        .iter()
+        .any(|r| r.2 > cap(r.1) && !(r.0 == first && r.1 == PROTOTYPE && a.1 == r.1 && a.2 > r.2))
+    {
         return Ok(Plan::Reject(false));
     }
     // The source also rejects ambiguity anywhere in the candidate bag.
@@ -984,7 +1057,11 @@ fn execute_with_authority(
     now: i64,
     authority: Option<Option<&crate::selection_session::RequestedRoster>>,
 ) -> Result<Option<crate::personal_cargo::RequestedMoveResult>, StoreError> {
-    if !supported(code(request.first)) || !supported(code(request.second)) {
+    // Returning None for a parsed C19 leaves the client waiting with the
+    // dragged icon attached to the cursor. Always finish a growth request.
+    if !crate::campaign86::k_profile()
+        && (!supported(code(request.first)) || !supported(code(request.second)))
+    {
         return Ok(None);
     }
     let mut fail = vec![0];
@@ -1030,7 +1107,9 @@ fn execute_with_authority(
         }
     };
     match planned {
-        Plan::Unsupported if authority.is_some() => Ok(Some(reject())),
+        Plan::Unsupported if authority.is_some() || crate::campaign86::k_profile() => {
+            Ok(Some(reject()))
+        }
         Plan::Unsupported => Ok(None),
         Plan::Reject(resync) => {
             let row = if authority.is_some() { fresh_row } else { row };
@@ -1249,6 +1328,94 @@ mod remy_move_tests {
             target,
             second,
         }
+    }
+
+    #[test]
+    #[ignore = "requires private staged 86 index"]
+    fn starter86_rental_drag_and_quickbar_relog() {
+        assert!(crate::campaign86::k_profile());
+        let now = 1798300000;
+        let end = now + 86400;
+        let mut s = fixture(json!([[75, 498000109, 1], [76, 31, 2]]));
+        let mut state = s.characters[0].state().unwrap();
+        state["adventure_item_expiry"] = json!({"75":[498000109,end]});
+        state["worn_avatars"] = json!([[0, 106501054, 15, now, 0]]);
+        s.characters[0].state_json = state.to_string();
+        // Captured C19: the client puts the empty position first.
+        let original = parse_request(&[
+            0, 96, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 75, 0, 0xed, 0xe0, 0xae, 0x1d, 0, 0, 0, 0, 255,
+            255, 255, 255, 0, 0,
+        ])
+        .unwrap();
+        let go =
+            |s: &NativeAccountSnapshot, req| plan(s, &s.characters[0], req, "Town", now).unwrap();
+        let Plan::Changed {
+            character,
+            move_value: 0,
+            merged: false,
+        } = go(&s, original)
+        else {
+            panic!("reverse empty-slot exchange")
+        };
+        assert_eq!(
+            character.state().unwrap()["adventure_item_expiry"],
+            json!({"96":[498000109,end]})
+        );
+        s.characters[0] = character;
+        assert!(matches!(go(&s, original), Plan::Reject(true)));
+        assert!(matches!(
+            go(&s, request(96, 498000109, 97, 0, 0)),
+            Plan::Reject(false)
+        ));
+        for field in [
+            "inventory_locks",
+            "equipment_craft",
+            "unsealed",
+            "unknown_slot_metadata",
+        ] {
+            let mut bad = s.clone();
+            let mut raw = bad.characters[0].state().unwrap();
+            raw[field] = json!({"4":1});
+            bad.characters[0].state_json = raw.to_string();
+            assert!(matches!(
+                go(&bad, request(96, 498000109, 4, 0, 1)),
+                Plan::Reject(false)
+            ));
+        }
+        let Plan::Changed { character, .. } = go(&s, request(96, 498000109, 4, 0, 1)) else {
+            panic!("quickbar relocation")
+        };
+        s.characters[0] = character;
+        let quick = crate::inventory::quickbar_updates(&s, &s.characters[0], now).unwrap();
+        assert_eq!(quick.len(), 1);
+        assert_eq!(&quick[0][3..9], &[4, 0, 0xed, 0xe0, 0xae, 0x1d]);
+        let refresh = crate::inventory::main_bag_body(&s, &s.characters[0], now).unwrap();
+        assert!(
+            refresh[5..]
+                .chunks_exact(153)
+                .any(|r| r[..10] == quick[0][3..13])
+        );
+        let Plan::Changed { character, .. } = go(&s, request(76, 31, 4, 498000109, 0)) else {
+            panic!("contract and timed box exchange")
+        };
+        let after = character.state().unwrap();
+        assert_eq!(after["worn_avatars"], state["worn_avatars"]);
+        assert_eq!(
+            after["adventure_item_expiry"],
+            json!({"76":[498000109,end]})
+        );
+        assert!(crate::tutorial_flags::inventory(&after, now).contains(&(76, 498000109, 1)));
+        assert_eq!(
+            crate::tutorial_flags::inventory(&after, end),
+            vec![(4, 31, 2)]
+        );
+        s.characters[0] = character;
+        let Plan::Changed { character, .. } = go(&s, request(4, 31, 65, 0, 1)) else {
+            panic!("contract stack split")
+        };
+        let mut bag = crate::tutorial_flags::inventory(&character.state().unwrap(), now);
+        bag.sort_unstable();
+        assert_eq!(bag, vec![(4, 31, 1), (65, 31, 1), (76, 498000109, 1)]);
     }
 
     #[test]
