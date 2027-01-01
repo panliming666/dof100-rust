@@ -188,7 +188,7 @@ pub fn eligible_targets() -> Result<Vec<(u32, u8)>, StoreError> {
         .flat_map(|&(a, b, min)| (a..=b).map(move |id| (id, min)))
         .collect())
 }
-fn eligible(item: i64, level: u8) -> Result<bool, StoreError> {
+pub(crate) fn eligible(item: i64, level: u8) -> Result<bool, StoreError> {
     let Ok(item) = u32::try_from(item) else {
         return Ok(false);
     };

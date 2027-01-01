@@ -24,7 +24,8 @@ pub fn recognizes(row: &CharacterRecord, body: &[u8], opcode: u16) -> Result<boo
         .and_then(|item| item[1].as_i64());
     // The two leaf rewards have no gift definitions. A repeated C160 at the
     // spent parent slot is the original failure, even when a reward reused it.
-    Ok(held == Some(8111)
+    Ok(held.is_some_and(crate::starter86::is_box)
+        || held == Some(8111)
         || opcode == 160
             && matches!(body.len(), 6 | 8)
             && held.is_none_or(|item| matches!(item, 8107 | 8108)))
@@ -88,6 +89,37 @@ pub fn execute_with_random(
     }
     // Only the original Build exception boundary converts invalid plans to
     // ACK failure. Preview/receipt errors at CommitGift remain outside it.
+    if crate::starter86::enabled() && body.len() >= 2 {
+        let slot = i32::from(u16::from_le_bytes(body[..2].try_into().unwrap()));
+        let before = crate::tutorial_flags::inventory(&selected.state()?, context.now);
+        if before
+            .iter()
+            .any(|i| i.0 == slot && crate::starter86::is_box(i.1))
+        {
+            let Some((plan, candidate)) =
+                crate::starter86::gift(selected, body, context.opcode, context.now)?
+            else {
+                return Ok(Some(crate::dark_remodel::rejected(context.opcode)));
+            };
+            return crate::dark_remodel::commit_received(
+                store,
+                selected,
+                plan,
+                candidate,
+                before,
+                &crate::dark_remodel::Context {
+                    opcode: context.opcode,
+                    current_owner: context.current_owner,
+                    phase: "Town",
+                    now: context.now,
+                    tick: 0,
+                    ready_at: None,
+                    fixed_revision: context.fixed_revision,
+                },
+            )
+            .map(Some);
+        }
+    }
     let plan = match plan_with_random(selected, body, context.opcode, context.now, random) {
         Ok(Some(plan)) => plan,
         Ok(None) | Err(StoreError::InvalidRecord) => {

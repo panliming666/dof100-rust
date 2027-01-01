@@ -30,6 +30,8 @@ struct Group {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Node {
+    #[serde(rename = "type")]
+    kind: String,
     attach_type: Binding,
     usable_period_days: u8,
     pools: Vec<Group>,
@@ -105,6 +107,121 @@ impl StarterCatalog {
             "starter-tree.json",
             "a41a5553b1e19e0d0947363049b721abe52224f0fa033e61470393943fd04378",
         )
+    }
+    pub(crate) fn wearable(
+        &self,
+        item: u32,
+        job: Option<u8>,
+    ) -> Option<crate::ordinary_armor_catalog::ArmorRule> {
+        let node = self.nodes.get(&item)?;
+        if item != 498100001 && node.usable_period_days != 30 {
+            return None;
+        }
+        if let Some(job) = job {
+            let class = *JOBS.get(job as usize)?;
+            if !node
+                .job
+                .iter()
+                .flatten()
+                .any(|j| j == "[all]" || j == class)
+            {
+                return None;
+            }
+        }
+        let (internal, actor) = match node.kind.as_str() {
+            "[weapon]" => (11, 12),
+            "[shoulder]" => (12, 15),
+            "[coat]" => (13, 14),
+            "[waist]" => (14, 18),
+            "[pants]" => (15, 16),
+            "[shoes]" => (16, 17),
+            "[amulet]" => (21, 19),
+            "[wrist]" => (22, 20),
+            "[ring]" => (23, 21),
+            "[support]" => (18, 22),
+            "[magic stone]" => (19, 23),
+            "[title name]" if item == 498100001 => (17, 13),
+            _ => return None,
+        };
+        Some(crate::ordinary_armor_catalog::ArmorRule { internal, actor })
+    }
+    /// C160 uses a category, a color and the complete set of selected IDs.
+    /// Match the exact PVF group before deriving any equipment records.
+    pub(crate) fn rental_choice(
+        &self,
+        id: u32,
+        expires_at: Option<i64>,
+        job: u8,
+        now: i64,
+        body: &[u8],
+    ) -> Option<OpenPlan> {
+        if !(498000109..=498000112).contains(&id)
+            || !matches!(body.len(), 14 | 18 | 22 | 30)
+            || body[body.len() - 2..] != [0, 0]
+        {
+            return None;
+        }
+        let category = [body[6], body[7]];
+        let node = self.nodes.get(&id)?;
+        let pool = node.pools.iter().find(|p| p.category == Some(category))?;
+        let mut ids = body[8..body.len() - 2]
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .collect::<Vec<_>>();
+        let choice = match pool.mode.as_str() {
+            "choose_one" if ids.len() == 1 => {
+                Choice::One(category, pool.items.iter().position(|i| i.id == ids[0])?)
+            }
+            "category_bundle" => Choice::Category(category),
+            _ => return None,
+        };
+        let source = Grant {
+            id,
+            count: 1,
+            binding: node.attach_type,
+            expires_at,
+            upgrade: 0,
+            separate: 0,
+            extra: vec![],
+            flag: 0,
+        };
+        let plan = self.open(&source, job, choice, now, &mut |_| 0)?;
+        let mut expected = plan.grants.iter().map(|g| g.id).collect::<Vec<_>>();
+        expected.sort_unstable();
+        ids.sort_unstable();
+        if ids != expected
+            || ids.windows(2).any(|v| v[0] == v[1])
+            || plan
+                .grants
+                .iter()
+                .any(|g| g.expires_at.is_none() || g.count != 1)
+        {
+            return None;
+        }
+        Some(plan)
+    }
+    pub(crate) fn open_fixed(
+        &self,
+        id: u32,
+        expires_at: Option<i64>,
+        job: u8,
+        now: i64,
+    ) -> Option<OpenPlan> {
+        let node = self.nodes.get(&id)?;
+        if node.pools.iter().any(|p| p.mode != "fixed") {
+            return None;
+        }
+        let source = Grant {
+            id,
+            count: 1,
+            binding: node.attach_type,
+            expires_at,
+            upgrade: 0,
+            separate: 0,
+            extra: vec![],
+            flag: 0,
+        };
+        self.open(&source, job, Choice::Open, now, &mut |_| 0)
     }
     pub fn item_count(&self) -> usize {
         self.nodes.len()

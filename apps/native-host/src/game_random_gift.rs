@@ -16,10 +16,27 @@ pub(super) fn apply(
     {
         return Ok(false);
     }
+    let now = (services.clock.unix_millis()? / 1000) as i64;
+    if crate::starter86::enabled()
+        && (session.room_runtime.phase != "Town"
+            || session.anton_channel
+            || session.anton86.is_some()
+            || session.ordinary_run.is_some())
+        && let Some(row) = selected.as_ref()
+        && let [lo, hi, ..] = body
+        && crate::tutorial_flags::inventory(&row.state().map_err(db)?, now)
+            .iter()
+            .any(|i| {
+                i.0 == i32::from(u16::from_le_bytes([*lo, *hi])) && crate::starter86::is_box(i.1)
+            })
+    {
+        send(writer, 1, opcode, &[0, 4, 0])?;
+        return Ok(true);
+    }
     let context = crate::random_gift::Context {
         opcode,
         current_owner: current_town_owner(session, services)?,
-        now: (services.clock.unix_millis()? / 1000) as i64,
+        now,
         fixed_revision: selected
             .as_ref()
             .and_then(|row| session.roster_authority.get(&row.id))

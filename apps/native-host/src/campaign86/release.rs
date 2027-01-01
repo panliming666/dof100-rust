@@ -34,6 +34,9 @@ fn release() -> Result<bool, StoreError> {
 
 pub fn validate_release() -> Result<(), StoreError> {
     release()?;
+    if super::single_awakening() {
+        crate::game::collection95::validate()?;
+    }
     // The level-86 Silent City maps contain level 88/89 monsters.
     // Classify by the pinned entry record, not the monster level.
     if let Some(pack) = crate::stage_resources::configured()? {

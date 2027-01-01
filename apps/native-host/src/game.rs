@@ -120,6 +120,8 @@ mod panda_delivery;
 #[path = "game_pixel_entry.rs"]
 pub(crate) mod pixel_entry_delivery;
 pub(crate) use pixel_entry_delivery::TripWrite;
+#[path = "game_collection95.rs"]
+pub(crate) mod collection95;
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_random_gift.rs"]
@@ -7114,6 +7116,19 @@ fn connection(
                 send(&mut writer, 1, 21, &[0, 4, 0])?;
                 continue;
             }
+            if matches!(packet.key.opcode, 21 | 160)
+                && crate::campaign86::single_awakening()
+                && collection95::apply(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now as i64,
+                )?
+            {
+                continue;
+            }
             if packet.key.opcode == 21 && crate::seria_gold_shop::request(&packet.body) {
                 let cubes = crate::seria_gold_shop::cube(&packet.body);
                 let owner = current_town_owner(&session, services)?
@@ -7396,11 +7411,22 @@ fn connection(
                     }
                 }
                 166 => {}
-                10 | 11 | 12 | 13 | 105
-                    if !matches!(packet.key.opcode, 10 | 11)
-                        || (packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15))
-                            && (packet.key.opcode == 10
-                                || packet.body.get(2).is_none_or(|kind| *kind == 0))) =>
+                14 | 121
+                    if crate::campaign86::single_awakening()
+                        && (session.room_runtime.phase != "Town"
+                            || session.anton_channel
+                            || session.anton86.is_some()
+                            || session.ordinary_run.is_some()) =>
+                {
+                    send(&mut writer, 1, packet.key.opcode, &[0, 19, 0])?;
+                }
+                10 | 11 | 12 | 13 | 14 | 105 | 121
+                    if match packet.key.opcode {
+                        14 | 121 => crate::campaign86::single_awakening(),
+                        10 => packet.body.get(2).is_none_or(|kind| matches!(kind, 0 | 15)),
+                        11 => packet.body.get(2).is_none_or(|kind| *kind == 0),
+                        _ => true,
+                    } =>
                 {
                     let online = services
                         .online

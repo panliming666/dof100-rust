@@ -327,7 +327,11 @@ pub fn publish<'a>(
     publish_projection(
         snapshot,
         row,
-        &plan.rule.quests,
+        if plan.rule.slot_bit == 0 {
+            &[]
+        } else {
+            &plan.rule.quests
+        },
         actor,
         environment,
         clock,

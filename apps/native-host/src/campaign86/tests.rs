@@ -871,6 +871,17 @@ fn starter_gunner() -> CharacterRecord {
             }
         }
         row = finish(&row).unwrap_or_else(|| panic!("C34 {id} level {}", row.level));
+        if id == 3145 && super::single_awakening() {
+            let state = row.state().unwrap();
+            let inventory = crate::tutorial_flags::inventory(&state, NOW);
+            assert_eq!(
+                inventory
+                    .iter()
+                    .filter(|r| r.1 == 498000001 && r.2 == 1)
+                    .count(),
+                1
+            );
+        }
         expected.push(id);
         assert_eq!(
             quests::ids(&row.state().unwrap(), "completed_quests").unwrap(),

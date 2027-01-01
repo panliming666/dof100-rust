@@ -1046,7 +1046,17 @@ pub fn roll_loot(
         return Err(invalid());
     }
     let data = loot_catalog(context.dungeon, context.level)?;
-    roll_loot_data(data, context, random)
+    let mut loot = roll_loot_data(data, context, random)?;
+    // Ordinary monster placements only. Story objects and hell APCs have separate paths.
+    if context.allow_items && crate::ordinary_catalog::native_ordinary(context.dungeon) {
+        crate::campaign86::expedition::append(
+            context.level,
+            context.world_percent,
+            random,
+            &mut loot,
+        )?;
+    }
+    Ok(loot)
 }
 // The only map10 source provider currently verified is the fixed ordinary
 // normal-difficulty solo base route. Never use another map or actor code
@@ -1523,6 +1533,9 @@ fn ground_death(
     drops: &[RoomGroundDrop],
 ) -> Result<Vec<u8>, StoreError> {
     encode_ground_death(actor, drops, |item| {
+        if crate::campaign86::expedition::active(item) {
+            return Some(0);
+        }
         data.items
             .iter()
             .find(|i| i.item == item)

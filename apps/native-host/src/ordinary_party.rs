@@ -76,6 +76,36 @@ impl OrdinaryParties {
         party.members.push(applicant.clone());
         Some(party.clone())
     }
+    // The first member owns selection, movement and settlement. Always
+    // republish the complete N9 roster after reordering, never just vitals.
+    pub(crate) fn manage(
+        &mut self,
+        owner: &OwnerBinding,
+        op: u16,
+        body: &[u8],
+    ) -> Option<(Party, OwnerBinding)> {
+        if !matches!(op, 14 | 121)
+            || !(1..=4).contains(&body.len())
+            || !(1..4).contains(&body[0])
+            || body[1..].iter().any(|&b| b != 0)
+        {
+            return None;
+        }
+        let id = self.party(owner)?.id;
+        let party = self.parties.get_mut(&id)?;
+        if party.members.first() != Some(owner) {
+            return None;
+        }
+        let slot = usize::from(body[0]);
+        let target = party.members.get(slot)?.clone();
+        if op == 121 {
+            party.members.swap(0, slot);
+        } else {
+            party.members.remove(slot);
+        }
+        Some((party.clone(), target))
+    }
+
     pub(crate) fn leave(&mut self, member: &OwnerBinding) -> Option<Party> {
         let id = self.party(member)?.id;
         let party = self.parties.get_mut(&id)?;

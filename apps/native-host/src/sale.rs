@@ -73,6 +73,14 @@ fn rule(item: i64) -> Result<Option<Rule>, StoreError> {
     let Ok(item) = u32::try_from(item) else {
         return Ok(None);
     };
+    if crate::campaign86::expedition::active(i64::from(item)) {
+        return Ok(Some(Rule {
+            item,
+            price: crate::campaign86::expedition::NPC_PRICE,
+            gear: false,
+            legacy_only: true,
+        }));
+    }
     let rows = rules()?;
     Ok(rows
         .binary_search_by_key(&item, |r| r.item)
@@ -335,6 +343,12 @@ fn execute_inner(
             return preparation_rejected(fd72);
         };
         let (_, item, held) = bag[index];
+        if crate::campaign86::expedition::active(item)
+            && (held > crate::campaign86::expedition::CAP
+                || !crate::bag_protection::category_position_open(&state, line.slot, (121, 176)))
+        {
+            return preparation_rejected(fd72);
+        }
         if held < i64::from(line.count)
             || (9..=64).contains(&slot)
                 && crafts

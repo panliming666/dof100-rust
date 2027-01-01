@@ -130,7 +130,16 @@ pub fn plan(
     now: i64,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let state = row.state()?;
-    let capacity = cargo_capacity(&state);
+    in_capacity(row, request, now, cargo_capacity(&state))
+}
+
+pub(crate) fn in_capacity(
+    row: &CharacterRecord,
+    request: SwapRequest,
+    now: i64,
+    capacity: u16,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let state = row.state()?;
     if request.source == request.target || request.source >= capacity || request.target >= capacity
     {
         return Ok(None);

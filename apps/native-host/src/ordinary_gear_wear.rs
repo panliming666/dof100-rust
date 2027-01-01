@@ -2,7 +2,7 @@
 //! Only the pinned free, low-rarity ordinary armor/accessory and explicitly job-qualified weapon groups are supported.
 use crate::{
     entry_actor::ActorContext,
-    main_bag_moves::{gear_positions_known, ordinary_gear},
+    main_bag_moves::gear_positions_known,
     ordinary_armor_catalog::{self, ArmorRule},
     store::{
         CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, PreparedSessionCommand,
@@ -73,8 +73,11 @@ pub(crate) fn earned_coat_scope(row: &CharacterRecord, state: &Value) -> Result<
         && crate::period_inventory::classify(EARNED_COAT) == 0)
 }
 
+fn wearable(item: i64) -> Option<ArmorRule> {
+    ordinary_armor_catalog::lookup(item).or_else(|| crate::starter86::wear_rule(item, None))
+}
 fn ordinary_or_empty(item: u32) -> bool {
-    code(item) == 0 || ordinary_gear(code(item))
+    code(item) == 0 || wearable(code(item)).is_some()
 }
 pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     if body.len() != 28 || !matches!((body[0], body[11]), (0, 3 | 17) | (3 | 17, 0)) {
@@ -94,7 +97,7 @@ pub(crate) fn parse(body: &[u8]) -> Option<Request> {
     (earned_coat_request(r)
         || (ordinary_or_empty(r.first_code)
             && (r.second == u16::MAX || ordinary_or_empty(r.second_code))
-            && (ordinary_gear(code(r.first_code)) || ordinary_gear(code(r.second_code)))))
+            && (wearable(code(r.first_code)).is_some() || wearable(code(r.second_code)).is_some())))
     .then_some(r)
 }
 pub(crate) struct Context<'a> {
@@ -387,16 +390,37 @@ fn plan(
         .copied()
         .unwrap_or((position, 0, 0));
     if auto && !worn_first {
-        let Some(rule) = ordinary_armor_catalog::lookup(incoming.1) else {
+        let Some(rule) = wearable(incoming.1) else {
             return Ok(Plan::Reject(false));
         };
         actor = rule.actor;
     }
-    let Some(internal) = ordinary_armor_catalog::by_actor(actor) else {
+    let Some(internal) = ordinary_armor_catalog::by_actor(actor).or_else(|| {
+        if !crate::starter86::enabled() {
+            return None;
+        }
+        match actor {
+            13 => Some(17),
+            22 => Some(18),
+            23 => Some(19),
+            _ => None,
+        }
+    }) else {
         return Ok(Plan::Reject(false));
     };
     let worn_key = 65536 + internal;
-    let outgoing = worn.iter().find(|r| r.0 == internal).map_or(0, |r| r.1);
+    let stored = worn.iter().find(|r| r.0 == internal).map_or(0, |r| r.1);
+    // The client omits expired rentals. Replacing the empty-looking slot
+    // must discard the expired record rather than put it back into the bag.
+    let outgoing = if stored > 0
+        && stored != 498100001
+        && crate::craft::growth_expired(&state, worn_key, stored, now)
+        && crate::starter86::wear_rule(stored, None).is_some_and(|r| r.internal == internal)
+    {
+        0
+    } else {
+        stored
+    };
     if incoming.1 == 0 && outgoing == 0 {
         return Ok(Plan::Reject(false));
     }
@@ -416,10 +440,25 @@ fn plan(
             && (9..=end).contains(&position)
             && earned_coat_scope(row, &state)?
     } else {
-        [incoming.1, outgoing].iter().all(|&i| {
-            i == 0
-                || ordinary_armor_catalog::lookup(i).is_some_and(|rule| rule.internal == internal)
-        })
+        [(position, incoming.1), (worn_key, outgoing)]
+            .into_iter()
+            .all(|(location, i)| {
+                if i == 0 {
+                    return true;
+                }
+                if let Some(rule) = ordinary_armor_catalog::lookup(i) {
+                    return rule.internal == internal;
+                }
+                let Some(rule) = crate::starter86::wear_rule(i, Some(row.job)) else {
+                    return false;
+                };
+                let craft = &state["equipment_craft"][location.to_string()];
+                rule.internal == internal
+                    && (i == 498100001
+                        || (row.level >= 85
+                            && craft["Item"].as_i64() == Some(i)
+                            && craft["GrowthUntil"].as_i64().is_some_and(|end| end > now)))
+            })
     };
     if !admitted
         || (incoming.1 > 0 && incoming.2 != 1)
@@ -646,8 +685,73 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod hero_suffix_scope_tests {
     use super::*;
+    use crate::main_bag_moves::ordinary_gear;
     use std::collections::BTreeMap;
 
+    fn snapshot(row: &CharacterRecord) -> crate::store::NativeAccountSnapshot {
+        crate::store::NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({"AccountFixedMaterials":{(row.account_id.clone()):{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: BTreeMap::new(),
+            },
+            characters: vec![row.clone()],
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private 86 I indices"]
+    fn starter_wear_i() {
+        if !crate::starter86::enabled() {
+            return;
+        }
+        let now = 1798300000;
+        let mut owner = row(json!([]));
+        owner.level = 86;
+        owner.state_json=json!({"level":86,"job":0,"grow_type":1,"ex_equip_slot_stat":3,"inventory":[[9,400050092,1]],"equipment":[],"equipment_craft":{"9":{"Item":400050092,"GrowthUntil":now+60}}}).to_string();
+        let request = Request {
+            first_list: 0,
+            first: 9,
+            first_code: 400050092,
+            second_list: 3,
+            second: 14,
+            second_code: u32::MAX,
+            count: 1,
+        };
+        assert!(matches!(
+            plan(&snapshot(&owner), &owner, request, now + 60).unwrap(),
+            Plan::Reject(_)
+        ));
+        let Plan::Changed { row: updated, .. } =
+            plan(&snapshot(&owner), &owner, request, now).unwrap()
+        else {
+            panic!("failed to equip live rental")
+        };
+        let state = updated.state().unwrap();
+        assert_eq!(state["equipment_craft"]["65549"]["GrowthUntil"], now + 60);
+        assert!(crate::craft::growth_expired(
+            &state,
+            65549,
+            400050092,
+            now + 60
+        ));
+        let mut state = state;
+        state["inventory"] = json!([[9, 400050092, 1]]);
+        state["equipment_craft"]["9"] = json!({"Item":400050092,"GrowthUntil":now+120});
+        owner.state_json = state.to_string();
+        let Plan::Changed { row: replaced, .. } =
+            plan(&snapshot(&owner), &owner, request, now + 60).unwrap()
+        else {
+            panic!("expired rental blocked replacement")
+        };
+        let result = replaced.state().unwrap();
+        assert_eq!(result["equipment_craft"]["65549"]["GrowthUntil"], now + 120);
+        assert!(result["equipment_craft"]["9"].is_null());
+        assert!(crate::tutorial_flags::inventory(&result, now + 60).is_empty());
+    }
     fn row(equipment: Value) -> CharacterRecord {
         CharacterRecord {
             id: 1,
