@@ -93,6 +93,131 @@ pub(crate) fn default_body(
     (body == expected).then_some(body)
 }
 
+/// Separate immutable panel reader for the source's silent first-display
+/// subset. The existing closed-ready current Lv1 caller and two fresh
+/// owner reads remain mandatory. No use by the daily refusal or any writer.
+/// Source fd72 GameServer.FlowerAttendance.cs 9c573885 (PublishFlower03Async).
+fn silent_nondefault_body(
+    document: Option<&Value>,
+    owner: &str,
+    character: u16,
+    level: u8,
+    service_day: i32,
+) -> Option<[u8; 37]> {
+    if owner.is_empty() || character == 0 || level != 1 || service_day <= 0 {
+        return None;
+    }
+    let owners = document?.as_object()?.get("Festivals")?.as_object()?;
+    if owners.len() != 1 {
+        return None;
+    }
+    let raw = owners.get(owner)?.as_object()?;
+    let flower = raw.get("Flower03")?.as_object()?;
+    let source_keys = [
+        "Day",
+        "Proper",
+        "Character",
+        "Entry",
+        "Paid",
+        "LastStart",
+        "DailyRecipient",
+        "BouquetRecipients",
+    ];
+    if flower.len() != source_keys.len()
+        || source_keys.iter().any(|key| !flower.contains_key(*key))
+        || !raw.contains_key("FlowerDay")
+        || !raw.contains_key("FlowerCount")
+    {
+        return None;
+    }
+    let signed = |key: &str| i32::try_from(flower.get(key)?.as_i64()?).ok();
+    let recipient = signed("DailyRecipient")?;
+    if recipient < 0 || signed("Character")? < 0 || flower.get("Entry")?.as_i64()? < 0 {
+        return None;
+    }
+    match flower.get("BouquetRecipients")? {
+        Value::Null => {}
+        Value::Array(ids)
+            if ids.len() == 4
+                && ids.iter().all(|id| {
+                    id.as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .is_some_and(|n| n >= 0)
+                }) => {}
+        _ => return None,
+    }
+
+    let catalog = NativeFestivalCatalog::pinned().ok()?;
+    let account = catalog.normalize_account(Some(owners.get(owner)?)).ok()?;
+    let default = catalog.normalize_account(None).ok()?;
+    let observed = account.as_object()?;
+    let expected = default.as_object()?;
+    // No shared supported-contract relaxation. This separate reader is
+    // strictly limited to a Flower-only difference, with every unrelated
+    // normalized field exactly canonical (including roster preferences).
+    if observed.len() != expected.len()
+        || observed.iter().any(|(key, value)| {
+            !expected.contains_key(key)
+                || (!matches!(key.as_str(), "FlowerDay" | "FlowerCount" | "Flower03")
+                    && expected.get(key) != Some(value))
+        })
+    {
+        return None;
+    }
+    let progress = StoredFlowerProgress::read_normalized(&account).ok()?;
+    if progress == StoredFlowerProgress::default()
+        || !(-1..=service_day).contains(&progress.flower_day)
+        || !(-1..=service_day).contains(&progress.tasks_day)
+        || !(0..=32).contains(&progress.flower_count)
+        || !(0..=32).contains(&progress.last_start)
+        || progress.proper < 0
+        || !(-1..=15).contains(&progress.paid)
+    {
+        return None;
+    }
+    let id = u64::from(character);
+    let panel = flower_panel::observe(
+        FlowerPanelContext {
+            current_player: true,
+            selected_owner: id,
+            session_owner: id,
+            owner_document: id,
+            visible_together: true,
+            mysql_path: true,
+            day: service_day,
+        },
+        &progress,
+    )?;
+    // Always assume a first display; a subsequent display cannot cause
+    // additional text. Lv1 excludes the level>=17 ordinary clear hint.
+    // Guard every remaining source hint before rendering only the panel.
+    if panel.daily_ready
+        || panel.available_bouquets.iter().any(|available| *available)
+        || (progress.flower_day == service_day
+            && recipient > 0
+            && recipient != i32::from(character))
+    {
+        return None;
+    }
+    Some(panel.display_body())
+}
+
+/// This reader is called only for the existing read-only ready publication,
+/// after both immutable current-owner snapshots were compared by that caller.
+pub(crate) fn ready_body(
+    document: Option<&Value>,
+    owner: &str,
+    character: u16,
+    level: u8,
+    service_day: i32,
+) -> Option<[u8; 37]> {
+    if level != 1 {
+        return None;
+    }
+    default_body(document, owner, character, service_day)
+        .or_else(|| silent_nondefault_body(document, owner, character, level, service_day))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -139,5 +264,69 @@ mod tests {
         assert_eq!(default_body(None, "", 1, day), None);
         assert_eq!(default_body(None, "owner", 0, day), None);
         assert_eq!(default_body(None, "owner", 1, 0), None);
+    }
+
+    #[test]
+    fn ready_reader_observes_only_complete_silent_source_flower_book() {
+        let day = 739_979;
+        let mut account = NativeFestivalCatalog::pinned()
+            .unwrap()
+            .normalize_account(None)
+            .unwrap();
+        account["FlowerDay"] = json!(day - 1);
+        account["FlowerCount"] = json!(3);
+        account["Flower03"] = json!({
+            "Day":day, "Proper":1, "Character":1, "Entry":1, "Paid":0,
+            "LastStart":3, "DailyRecipient":0, "BouquetRecipients":null
+        });
+        // Synthetic complete source-shaped observations only, not a live
+        // character, task fact, activity eligibility or a persisted document.
+        let document = |account: &Value| json!({"Festivals":{"owner":account}});
+        let before = document(&account);
+        assert_eq!(default_body(Some(&before), "owner", 1, day), None);
+        let mut exact = [0u8; 37];
+        exact[..4].copy_from_slice(&2370i32.to_le_bytes());
+        for (index, number) in [3i32, 0, 0, 0, 1, 0, 0, 3].into_iter().enumerate() {
+            exact[5 + 4 * index..9 + 4 * index].copy_from_slice(&number.to_le_bytes());
+        }
+        assert_eq!(ready_body(Some(&before), "owner", 1, 1, day), Some(exact));
+        assert_eq!(before, document(&account));
+        let mut default = [0u8; 37];
+        default[..4].copy_from_slice(&2370i32.to_le_bytes());
+        assert_eq!(ready_body(None, "owner", 1, 1, day), Some(default));
+        assert_eq!(ready_body(Some(&before), "other", 1, 1, day), None);
+        assert_eq!(ready_body(Some(&before), "owner", 0, 1, day), None);
+        assert_eq!(ready_body(Some(&before), "owner", 1, 17, day), None);
+        assert_eq!(ready_body(Some(&before), "owner", 1, 1, 0), None);
+
+        for (key, value) in [
+            ("Proper", json!(2)), // first-display clear hint
+            ("Day", json!(day + 1)),
+            ("Proper", json!("invalid")),
+            ("Entry", json!(null)),
+            ("Paid", json!(16)),
+            ("BouquetRecipients", json!([1, 2])),
+            ("Unknown", json!(0)),
+        ] {
+            let mut bad = account.clone();
+            bad["Flower03"][key] = value;
+            assert_eq!(ready_body(Some(&document(&bad)), "owner", 1, 1, day), None);
+        }
+        let mut bad = account.clone();
+        bad["Flower03"].as_object_mut().unwrap().remove("Entry");
+        assert_eq!(ready_body(Some(&document(&bad)), "owner", 1, 1, day), None);
+        let mut bad = account.clone();
+        bad["FlowerCount"] = json!(8); // due bouquet text
+        assert_eq!(ready_body(Some(&document(&bad)), "owner", 1, 1, day), None);
+        let mut bad = account.clone();
+        bad["FlowerDay"] = json!(day);
+        bad["Flower03"]["DailyRecipient"] = json!(2); // other-recipient text
+        assert_eq!(ready_body(Some(&document(&bad)), "owner", 1, 1, day), None);
+        let mut bad = account.clone();
+        bad["FoundSets"] = json!(1);
+        assert_eq!(ready_body(Some(&document(&bad)), "owner", 1, 1, day), None);
+        let mut bad = before.clone();
+        bad["Festivals"]["other"] = json!({});
+        assert_eq!(ready_body(Some(&bad), "owner", 1, 1, day), None);
     }
 }
