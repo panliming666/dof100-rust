@@ -114,7 +114,30 @@ fn target(body: &[u8]) -> Option<Target> {
         return None;
     }
     let quest = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    TARGETS.into_iter().find(|t| t.id == quest)
+    TARGETS.into_iter().find(|t| t.id == quest).or_else(|| {
+        let book = crate::campaign86::configured().ok().flatten()?;
+        if book.has_report(quest) {
+            return Some(Target {
+                id: quest,
+                level: book.nodes[&quest].level.into(),
+                town: 0,
+                area: 0,
+                rect: [0; 4],
+                prior: 0,
+                region_quest: 0,
+            });
+        }
+        let (level, [t, a, x, y, w, h]) = book.rectangle(quest)?;
+        Some(Target {
+            id: quest,
+            level,
+            town: t.try_into().ok()?,
+            area: a.try_into().ok()?,
+            rect: [x, y, w, h],
+            prior: 0,
+            region_quest: 0,
+        })
+    })
 }
 
 // Explicit ordinary destinations from GameServer.NpcQuests.cs. Only
@@ -150,7 +173,7 @@ fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
         3282 | 3290 | 3294 | 3298 | 3324 | 3328 => Some(&[(43, 0)]),
         3331 => Some(&[(40, 1), (40, 6)]),
         3269 | 3345 => Some(&[(40, 1), (40, 3)]),
-        _ => None,
+        _ => crate::campaign86::configured().ok().flatten()?.meeting(id),
     }
 }
 
@@ -304,7 +327,7 @@ pub(crate) fn collection_progress_response(
 /// dialogue flag. Same already-ready meeting is a read, not another save.
 /// None denotes rejection. Some(None) denotes a successful read-only retry.
 #[cfg(test)]
-fn plan_npc(
+pub(crate) fn plan_npc(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
     body: &[u8],
@@ -321,11 +344,21 @@ fn plan_npc_current(
     let Some(id) = npc_target(body) else {
         return Ok(None);
     };
-    if body.last() != Some(&0)
-        || runtime.phase != "Town"
-        || !npc_locations(id).is_some_and(|loc| loc.contains(&(runtime.town, runtime.area)))
-        || !runtime.accepted_quests.contains(&id)
-    {
+    let in_town = runtime.phase == "Town"
+        && npc_locations(id).is_some_and(|loc| {
+            (id == 3287 && loc.is_empty()) || loc.contains(&(runtime.town, runtime.area))
+        });
+    let in_story = runtime.campaign86
+        && runtime.phase == "Dungeon"
+        && !runtime.player_dead
+        && runtime.pending_room.is_none()
+        && runtime.siroco_chain_quest == id
+        && matches!(
+            (id, runtime.dungeon_id, runtime.map_id),
+            (3516, 7163, 311192) | (3634, 71, 91798) | (3688, 517, 91865)
+        )
+        && crate::campaign86::configured()?.is_some();
+    if body.last() != Some(&0) || !(in_town || in_story) || !runtime.accepted_quests.contains(&id) {
         return Ok(None);
     }
     if id == crate::mia_faction_prereq::QUEST && !crate::mia_faction_prereq::exact_meet(body) {
@@ -362,6 +395,17 @@ fn plan_npc_current(
     }
     // These independent epic meetings are not an automatic child step.
     if !progress.is_npc_objective(id)
+        || (row.level <= 86
+            && crate::campaign86::configured()?.is_some_and(|b| b.nodes.contains_key(&id))
+            && (!catalog.requirements_state(id, &done.iter().copied().collect())
+                || !catalog.finish_step_allowed(
+                    id,
+                    &accepted.iter().copied().collect(),
+                    &done.iter().copied().collect(),
+                )
+                || (runtime.town == 11
+                    && (3618..=3694).contains(&id)
+                    && (row.level < 75 || !done.contains(&3616)))))
         || !accepted.contains(&id)
         || done.contains(&id)
         || !catalog.character_eligible_state(
@@ -429,7 +473,15 @@ fn execute_npc(
                 packets: Vec::new(),
             })),
             Some(Some(next)) => {
-                let candidate = commit_projection(&snapshot, before, &next, scope.now)?;
+                let mut candidate = commit_projection(&snapshot, before, &next, scope.now)?;
+                if let Some(id) = npc_target(scope.body)
+                    && let Some(parent) = NativeQuestCatalog::pinned()?.parent_id(id)
+                    && let Some(child) = crate::quest_complete::advance_story_step(
+                        &snapshot, &candidate, parent, scope.now,
+                    )?
+                {
+                    candidate = child
+                }
                 store
                     .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
                     .map(Some)
@@ -554,13 +606,18 @@ pub(crate) fn execute(
     if !scope.current
         || row.account_id != account
         || scope.body.len() != 6
-        || scope.body[4..] != [0, 0]
-        || runtime.phase != "Town"
-        || runtime.town != target.town
-        || runtime.area != target.area
         || runtime.pending_story_walk.is_some()
-        || !(x..x + width).contains(&runtime.x)
-        || !(y..y + height).contains(&runtime.y)
+        || (if target.rect == [0; 4] {
+            !crate::campaign86::configured()?
+                .is_some_and(|book| book.report_here(target.id, runtime, scope.body))
+        } else {
+            scope.body[4..] != [0, 0]
+                || runtime.phase != "Town"
+                || runtime.town != target.town
+                || runtime.area != target.area
+                || !(x..x + width).contains(&runtime.x)
+                || !(y..y + height).contains(&runtime.y)
+        })
         || !runtime.accepted_quests.contains(&target.id)
     {
         return Ok(None);
@@ -571,8 +628,8 @@ pub(crate) fn execute(
     let completed = ids(&state, "completed_quests")?;
     if !accepted_ids(&state)?.contains(&target.id)
         || completed.contains(&target.id)
-        || !completed.contains(&target.region_quest)
-        || !completed.contains(&target.prior)
+        || (target.region_quest != 0 && !completed.contains(&target.region_quest))
+        || (target.prior != 0 && !completed.contains(&target.prior))
         || u16::from(logical.level) < target.level
         || !catalog.acceptance_character_eligible(logical, target.id)?
         || !catalog.requirements_state(target.id, &completed.into_iter().collect())
@@ -607,12 +664,42 @@ pub(crate) fn execute(
             return Ok(None);
         };
         ready.insert(target.id.to_string(), json!(true));
+        if matches!(target.id, 3868 | 3869) {
+            if !next["faction_question_answers"].is_null()
+                && !next["faction_question_answers"].is_object()
+            {
+                return Ok(None);
+            }
+            let old = &mut next["faction_question_answers"][target.id.to_string()];
+            if !old.is_null() && old.as_u64() != Some(u64::from(scope.body[5])) {
+                return Ok(None);
+            }
+            *old = json!(scope.body[5]);
+        }
         let mut candidate = before.clone();
         candidate.state_json = next.to_string();
+        if matches!(target.id, 3868 | 3869)
+            && NativeQuestProgressView::new(
+                &candidate,
+                catalog,
+                NativeQuestProgressCatalog::pinned()?,
+                scope.now,
+            )?
+            .remaining(target.id)?
+                != 0
+        {
+            return Ok(None);
+        }
         let candidate = commit_projection(&snapshot, before, &candidate, scope.now)?;
         if candidate.state()? != next {
             return Ok(None);
         }
+        let candidate = if let Some(parent) = catalog.parent_id(target.id) {
+            crate::quest_complete::advance_story_step(&snapshot, &candidate, parent, scope.now)?
+                .unwrap_or(candidate)
+        } else {
+            candidate
+        };
         store
             .save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true)
             .map(Some)
@@ -637,7 +724,11 @@ pub(crate) fn ack(
     // Preserve the existing direct arrival and plain meeting acknowledgments.
     // Material meetings report the source remaining count from authoritative
     // inventory (locked/expired instances do not count). They do not consume.
-    if matches!(quest, 3173 | 3193 | 3269 | 3345) {
+    if matches!(quest, 3173 | 3193 | 3269 | 3345)
+        || crate::campaign86::configured()?
+            .and_then(|b| b.nodes.get(&quest))
+            .is_some_and(|n| n.kind == "[seek n meet npc]")
+    {
         let logical = crate::inventory::runtime_row(snapshot, row, now)?;
         remaining = NativeQuestProgressView::new(
             &logical,
@@ -1728,7 +1819,25 @@ mod npc_tests {
 
     #[test]
     fn unknown_and_unimplemented_cost_or_event_meetings_stay_outside_scope() {
-        for id in [0, 3182, 3209, 3270, 3346, 3609, 6420, 8925, 30000] {
+        // The optional directory recognises the 3609 NPC, but a detached
+        // subtask must never become ready without its active parent.
+        if crate::campaign86::configured().unwrap().is_some() {
+            let body = meeting(3609, 0);
+            assert!(request(&body));
+            let room = RoomRuntime {
+                phase: "Town".into(),
+                town: 42,
+                area: 2,
+                accepted_quests: vec![3609],
+                ..Default::default()
+            };
+            let mut row = character(3609);
+            row.level = 35;
+            assert!(plan_npc(&row, &room, &body).unwrap().is_none());
+        } else {
+            assert!(!request(&meeting(3609, 0)));
+        }
+        for id in [0, 3182, 3209, 3270, 3346, 6420, 8925, 30000] {
             assert!(!request(&meeting(id, 0)));
         }
     }

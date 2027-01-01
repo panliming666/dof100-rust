@@ -1424,7 +1424,7 @@ impl NativeMysqlStore {
                     observation,
                 });
             }
-            if story3151 && plan.admitted {
+            if story3151 && plan.admitted && !plan.runtime.campaign86 {
                 let observation = first3151_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3151_entry::candidate_matches(
                     &observation,
@@ -1953,7 +1953,18 @@ impl NativeMysqlStore {
             let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
             let mut character = row.clone();
             if plan.accepted {
-                if story3151 {
+                if runtime.campaign86 {
+                    character = crate::campaign86::configured()?
+                        .ok_or(StoreError::InvalidRecord)?
+                        .objective(
+                            &mut plan.runtime,
+                            snapshot,
+                            row,
+                            None,
+                            now,
+                            &mut plan.packets,
+                        )?;
+                } else if story3151 {
                     if !crate::story3151_entry::loading_scope(
                         snapshot,
                         row,

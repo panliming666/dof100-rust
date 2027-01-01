@@ -203,7 +203,7 @@ fn plan_stage(
         });
         return Ok(result);
     }
-    if !crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+    if (!runtime.campaign86 && !crate::ordinary_catalog::native_ordinary(runtime.dungeon_id))
         || context.pending_clear
         || context.unclaimed_free_card && !card_stage_complete
     {

@@ -403,6 +403,8 @@ fn local_stage_config_for_live_startup() -> Result<LaunchConfig, Box<dyn Error>>
     // Only the trusted local startup path chooses the policy. A failed
     // explicit config is never historical. Validate before DB or listeners;
     // valid staged mode is still intentionally not live-ready.
+    dof100_native_host::campaign86::configured()
+        .map_err(|_| "invalid DNF100_STORY86_DIR story index")?;
     let stage_path = env::var_os("DNF100_STAGE_LAUNCH_CONFIG").map(std::path::PathBuf::from);
     let stage_config = load_local_launch_config(stage_path.as_deref())
         .map_err(|_| "native stage launch configuration invalid or unavailable")?;

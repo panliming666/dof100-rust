@@ -4506,7 +4506,11 @@ fn run_ordinary_card_dispatch(
         && session.room_runtime.story3150_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && matches!(opcode, 46 | 42);
+    let campaign = session.room_runtime.campaign86
+        && matches!(opcode, 46 | 69..=72 | 42)
+        && session.room_runtime.settlement_started;
     if (!ordinary_card_scope(session)
+        && !campaign
         && !story3145
         && !story3146
         && !story3147
@@ -4711,7 +4715,10 @@ fn poll_ordinary_card_locked(
     session: &mut Session,
     services: &Services,
 ) -> io::Result<()> {
-    if !ordinary_card_scope(session) || !ordinary_card_owner(session, services)? {
+    if !(ordinary_card_scope(session)
+        || session.room_runtime.campaign86 && session.room_runtime.settlement_published)
+        || !ordinary_card_owner(session, services)?
+    {
         return Ok(());
     }
     let at = ordinary_card_clock(services)?;
@@ -6216,7 +6223,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                             services.clock.unix_millis()? / 1000,
                         )?;
                     }
-                    if ordinary_card_scope(&session) {
+                    if ordinary_card_scope(&session)
+                        || session.room_runtime.campaign86
+                            && session.room_runtime.settlement_published
+                    {
                         let _idle_guard = services
                             .command_gate
                             .lock()
@@ -6441,6 +6451,57 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     &packet.body,
                 )?
             {
+                drop(command_guard.take());
+                continue;
+            }
+            if session.room_runtime.campaign86 && matches!(packet.key.opcode, 39 | 45) {
+                let op = packet.key.opcode;
+                if !story3147_current_town_owner(&session, services)? {
+                    send(&mut writer, 1, op, &[0, 20, 0])?;
+                    continue;
+                }
+                let row = session
+                    .selected
+                    .as_ref()
+                    .ok_or_else(|| db(StoreError::InvalidRecord))?;
+                let mut next = session.room_runtime.clone();
+                let result = services
+                    .store
+                    .prepare_session_command(row, |snapshot, row| {
+                        let (updated, items) = crate::campaign86::configured()?
+                            .ok_or(StoreError::InvalidRecord)?
+                            .command(
+                                &mut next,
+                                snapshot,
+                                row,
+                                op,
+                                &packet.body,
+                                (now / 1000) as i64,
+                            )?;
+                        Ok((snapshot.globals.clone(), updated, items))
+                    });
+                match result {
+                    Ok(saved) => {
+                        session.room_runtime = next;
+                        session.selected = Some(saved.character);
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                        session.owner_snapshot = Some(saved.snapshot);
+                        for item in saved.packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: item.class,
+                                    opcode: item.opcode,
+                                },
+                                &item.body,
+                                item.compressed,
+                            )?;
+                        }
+                    }
+                    Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
+                        send(&mut writer, 1, op, &[0, 20, 0])?
+                    }
+                    Err(e) => return Err(db(e)),
+                }
                 drop(command_guard.take());
                 continue;
             }
@@ -10249,7 +10310,13 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     {
                         continue;
                     }
-                    if !crate::ordinary_catalog::native_ordinary(dungeon) {
+                    let campaign = if let Some(row) = session.selected.as_ref() {
+                        crate::campaign86::requested(row, &session.room_runtime, dungeon)
+                            .map_err(db)?
+                    } else {
+                        false
+                    };
+                    if !campaign && !crate::ordinary_catalog::native_ordinary(dungeon) {
                         // Exact source owner refusal only; no special admission.
                         if growth_gate_denial_delivery::try_denial(
                             &mut writer,
@@ -10321,7 +10388,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         } else {
                             None
                         };
-                    let remember_admitted = if let Some(row) = session.selected.as_ref() {
+                    let remember_admitted = if campaign {
+                        if !story3147_current_town_owner(&session, services)?
+                            || session.scene_guild != 0
+                            || session.scene_circle != 0
+                        {
+                            send(&mut writer, 1, 16, &[0, 20, 0])?;
+                            continue;
+                        }
+                        false
+                    } else if let Some(row) = session.selected.as_ref() {
                         if let Some(entered_ticks) = story_entered_ticks {
                             if !story3147_current_town_owner(&session, services)?
                                 || session.scene_guild != 0
@@ -11808,7 +11884,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         continue;
                     };
                     if packet.key.opcode == 42
-                        && crate::ordinary_catalog::native_ordinary(session.room_runtime.dungeon_id)
+                        && (session.room_runtime.campaign86
+                            || crate::ordinary_catalog::native_ordinary(
+                                session.room_runtime.dungeon_id,
+                            ))
                     {
                         let snapshot = first3150_snapshot
                             .as_ref()
@@ -12799,6 +12878,18 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?;
                         send(&mut writer, 0, 561, &active)?;
+                        if session.room_runtime.campaign86
+                            && !session.room_runtime.settlement_started
+                            && let Some(book) = crate::campaign86::configured().map_err(db)?
+                            && let Some(l) = book.current(&session.room_runtime)
+                            && matches!(l.quest, 3272 | 3599 | 3858)
+                            && u32::from(u16::from_le_bytes([ack[1], ack[2]])) == l.quest
+                            && book.cinematic_clear(&session.room_runtime)
+                        {
+                            session.room_runtime.settlement_started = true;
+                            session.room_runtime.op31_sent = true;
+                            send(&mut writer, 0, 31, &[0])?;
+                        }
                     } else {
                         send(&mut writer, 1, 33, &[0, 7, 0])?;
                     }

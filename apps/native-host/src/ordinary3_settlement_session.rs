@@ -219,8 +219,7 @@ where
         .find(|row| row.id == before.id && row.account_id == before.account_id)
         .ok_or_else(|| fault(OrdinaryStage::Guard, StoreError::InvalidRecord))?;
     if base.phase != "Dungeon"
-        || !crate::ordinary_catalog::base_boss(base.dungeon_id, base.map_id)
-            .map_err(|error| fault(OrdinaryStage::Guard, error))?
+        || !crate::campaign86::boss(&base).map_err(|error| fault(OrdinaryStage::Guard, error))?
         || context.activities_master_enabled
         || context.guild_present
         || context.opal_active
@@ -228,15 +227,16 @@ where
         || context.boosts.joann
         || !combat_supported(&old_snapshot, &before, &base)
             .map_err(|error| fault(OrdinaryStage::Guard, error))?
-        || !crate::ordinary3_combat::ordinary_quest_scope(
-            base.dungeon_id,
-            &crate::quests::accepted_ids(
-                &persisted
-                    .state()
-                    .map_err(|error| fault(OrdinaryStage::Guard, error))?,
-            )
-            .map_err(|error| fault(OrdinaryStage::Guard, error))?,
-        )
+        || (!base.campaign86
+            && !crate::ordinary3_combat::ordinary_quest_scope(
+                base.dungeon_id,
+                &crate::quests::accepted_ids(
+                    &persisted
+                        .state()
+                        .map_err(|error| fault(OrdinaryStage::Guard, error))?,
+                )
+                .map_err(|error| fault(OrdinaryStage::Guard, error))?,
+            ))
     {
         return Err(fault(OrdinaryStage::Guard, StoreError::InvalidRecord));
     }

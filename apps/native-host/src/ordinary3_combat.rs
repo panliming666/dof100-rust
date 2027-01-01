@@ -1452,6 +1452,18 @@ pub fn combat_supported(
     row: &CharacterRecord,
     runtime: &RoomRuntime,
 ) -> Result<bool, StoreError> {
+    if runtime.campaign86 {
+        return Ok(crate::campaign86::boss(runtime)?
+            && runtime
+                .accepted_quests
+                .contains(&runtime.siroco_chain_quest)
+            && crate::quests::accepted_ids(&row.state()?)?.contains(&runtime.siroco_chain_quest)
+            && snapshot
+                .globals
+                .get("DevilServices")
+                .and_then(|v| v.get(&row.account_id))
+                .is_none_or(Value::is_null));
+    }
     Ok(crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
         && runtime.active_dungeon_route.is_none()
         && runtime.siroco_chain_quest == 0

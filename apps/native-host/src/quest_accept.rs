@@ -227,7 +227,8 @@ pub fn execute_scoped(
     let previous = accepted_ids(&state)?;
     let done_list = ids(&state, "completed_quests")?;
     let done = done_list.iter().copied().collect::<BTreeSet<_>>();
-    if !catalog.acceptance_plain_scope(id)
+    if !(catalog.acceptance_plain_scope(id)
+        || id == 3273 && crate::campaign86::configured()?.is_some())
         && (catalog.knows_quest(id) || !previous.contains(&id) && !done.contains(&id))
     {
         return Ok(fail(20));
@@ -260,6 +261,7 @@ pub fn execute_scoped(
         // the actually ready auto-hand-in is still a distinct unsupported
         // transaction and must not be represented as an ACK-only completion.
         if repeated
+            && crate::campaign86::configured()?.is_none_or(|book| !book.nodes.contains_key(&id))
             && phase == "Town"
             && let Some(step) = catalog.next_accept_step(id, &done)
             && matches!(
@@ -305,7 +307,12 @@ pub fn execute_scoped(
         saved: None,
         reset_accepted: Some(previous.clone()),
     };
-    if active == previous {
+    if active == previous
+        && !(id == 3273
+            && phase == "Town"
+            && !completed
+            && crate::campaign86::configured()?.is_some())
+    {
         return Ok(result);
     }
     let attempt = (|| {
@@ -357,6 +364,18 @@ pub fn execute_scoped(
         let candidate = source_selected_physical(&snapshot, &candidate)?;
         let candidate =
             crate::selection_switch::commit_projection(&snapshot, before, &candidate, now)?;
+        let candidate = if phase == "Town" && id == 3273 {
+            if let Some(advanced) =
+                crate::quest_complete::advance_story_step(&snapshot, &candidate, id, now)?
+            {
+                result.refresh = true;
+                advanced
+            } else {
+                candidate
+            }
+        } else {
+            candidate
+        };
         store
             .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
             .map(Some)

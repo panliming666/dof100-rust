@@ -24,7 +24,7 @@ fn invalid() -> StoreError {
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct Rewards {
+pub(crate) struct Rewards {
     source_commit: String,
     quests: BTreeMap<u32, Option<Reward>>,
     exp_table: Vec<i64>,
@@ -622,6 +622,31 @@ fn has_source_reward(award: &Award) -> bool {
     award.exp != 0 || award.gold != 0 || !award.items.is_empty()
 }
 
+#[cfg(test)]
+pub(crate) fn campaign_handin(
+    s: &NativeAccountSnapshot,
+    r: &CharacterRecord,
+    id: u32,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let choice = if id == crate::mia_faction_prereq::QUEST {
+        u16::MAX
+    } else {
+        0
+    };
+    Ok(plan(s, r, id, choice, "Town", 1798300000, &mut 0)?.map(|p| p.next))
+}
+
+#[cfg(test)]
+pub(crate) fn campaign_growth(
+    book: &Rewards,
+    row: CharacterRecord,
+    id: u32,
+) -> Result<CharacterRecord, StoreError> {
+    let mut a = resolve(book, &row, id, 0)?.ok_or_else(invalid)?;
+    let level = row.level;
+    apply_original_award_growth(row, level, &mut a, NativeQuestCatalog::pinned()?, id)
+}
+
 fn apply_original_award_growth(
     mut candidate: CharacterRecord,
     row_level: u8,
@@ -629,11 +654,18 @@ fn apply_original_award_growth(
     quests: &NativeQuestCatalog,
     id: u32,
 ) -> Result<CharacterRecord, StoreError> {
+    let story = row_level <= 86
+        && crate::campaign86::configured()?.is_some_and(|b| b.nodes.contains_key(&id));
+    if story {
+        award.exp = crate::campaign86::capped_exp(&candidate, award.exp)?;
+    }
     if award.exp > 0 && row_level < 100 {
         candidate = add_exp(&candidate, award.exp)?;
     }
     if has_source_reward(award) {
-        let floor = quests.story_catch_up_floor(&candidate, id)?;
+        let floor = quests
+            .story_catch_up_floor(&candidate, id)?
+            .min(if story { 86 } else { 100 });
         if floor > candidate.level {
             let total = experience_for_level(floor).map_err(|_| invalid())?;
             let current = candidate.effective_experience()?;
@@ -686,6 +718,57 @@ fn plan_restricted_award_growth(
     Ok((award, after.original.after))
 }
 
+// C# LevelStory.EventStep and map-only children have no separate turn-in
+// NPC. Apply the same costs/rewards to the in-flight row, never save twice.
+pub(crate) fn advance_story_step(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    parent: u32,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let Some(book) = crate::campaign86::configured()? else {
+        return Ok(None);
+    };
+    let catalog = NativeQuestCatalog::pinned()?;
+    let state = row.state()?;
+    let accepted = accepted_ids(&state)?;
+    let done = ids(&state, "completed_quests")?.into_iter().collect();
+    let Some(step) = catalog.next_accept_step(parent, &done) else {
+        return Ok(None);
+    };
+    if parent == 3146
+        || !book.nodes.contains_key(&parent)
+        || !book.auto_step(parent, step)
+        || !accepted.contains(&parent)
+        || !accepted.contains(&step)
+        || done.contains(&parent)
+        || !catalog.requirements_state(parent, &done)
+        || !catalog.acceptance_character_eligible(row, parent)?
+    {
+        return Ok(None);
+    }
+    let projected = crate::inventory::runtime_row(snapshot, row, now)?;
+    if NativeQuestProgressView::new(
+        &projected,
+        catalog,
+        NativeQuestProgressCatalog::pinned()?,
+        now,
+    )?
+    .remaining(step)?
+        != 0
+    {
+        return Ok(None);
+    }
+    // Evaluate against this same transaction's intermediate inventory.
+    let mut staged = snapshot.clone();
+    let prior = staged
+        .characters
+        .iter_mut()
+        .find(|c| c.id == row.id && c.account_id == row.account_id)
+        .ok_or_else(invalid)?;
+    *prior = row.clone();
+    Ok(plan(&staged, row, step, u16::MAX, "Town", now, &mut 0)?.map(|r| r.next))
+}
 struct Candidate {
     next: CharacterRecord,
     exp: u32,
@@ -707,6 +790,12 @@ fn plan(
         catalog()?
     } else if midline_catalog()?.quests.contains_key(&id) {
         midline_catalog()?
+    } else if late_catalog()?.quests.contains_key(&id) {
+        late_catalog()?
+    } else if let Some(book) = crate::campaign86::configured()?
+        && book.nodes.contains_key(&id)
+    {
+        &book.awards
     } else {
         late_catalog()?
     };
@@ -732,7 +821,10 @@ fn plan(
     let ordinary_title = matches!(id, 6577 | 6595) || awakening_title.is_some();
     if (row.level >= 100 && !ordinary_title && !capped_daily)
         || !data.quests.contains_key(&id)
-        || (!matches!(id, 13050 | 13053) && !ordinary_title && !quests.manual_acceptance_scope(id))
+        || !(matches!(id, 13050 | 13053)
+            || ordinary_title
+            || quests.manual_acceptance_scope(id)
+            || id == 3273 && crate::campaign86::configured()?.is_some())
         || (progress.is_npc_objective(id) && phase != "Town")
     {
         return Ok(None);
@@ -779,7 +871,9 @@ fn plan(
         || flags.contains(&id)
         || !quests.acceptance_character_eligible(row, id)?
         || !quests.finish_step_allowed(id, &active.iter().copied().collect(), &flags)
-        || (ordinary_title && !quests.requirements_state(id, &flags))
+        || ((ordinary_title
+            || crate::campaign86::configured()?.is_some_and(|book| book.nodes.contains_key(&id)))
+            && !quests.requirements_state(id, &flags))
         || (matches!(id, 3100 | 3101)
             && (!(30..100).contains(&row.level)
                 || !quests.requirements_state(id, &flags)
@@ -830,7 +924,8 @@ fn plan(
         return Ok(None);
     }
     if id == crate::mia_faction_prereq::QUEST
-        && (award.exp != 2_841_668
+        && (base != 2_841_668
+            || (row.level == 96 && award.exp != base)
             || award.gold != 7_344
             || !award.items.is_empty()
             || !costs.is_empty())

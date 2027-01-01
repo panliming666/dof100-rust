@@ -471,7 +471,8 @@ pub fn plan(
         return Ok(finish(row.clone(), runtime, packets, false));
     }
     let dungeon = u32::from_le_bytes(body[..4].try_into().map_err(|_| invalid())?);
-    if !crate::ordinary_catalog::native_ordinary(dungeon) {
+    let story = crate::campaign86::requested(row, &runtime, dungeon)?;
+    if !story && !crate::ordinary_catalog::native_ordinary(dungeon) {
         return Err(invalid());
     }
     if context.selected
@@ -495,8 +496,25 @@ pub fn plan(
     if row.account_id != snapshot.account.id {
         return Err(invalid());
     }
-    let entry = entry(dungeon)?;
-    if let Some(reason) = admission_feedback(dungeon, row, &runtime, body[4])? {
+    let campaign = if story {
+        crate::campaign86::configured()?
+            .ok_or_else(invalid)?
+            .select(row, runtime.town, runtime.area, dungeon, body[4])?
+            .filter(|(l, _)| {
+                l.quest >= 3151
+                    && runtime.accepted_quests.contains(&l.quest)
+                    && context.actor.guild_id == 0
+                    && context.actor.guild_group == 0
+                    && snapshot
+                        .globals
+                        .get("DevilServices")
+                        .and_then(|v| v.get(&row.account_id))
+                        .is_none_or(Value::is_null)
+            })
+    } else {
+        None
+    };
+    if !story && let Some(reason) = admission_feedback(dungeon, row, &runtime, body[4])? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
@@ -506,7 +524,9 @@ pub fn plan(
     let story3149 = crate::story3149_entry::requested(row, &runtime, dungeon)?;
     let story3150 = crate::story3150_entry::requested(row, &runtime, dungeon)?;
     let story3151 = crate::story3151_entry::requested(row, &runtime, dungeon)?;
-    let supported = if story3151 {
+    let supported = if story {
+        campaign.is_some()
+    } else if story3151 {
         context.actor.guild_id == 0
             && context.actor.guild_group == 0
             && crate::story3151_entry::preflight(
@@ -583,7 +603,12 @@ pub fn plan(
     }
     let data = catalog()?;
     runtime.dungeon_id = dungeon;
-    runtime.dungeon_difficulty = selected_difficulty(dungeon, body[4])?;
+    runtime.campaign86 = story;
+    runtime.dungeon_difficulty = if let Some((_, d)) = campaign {
+        d
+    } else {
+        selected_difficulty(dungeon, body[4])?
+    };
     runtime.in_login_room = false;
     runtime.pre_dungeon_town = runtime.town;
     runtime.pre_dungeon_area = runtime.area;
@@ -614,7 +639,7 @@ pub fn plan(
     state["fatigue"] = json!(remaining);
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
-    if let Some(district) = crate::ordinary_catalog::district(dungeon) {
+    if !story && let Some(district) = crate::ordinary_catalog::district(dungeon) {
         let quests = crate::quests::NativeQuestCatalog::pinned()?;
         let accepted = match district.auto_quest {
             13050 => quests.auto_entry_13050(&candidate, dungeon)?,
@@ -655,7 +680,9 @@ pub fn plan(
     let accepted = crate::quests::accepted_ids(&state)?;
     let changed = accepted != runtime.accepted_quests;
     runtime.accepted_quests = accepted.clone();
-    let route = if story3151 {
+    let route = if let Some((l, _)) = campaign {
+        Some(l.clone())
+    } else if story3151 {
         Some(crate::story3151_entry::layout()?.clone())
     } else if story3150 {
         Some(crate::story3150_entry::layout()?.clone())
@@ -676,7 +703,11 @@ pub fn plan(
         .map(serde_json::to_value)
         .transpose()
         .map_err(|_| invalid())?;
-    runtime.map_id = route.as_ref().map_or(entry.first_map, |route| route.first);
+    runtime.map_id = if let Some(l) = &route {
+        l.first
+    } else {
+        entry(dungeon)?.first_map
+    };
     runtime.room = route
         .as_ref()
         .filter(|route| route.quest > 0)
@@ -785,6 +816,52 @@ pub fn plan(
         dungeon,
         permission,
     )?);
+    let (info, map) = if let Some((l, d)) = campaign {
+        let first = l.rooms.get(runtime.room as usize).ok_or_else(invalid)?;
+        (
+            crate::campaign86::Campaign::info(l, d),
+            crate::campaign86::configured()?
+                .ok_or_else(invalid)?
+                .packet(&mut runtime, first, 0),
+        )
+    } else {
+        ordinary_bodies(dungeon, &runtime, route.as_ref(), data)?
+    };
+    if map.len() < 23 {
+        return Err(invalid());
+    }
+    runtime.pending_room = Some([u32::from(map[0]), u32::from(map[1]), runtime.map_id]);
+    if context.loopback {
+        runtime.room_load = true;
+    }
+    runtime.backpack_init_sent = true;
+    packets.push(packet(0, 28, info));
+    packets.push(packet(0, 29, map));
+    let fatigue = (limit - remaining) as u16;
+    let mut fatigue_body = fatigue.to_le_bytes().to_vec();
+    fatigue_body.extend((limit as u16).to_le_bytes());
+    fatigue_body.extend([0; 6]);
+    packets.push(packet(0, 36, fatigue_body));
+    packets.push(packet(
+        0,
+        120,
+        crate::entry_static::TownLiteral::N120.body().to_vec(),
+    ));
+    Ok(finish(character, runtime, packets, true))
+}
+
+fn ordinary_bodies(
+    dungeon: u32,
+    runtime: &RoomRuntime,
+    route: Option<&Ordinary3Layout>,
+    data: &Catalog,
+) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+    let entry = entry(dungeon)?;
+    let story3147 = runtime.siroco_chain_quest == 3147;
+    let story3148 = runtime.siroco_chain_quest == 3148;
+    let story3149 = runtime.siroco_chain_quest == 3149;
+    let story3150 = runtime.siroco_chain_quest == 3150;
+    let story3151 = runtime.siroco_chain_quest == 3151;
     let raw_info = if crate::ordinary_catalog::district(dungeon).is_some() {
         &entry
             .difficulty_bodies
@@ -798,7 +875,7 @@ pub fn plan(
     if info.len() < 10 {
         return Err(invalid());
     }
-    if let Some(route) = &route {
+    if let Some(route) = route {
         info[7] = if route.maze != 255 {
             route.maze
         } else {
@@ -837,29 +914,8 @@ pub fn plan(
             .ok_or_else(invalid)?;
         STANDARD.decode(&map.body29).map_err(|_| invalid())?
     };
-    if map.len() < 23 {
-        return Err(invalid());
-    }
-    runtime.pending_room = Some([u32::from(map[0]), u32::from(map[1]), runtime.map_id]);
-    if context.loopback {
-        runtime.room_load = true;
-    }
-    runtime.backpack_init_sent = true;
-    packets.push(packet(0, 28, info));
-    packets.push(packet(0, 29, map));
-    let fatigue = (limit - remaining) as u16;
-    let mut fatigue_body = fatigue.to_le_bytes().to_vec();
-    fatigue_body.extend((limit as u16).to_le_bytes());
-    fatigue_body.extend([0; 6]);
-    packets.push(packet(0, 36, fatigue_body));
-    packets.push(packet(
-        0,
-        120,
-        crate::entry_static::TownLiteral::N120.body().to_vec(),
-    ));
-    Ok(finish(character, runtime, packets, true))
+    Ok((info, map))
 }
-
 #[cfg(test)]
 mod gate19_admission {
     use super::*;

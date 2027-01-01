@@ -1,0 +1,310 @@
+//! Optional private PVF campaign. The index is data, never authority to grant a
+//! quest, select an arbitrary map, or replace an existing specialised handler.
+mod live;
+mod objectives;
+mod route;
+#[cfg(test)]
+mod tests;
+use crate::{
+    ordinary3_entry::{Ordinary3Cell, Ordinary3Layout},
+    quest_complete::Rewards,
+    quests::{self, NativeQuestCatalog},
+    store::{CharacterRecord, StoreError},
+};
+pub(crate) use live::{award, boss, requested};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    sync::OnceLock,
+};
+
+const HASH: &str = "980deff3a250963be58a48d0b9699da085967d6c182af243f98d8d5aa07a83da";
+const INVALID: StoreError = StoreError::InvalidRecord;
+
+#[derive(Deserialize)]
+pub struct Node {
+    pub level: u8,
+    pub kind: String,
+    pub sub: i32,
+    pub data: Vec<i64>,
+    npc: Vec<(u32, u32)>,
+    pub hunt: Vec<Hunt>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Hunt {
+    pub dungeon: i32,
+    pub monster: i32,
+    pub count: u32,
+    pub kind: i32,
+    pub boss_only: bool,
+    pub difficulty: i32,
+    pub dungeons: Option<Vec<u32>>,
+    pub area: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Room {
+    pub id: u32,
+    pub monsters: Vec<[u32; 6]>,
+    pub enemies: BTreeSet<u32>,
+    #[serde(default)]
+    pub teams: BTreeMap<u32, u32>,
+    #[serde(default)]
+    pub indexes: BTreeMap<u32, u32>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Step {
+    parent: u32,
+    sub_quest: u32,
+    map_id: u32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Door {
+    gate: u32,
+    level: u32,
+    active: Vec<u32>,
+    finished: Vec<u32>,
+    lock_quest: u32,
+    difficulty_mask: u32,
+    fixed_difficulty: i32,
+    start_cost: u32,
+    party: i32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Gate {
+    id: u32,
+    level: u32,
+    finished: u32,
+    alternative: u32,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Location {
+    town: u32,
+    area: u32,
+    gate: Gate,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Entry {
+    dungeon: u32,
+    door: Option<Door>,
+    clear_experience: Vec<u32>,
+    layouts: Vec<Ordinary3Layout>,
+}
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Directory {
+    gates: Vec<Location>,
+    entries: Vec<Entry>,
+}
+#[derive(Deserialize)]
+pub struct Campaign {
+    collections: BTreeMap<u32, objectives::Collection>,
+    objects: Vec<[u32; 5]>,
+    destinations: Vec<[i32; 7]>,
+    pub nodes: BTreeMap<u32, Node>,
+    pub rooms: BTreeMap<u32, Room>,
+    grids: BTreeMap<u32, Vec<String>>,
+    pub(crate) awards: Rewards,
+    steps: Vec<Step>,
+    ranges: BTreeMap<u32, Vec<i32>>,
+    #[serde(skip)]
+    directory: Directory,
+}
+pub fn configured() -> Result<Option<&'static Campaign>, StoreError> {
+    static BOOK: OnceLock<Result<Option<Campaign>, StoreError>> = OnceLock::new();
+    BOOK.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR")
+            .map(|root| Campaign::load(Path::new(&root)))
+            .transpose()
+    })
+    .as_ref()
+    .map(Option::as_ref)
+    .map_err(|e| *e)
+}
+
+pub(crate) fn capped_exp(row: &CharacterRecord, amount: u32) -> Result<u32, StoreError> {
+    if row.level > 86 {
+        return Ok(amount);
+    }
+    if row.level == 86 {
+        return Ok(0);
+    }
+    let cap =
+        dof100_domain::native_level_progression::experience_for_level(86).map_err(|_| INVALID)?;
+    Ok(u64::from(amount).min(cap.saturating_sub(row.effective_experience()?)) as u32)
+}
+impl Campaign {
+    pub fn load(root: &Path) -> Result<Self, StoreError> {
+        let mut book: Self =
+            crate::stage_resources::read(root, "story86.json", HASH).map_err(|_| INVALID)?;
+        let mut dir: Directory =
+            Directory::deserialize(crate::ordinary_catalog::source_directory()?)
+                .map_err(|_| INVALID)?;
+        let mut seen = BTreeSet::new();
+        for entry in &mut dir.entries {
+            entry.layouts.retain(|l| book.grids.contains_key(&l.quest));
+            for l in &entry.layouts {
+                let grid = &book.grids[&l.quest];
+                if !seen.insert(l.quest)
+                    || !book.nodes.contains_key(&l.quest)
+                    || entry.dungeon != l.dungeon
+                    || l.maze == 255
+                    || [l.first, l.boss, l.target]
+                        .iter()
+                        .any(|id| *id != 0 && !l.rooms.iter().any(|c| c.id == *id))
+                    || l.rooms.iter().any(|c| {
+                        !book.rooms.contains_key(&c.id)
+                            || grid
+                                .get(c.y as usize)
+                                .is_none_or(|r| r.len() <= 2 * c.x as usize)
+                    })
+                {
+                    return Err(INVALID);
+                }
+            }
+        }
+        for entry in &mut dir.entries {
+            entry.layouts.sort_by_key(|l| l.secondary);
+        }
+        dir.entries.retain(|e| !e.layouts.is_empty());
+        if seen.len() != book.grids.len()
+            || seen.is_empty()
+            || book.rooms.iter().any(|(&id, r)| {
+                id != r.id
+                    || r.enemies
+                        .iter()
+                        .any(|uid| !r.monsters.iter().any(|m| m[0] == *uid))
+            })
+        {
+            return Err(INVALID);
+        }
+        book.directory = dir;
+        Ok(book)
+    }
+    pub(crate) fn auto_step(&self, parent: u32, id: u32) -> bool {
+        matches!(
+            id,
+            3609 | 3610
+                | 5149
+                | 3613
+                | 3472
+                | 3474
+                | 3817
+                | 3680
+                | 3687
+                | 3688
+                | 3689
+                | 3693
+                | 3763
+                | 3767
+        ) || self
+            .steps
+            .iter()
+            .any(|s| s.parent == parent && s.sub_quest == id)
+    }
+    pub fn meeting(&self, id: u32) -> Option<&[(u32, u32)]> {
+        let n = self.nodes.get(&id)?;
+        if !matches!(n.kind.as_str(), "[meet npc]" | "[seek n meet npc]") {
+            return None;
+        }
+        if matches!(id, 3634 | 3688) || (id == 3287 && n.data == [45]) {
+            return Some(&[]);
+        }
+        if id == 3152 && n.data == [2] {
+            return Some(&[(38, 1), (68, 0)]);
+        }
+        if (3618..=3694).contains(&id) {
+            match n.data.last() {
+                Some(126) => return Some(&[(11, 0)]),
+                Some(122) => return Some(&[(11, 1)]),
+                _ => {}
+            }
+        }
+        (!n.npc.is_empty()).then_some(&n.npc)
+    }
+    pub(crate) fn rectangle(&self, id: u32) -> Option<(u16, [i32; 6])> {
+        let n = self.nodes.get(&id)?;
+        if n.kind != "[reach the range]" {
+            return None;
+        }
+        Some((
+            n.level.into(),
+            self.ranges.get(&id)?.as_slice().try_into().ok()?,
+        ))
+    }
+    pub fn layout(&self, q: u32) -> Option<&Ordinary3Layout> {
+        self.directory
+            .entries
+            .iter()
+            .flat_map(|e| &e.layouts)
+            .find(|l| l.quest == q)
+    }
+    pub fn select(
+        &self,
+        row: &CharacterRecord,
+        town: u32,
+        area: u32,
+        dungeon: u32,
+        difficulty: u8,
+    ) -> Result<Option<(&Ordinary3Layout, u8)>, StoreError> {
+        let Some(e) = self.directory.entries.iter().find(|e| e.dungeon == dungeon) else {
+            return Ok(None);
+        };
+        let state = row.state()?;
+        let accepted = quests::accepted_ids(&state)?;
+        let catalog = NativeQuestCatalog::pinned()?;
+        let done: BTreeSet<_> = catalog.effective_completed(row)?.into_iter().collect();
+        let level = u32::from(row.level);
+        let (gate, diff) = if let Some(door) = &e.door {
+            if difficulty > 4
+                || door.difficulty_mask & (1 << difficulty) == 0
+                || door.party != 0
+                || door.start_cost != 1
+                || level < door.level
+                || (!door.active.is_empty() && !door.active.iter().any(|q| accepted.contains(q)))
+                || (!door.finished.is_empty() && !door.finished.iter().any(|q| done.contains(q)))
+                || (door.lock_quest != 0 && done.contains(&door.lock_quest))
+            {
+                return Ok(None);
+            }
+            (
+                door.gate,
+                u8::try_from(door.fixed_difficulty).unwrap_or(difficulty),
+            )
+        } else if dungeon == 11 && difficulty == 0 {
+            (185, 0)
+        } else {
+            return Ok(None);
+        };
+        if !self.directory.gates.iter().any(|g| {
+            g.gate.id == gate
+                && g.town == town
+                && g.area == area
+                && level >= g.gate.level
+                && (g.gate.finished == 0
+                    || done.contains(&g.gate.finished)
+                    || (g.gate.alternative != 0 && done.contains(&g.gate.alternative)))
+        }) {
+            return Ok(None);
+        }
+        for l in &e.layouts {
+            let id = l.quest;
+            if accepted.contains(&id)
+                && !done.contains(&id)
+                && row.level >= self.nodes[&id].level
+                && catalog.requirements_state(id, &done)
+                && catalog.acceptance_character_eligible(row, id)?
+            {
+                return Ok(Some((l, diff)));
+            }
+        }
+        Ok(None)
+    }
+}
