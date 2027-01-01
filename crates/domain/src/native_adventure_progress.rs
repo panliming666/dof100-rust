@@ -166,6 +166,22 @@ pub enum AdventureProgressError {
     InvalidHeldCrystals,
 }
 
+/// Existing level/remainder read arithmetic over the already computed
+/// source team balance. No account scope, new EXP, progress update, or
+/// admission is derived by this numeric display split.
+pub fn project_observed_team_level(mut balance: u64) -> (u8, u64, u64) {
+    let mut level = 1usize;
+    while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
+        level += 1;
+        balance -= ADVENTURE_REQUIRED[level];
+    }
+    if level == 40 {
+        (40, 0, 0)
+    } else {
+        (level as u8, balance, ADVENTURE_REQUIRED[level + 1])
+    }
+}
+
 /// Source-only arithmetic; never mutates the observation or synthesizes
 /// period rollover, XP, member rows, account genesis, or awards.
 pub fn project_adventure_progress(
@@ -205,23 +221,15 @@ pub fn project_adventure_progress(
     }
     let earned = base.saturating_sub(fields.redeemed);
     // The original splits quotient/remainder to avoid overflowing earned*30.
-    let mut balance = earned / 100 * 30 + earned % 100 * 30 / 100;
+    let balance = earned / 100 * 30 + earned % 100 * 30 / 100;
     let units = balance / ADVENTURE_POINT_INTERVAL;
     let points = ADVENTURE_POINT_LIMIT
         .min(fields.crystals + units.saturating_sub(fields.settled).min(250) as i32);
-    let mut level = 1usize;
-    while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
-        level += 1;
-        balance -= ADVENTURE_REQUIRED[level];
-    }
+    let (level, experience, next) = project_observed_team_level(balance);
     Ok(ProjectedAdventureProgress {
-        level: level as u8,
-        experience: if level == 40 { 0 } else { balance },
-        next: if level == 40 {
-            0
-        } else {
-            ADVENTURE_REQUIRED[level + 1]
-        },
+        level,
+        experience,
+        next,
         capsule: fields.capsule.min(ADVENTURE_CAPSULE_CAP),
         points,
         point_units: fields.settled.max(units),
