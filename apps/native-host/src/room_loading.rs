@@ -358,7 +358,15 @@ pub fn plan_loading(
         return Err(invalid());
     }
     actor[1..3].copy_from_slice(&row.id.to_le_bytes());
-    let fatigue = ordinary_selection_bodies(row, context.now, context.has_room)?
+    // C37 can straddle the 06:00 reset before its durable daily refresh.
+    // Use the C4 read-only getter in the staged realm, not a stale day or
+    // a second competing write. The daily session owns persistence.
+    let selection = if crate::campaign86::configured()?.is_some() {
+        crate::entry_selection::source_getter_selection_bodies
+    } else {
+        ordinary_selection_bodies
+    };
+    let fatigue = selection(row, context.now, context.has_room)?
         .fatigue36
         .to_vec();
     let mut packets = vec![

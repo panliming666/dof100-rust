@@ -1522,7 +1522,18 @@ fn ground_death(
     actor: u16,
     drops: &[RoomGroundDrop],
 ) -> Result<Vec<u8>, StoreError> {
-    let items = &data.items;
+    encode_ground_death(actor, drops, |item| {
+        data.items
+            .iter()
+            .find(|i| i.item == item)
+            .map(|i| i.durability)
+    })
+}
+pub(crate) fn encode_ground_death(
+    actor: u16,
+    drops: &[RoomGroundDrop],
+    durability: impl Fn(i64) -> Option<u16>,
+) -> Result<Vec<u8>, StoreError> {
     let mut body = actor.to_le_bytes().to_vec();
     body.extend(
         u16::try_from(drops.len())
@@ -1546,11 +1557,7 @@ fn ground_death(
         let maximum = if drop.item == 0 {
             0
         } else {
-            items
-                .iter()
-                .find(|i| i.item == drop.item)
-                .map(|i| i.durability)
-                .ok_or_else(invalid)?
+            durability(drop.item).ok_or_else(invalid)?
         };
         row[11..13].copy_from_slice(&maximum.to_le_bytes());
         body.extend(row);
@@ -1835,6 +1842,7 @@ fn plan39_core(
     if amount > 0 && row.level < 100 && premium.active(84, context.now) {
         amount = (amount + amount * 20 / 100).min(u64::from(u32::MAX));
     }
+    let amount = crate::premium_reconcile::stage86_xp(row, amount)?;
     if row.level >= 100 {
         out.globals =
             crate::tutorial_combat::credit_capped_experience(snapshot, row, amount, context.now)?;

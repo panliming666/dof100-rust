@@ -457,18 +457,31 @@ impl<'a> NativeQuestProgressView<'a> {
             .try_fold(0i64, |sum, r| sum.checked_add(r.2).ok_or_else(invalid))
     }
     fn wisdom(&self, id: u32) -> bool {
-        // 3054 is a map-only child, absent from the standalone wisdom list.
-        let starter_map = id == 3054
-            && self.row.job != 9
-            && self.accepted.contains(&3146)
-            && self.accepted.contains(&3054)
-            && self.done.contains(&3157)
+        if !flag(&self.state, "wisdom_map_ready", id) {
+            return false;
+        }
+        if self.catalog.wisdom.contains(&id) {
+            return true;
+        }
+        // A map-only child can be absent from the standalone wisdom list.
+        // Require a route-indexed clear and the actual active parent step.
+        if id == 3054 && self.row.job == 9 {
+            return false;
+        }
+        let Some(parent) = self.quests.parent_id(id) else {
+            return false;
+        };
+        self.accepted.contains(&id)
+            && self.accepted.contains(&parent)
+            && !self.done.contains(&parent)
+            && self
+                .quests
+                .next_accept_step(parent, &self.done.iter().copied().collect())
+                == Some(id)
             && crate::campaign86::configured()
                 .ok()
                 .flatten()
-                .is_some_and(|book| book.auto_step(3146, 3054));
-        (self.catalog.wisdom.contains(&id) || starter_map)
-            && flag(&self.state, "wisdom_map_ready", id)
+                .is_some_and(|book| book.map_step(parent, id))
     }
     fn faction_can_progress(&self, id: u32) -> bool {
         !(3870..=3874).contains(&id)

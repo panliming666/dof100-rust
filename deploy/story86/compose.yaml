@@ -1,0 +1,69 @@
+services:
+  db:
+    image: mysql:8.0.46
+    restart: unless-stopped
+    cpus: 0.65
+    mem_limit: 640m
+    pids_limit: 140
+    command:
+      - --bind-address=127.0.0.1
+      - --mysqlx=OFF
+      - --max-connections=72
+      - --innodb-buffer-pool-size=128M
+      - --performance-schema=OFF
+      - --skip-log-bin
+    environment:
+      MYSQL_DATABASE: rust86_story
+      MYSQL_USER: rustplayer
+      MYSQL_PASSWORD_FILE: /run/secrets/game-db
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/admin-db
+    volumes:
+      - db-data:/var/lib/mysql
+    secrets: [game-db, admin-db]
+    ports:
+      - "${RUST86_IP:-127.0.0.1}:${RUST86_PORT:?choose an unused TCP port}:34443/tcp"
+    healthcheck:
+      test: ["CMD","mysqladmin","ping","--protocol=tcp","--host=127.0.0.1","--silent"]
+      interval: 4s
+      timeout: 3s
+      retries: 32
+  game:
+    image: ubuntu:24.04
+    network_mode: service:db
+    depends_on:
+      db:
+        condition: service_healthy
+    user: "10001:10001"
+    cpus: 1.25
+    mem_limit: 1024m
+    pids_limit: 160
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_signal: SIGINT
+    stop_grace_period: 25s
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - ./dof100-remote-host:/app/game:ro
+      - ./index:/app/index:ro
+      - ./private/tls.crt:/app/server.crt:ro
+      - ./private/tls.key:/app/server.key:ro
+    secrets: [game-db]
+    entrypoint: ["/bin/sh","-ec","export DNF100_DB_PASSWORD=$$(cat /run/secrets/game-db); exec /app/game \"$$@\"","rust86"]
+    environment:
+      DNF100_DB_ADDRESS: 127.0.0.1:3306
+      DNF100_DB_USER: rustplayer
+      DNF100_DATABASE: rust86_story
+      DNF100_STORY86_DIR: /app/index
+      DNF100_REMOTE_BIND: 0.0.0.0:34443
+      DNF100_TLS_CERT: /app/server.crt
+      DNF100_TLS_KEY: /app/server.key
+      DNF100_PVF_SHA256: D174AEB07627D7F8A012E4E32D57169586E4624A754C87E033E899B7B9CB164C
+      DNF100_REGISTRATION: "${RUST86_REGISTRATION:-0}"
+volumes:
+  db-data:
+secrets:
+  game-db:
+    file: ./private/game-db
+  admin-db:
+    file: ./private/admin-db

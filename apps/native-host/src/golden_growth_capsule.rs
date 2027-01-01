@@ -80,6 +80,7 @@ pub fn consume(
         .map_err(|_| StoreError::InvalidRecord)?;
     if selected.level < 1
         || selected.level > 85
+        || crate::campaign86::configured()?.is_some()
         || selected.effective_experience()? >= experience
         || !((3..=8).contains(&request.slot)
             || (65..=96 + tutorial_flags::expansion(&state)).contains(&request.slot))

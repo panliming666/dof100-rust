@@ -1,4 +1,4 @@
-//! Closed C34 account-fixed crystal authority for 3181, 3182 and 3209.
+//! Account-fixed crystal deltas for ordinary and indexed story quests.
 //! The native selected-view token is taken from the host's own cached
 //! account snapshot, never from the request. SQL stores only physical rows.
 use crate::store::{CharacterRecord, NativeAccountSnapshot, StoreError};
@@ -9,13 +9,78 @@ pub(crate) const SLOT: i32 = 367;
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
-pub(crate) fn delta(id: u32) -> Option<i64> {
+/// Fixed slots 363..367 hold four colours and colourless cubes. An NPC
+/// meeting can settle all four colours, but advances the pool revision once.
+pub(crate) fn delta(id: u32) -> Option<[i64; 5]> {
     match id {
-        3181 => Some(30),
-        3182 => Some(-30),
-        3209 => Some(-100),
+        3181 => Some([0, 0, 0, 0, 30]),
+        3182 => Some([0, 0, 0, 0, -30]),
+        3209 => Some([0, 0, 0, 0, -100]),
+        3270 | 3346 | 3622 | 3763
+            if crate::campaign86::configured()
+                .ok()
+                .flatten()?
+                .nodes
+                .contains_key(&id) =>
+        {
+            Some(match id {
+                3270 => [0, 0, 0, 0, -20],
+                3346 => [-30, 0, 0, 0, 0],
+                3622 => [0, 0, 0, 0, -500],
+                _ => [-200, -200, -200, -200, 0],
+            })
+        }
         _ => None,
     }
+}
+pub(crate) fn pays(id: u32, item: i64, slot: i32) -> bool {
+    (363..=367).contains(&slot)
+        && dof100_domain::native_shared_materials::SharedMaterialKind::from_slot(slot as u16)
+            .is_some_and(|m| i64::from(m.item()) == item)
+        && delta(id).is_some_and(|d| d[(slot - 363) as usize] < 0)
+}
+const PAID_CHILD: u32 = 3763;
+pub(crate) fn paid_parent(id: u32) -> bool {
+    id == 3729 && delta(PAID_CHILD).is_some()
+}
+/// A paid child can be settled on its NPC report or a later interaction
+/// with the parent. Only the transition to completed owns the debit.
+pub(crate) fn payment(
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+) -> Result<Option<u32>, StoreError> {
+    let old = before.state()?;
+    if !crate::quests::accepted_ids(&old)?.contains(&PAID_CHILD)
+        || crate::quests::ids(&old, "completed_quests")?.contains(&PAID_CHILD)
+        || !crate::quests::ids(&after.state()?, "completed_quests")?.contains(&PAID_CHILD)
+    {
+        return Ok(None);
+    }
+    delta(PAID_CHILD).ok_or_else(invalid)?;
+    Ok(Some(PAID_CHILD))
+}
+pub(crate) fn save_event(
+    store: &crate::store::NativeMysqlStore,
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    next: &CharacterRecord,
+    mut changes: Vec<crate::town_entry::EntryPacket>,
+    now: i64,
+) -> Result<crate::store::PreparedSessionCommand, StoreError> {
+    let mut saved = if let Some(q) = payment(before, next)? {
+        let mut staged = snapshot.clone();
+        staged.globals = updated_globals(snapshot, &next.account_id, q)?.ok_or_else(invalid)?;
+        let old = crate::selection_switch::source_selected_runtime(snapshot, before)?;
+        let new = crate::selection_switch::source_selected_runtime(&staged, next)?;
+        let mut packets = crate::quest_complete::quest_item_changes(&old, &new, now)?;
+        packets.extend(changes.into_iter().filter(|p| p.opcode != 14));
+        changes = packets;
+        store.save_native_quest_cube_stage(snapshot, next, q)?
+    } else {
+        store.save_native_character_no_cera_delta_stage(snapshot, next)?
+    };
+    saved.packets = changes;
+    Ok(saved)
 }
 fn pool<'a>(snapshot: &'a NativeAccountSnapshot, owner: &str) -> Result<&'a Value, StoreError> {
     if snapshot.account.id != owner
@@ -88,18 +153,20 @@ pub(crate) fn updated_globals(
 ) -> Result<Option<Value>, StoreError> {
     let old = pool(snapshot, owner)?;
     let change = delta(id).ok_or_else(invalid)?;
-    let Some(count) = old["Counts"][4]
-        .as_i64()
-        .and_then(|n| n.checked_add(change))
-        .filter(|n| (0..=i64::from(i32::MAX)).contains(n))
-    else {
-        return Ok(None);
-    };
     let Some(revision) = old["Revision"].as_i64().and_then(|n| n.checked_add(1)) else {
         return Ok(None);
     };
     let mut globals = snapshot.globals.clone();
-    globals["AccountFixedMaterials"][owner]["Counts"][4] = json!(count);
+    for (idx, amount) in change.into_iter().enumerate() {
+        let Some(count) = old["Counts"][idx]
+            .as_i64()
+            .and_then(|n| n.checked_add(amount))
+            .filter(|n| (0..=i64::from(i32::MAX)).contains(n))
+        else {
+            return Ok(None);
+        };
+        globals["AccountFixedMaterials"][owner]["Counts"][idx] = json!(count);
+    }
     globals["AccountFixedMaterials"][owner]["Revision"] = json!(revision);
     Ok(Some(globals))
 }

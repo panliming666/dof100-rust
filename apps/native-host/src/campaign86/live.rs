@@ -1,3 +1,5 @@
+#[path = "materials.rs"]
+mod materials;
 use super::*;
 use crate::ordinary3_settlement::{ClearAward, ClearBoosts};
 use crate::{room_loading::RoomRuntime, store::NativeAccountSnapshot, town_entry::EntryPacket};
@@ -103,16 +105,18 @@ impl Campaign {
             if let Some(m) = self.rooms[&r.map_id].monsters.iter().find(|m| m[0] == uid) {
                 updated = self.collect(r, &updated, m[1], if m[3] == 5 { 2 } else { 1 }, now)?;
             }
-            let mut body = (uid as u16).to_le_bytes().to_vec();
-            body.extend([0, 0, 0, 0, 255, 0, 0]);
+            let body = self.world_loot(r, uid, &mut crate::ordinary3_combat::TrustedLootRandom)?;
             packets.push(packet(0, 38, body));
         }
-        if let Some(advanced) = crate::quest_complete::advance_story_step(
-            snapshot,
-            &updated,
-            r.siroco_chain_quest,
-            now,
-        )? {
+        // Paid NPC steps require the town C31/C33/C34 account CAS.
+        if !crate::quest_shared_cube::paid_parent(r.siroco_chain_quest)
+            && let Some(advanced) = crate::quest_complete::advance_story_step(
+                snapshot,
+                &updated,
+                r.siroco_chain_quest,
+                now,
+            )?
+        {
             updated = advanced;
             r.accepted_quests = quests::accepted_ids(&updated.state()?)?;
             packets.push(EntryPacket {

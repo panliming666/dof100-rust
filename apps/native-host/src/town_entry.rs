@@ -1193,6 +1193,64 @@ mod campaign_reselection_tests {
                 };
                 crate::selection_session::validate_admission(&session, row, &context, now)
                     .unwrap_or_else(|e| panic!("admit job {} level {level}: {e}", row.job));
+                let tomorrow = now + 86_400;
+                crate::selection_session::validate_admission(&session, row, &context, tomorrow)
+                    .unwrap_or_else(|e| panic!("next day job {} level {level}: {e}", row.job));
+                let refresh = |r| {
+                    crate::selection_switch::plan_stage_with_perks(
+                        &snapshot,
+                        r,
+                        crate::selection_switch::SelectionStage::DailyFatigue,
+                        tomorrow,
+                        true,
+                        false,
+                    )
+                    .unwrap()
+                };
+                let renewed = refresh(row).next;
+                let refreshed = renewed.state().unwrap();
+                assert_ne!(
+                    refreshed["fatigue_day"],
+                    row.state().unwrap()["fatigue_day"]
+                );
+                assert!(refresh(&renewed).next == renewed);
+                assert_eq!(refreshed["fatigue"], 156);
+                let loading = crate::room_loading::plan_loading(
+                    Some(row),
+                    &crate::room_loading::RoomRuntime {
+                        phase: "DungeonSelect".into(),
+                        dungeon_id: 3,
+                        map_id: 58553,
+                        ..Default::default()
+                    },
+                    &crate::room_loading::RoomLoadingContext {
+                        current_owner: true,
+                        now: tomorrow,
+                        has_room: false,
+                        room_type: None,
+                        skill_contract: false,
+                        privilege_enabled: false,
+                        privilege_until: 0,
+                    },
+                );
+                if crate::campaign86::configured().unwrap().is_some() {
+                    let loaded = loading.unwrap();
+                    assert!(loaded.accepted && loaded.first_load);
+                    let n36 = loaded.packets.iter().find(|p| p.opcode == 36).unwrap();
+                    assert_eq!(&n36.body[..4], &[0, 0, 156, 0]);
+                } else {
+                    assert!(loading.is_err());
+                }
+                for key in [
+                    "dungeon_reward_receipts",
+                    "completed_quests",
+                    "accepted_quests",
+                    "exp",
+                    "level",
+                    "equipment",
+                ] {
+                    assert_eq!(refreshed[key], row.state().unwrap()[key]);
+                }
                 let guild = NativeGuildEntry::prepare(
                     &snapshot.globals,
                     row,

@@ -132,15 +132,7 @@ pub fn configured() -> Result<Option<&'static Campaign>, StoreError> {
 }
 
 pub(crate) fn capped_exp(row: &CharacterRecord, amount: u32) -> Result<u32, StoreError> {
-    if row.level > 86 {
-        return Ok(amount);
-    }
-    if row.level == 86 {
-        return Ok(0);
-    }
-    let cap =
-        dof100_domain::native_level_progression::experience_for_level(86).map_err(|_| INVALID)?;
-    Ok(u64::from(amount).min(cap.saturating_sub(row.effective_experience()?)) as u32)
+    Ok(crate::premium_reconcile::stage86_remaining(row)?.min(u64::from(amount)) as u32)
 }
 impl Campaign {
     pub fn load(root: &Path) -> Result<Self, StoreError> {
@@ -191,11 +183,12 @@ impl Campaign {
         Ok(book)
     }
     pub(crate) fn auto_step(&self, parent: u32, id: u32) -> bool {
-        crate::quest_complete::event_step(id)
-            || self
-                .steps
-                .iter()
-                .any(|s| s.parent == parent && s.sub_quest == id)
+        crate::quest_complete::event_step(id) || self.map_step(parent, id)
+    }
+    pub(crate) fn map_step(&self, parent: u32, id: u32) -> bool {
+        self.steps
+            .iter()
+            .any(|s| s.parent == parent && s.sub_quest == id)
     }
     pub fn meeting(&self, id: u32) -> Option<&[(u32, u32)]> {
         let n = self.nodes.get(&id)?;

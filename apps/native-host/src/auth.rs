@@ -13,6 +13,12 @@ pub struct Credentials {
     mac: String,
 }
 
+impl Credentials {
+    pub(crate) fn matches_password(&self, stored: Option<&str>) -> Result<bool, StoreError> {
+        check_csharp_password(&self.password, stored)
+    }
+}
+
 pub fn parse_credentials(body: &[u8]) -> Result<Credentials, &'static str> {
     let value: Value = serde_json::from_slice(body).map_err(|_| "bad json")?;
     let object = value.as_object().ok_or("bad json")?;
@@ -295,7 +301,7 @@ impl<R: AccountRepository> AuthService<R> {
         let Some(account) = self.repository.account(&credentials.account)? else {
             return Ok(AuthReply::error(401, "账号不存在，请先注册"));
         };
-        if !check_csharp_password(&credentials.password, account.password_hash.as_deref())? {
+        if !credentials.matches_password(account.password_hash.as_deref())? {
             return Ok(AuthReply::error(401, "密码不对"));
         }
         self.pending

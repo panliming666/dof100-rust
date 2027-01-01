@@ -142,34 +142,7 @@ fn all_routes_and_overlay_protocol() {
 fn gunner_prerequisite_and_reward_curve() {
     let book = configured().unwrap().unwrap();
     let catalog = NativeQuestCatalog::pinned().unwrap();
-    let mut data: serde_json::Value = serde_json::from_slice(include_bytes!(
-        "../../resources/native-entry/quest-catalog.json"
-    ))
-    .unwrap();
-    let rows = data["Rows"]
-        .as_array_mut()
-        .unwrap()
-        .drain(..)
-        .map(|r| (r["Id"].as_u64().unwrap() as u32, r))
-        .collect::<BTreeMap<_, _>>();
-    fn visit(q: u32, rows: &BTreeMap<u32, serde_json::Value>, ordered: &mut Vec<u32>) {
-        if q == 0 || ordered.contains(&q) {
-            return;
-        }
-        let n = &rows[&q];
-        if q == 3427 {
-            visit(3378, rows, ordered)
-        } else {
-            for i in n["Previous"].as_array().unwrap() {
-                visit(i.as_u64().unwrap() as u32, rows, ordered)
-            }
-        }
-        visit(n["AnswerParent"].as_u64().unwrap() as u32, rows, ordered);
-        ordered.push(q)
-    }
-    let mut ordered = vec![];
-    visit(3944, &rows, &mut ordered);
-    assert_eq!(ordered.len(), 496);
+    let ordered = gunner_path();
     let mut row = fixture(
         1,
         json!({"job":2,"level":1,"accepted_quests":[],"completed_quests":[],"grow_type":1}),
@@ -664,11 +637,8 @@ fn accept(row: &CharacterRecord, id: u32) -> Option<CharacterRecord> {
         sanctuary_week: -1,
     };
     let next = crate::quest_accept::plan_acceptance(row, id, &active, &done, &env).unwrap()?;
-    let mut state = state;
-    state["accepted_quests"] = json!(next);
-    let mut out = row.clone();
-    out.state_json = state.to_string();
-    Some(out)
+    let completed = quests::ids(&state, "completed_quests").unwrap();
+    crate::quest_accept::acceptance_candidate(row, state, &next, &active, &completed).unwrap()
 }
 
 #[test]
@@ -798,6 +768,9 @@ fn northmyre_branch_awakens_before_successor() {
 #[test]
 #[ignore = "requires private AradForge story86 index"]
 fn starter_gunner_3145_to_3151_continuous_handins() {
+    starter_gunner();
+}
+fn starter_gunner() -> CharacterRecord {
     const NOW: i64 = 1798300000;
     let book = configured().unwrap().unwrap();
     let mut row = fixture(
@@ -896,4 +869,40 @@ fn starter_gunner_3145_to_3151_continuous_handins() {
     }
     assert!(row.level >= 15);
     assert!(accept(&row, 3152).is_some());
+    row
 }
+
+fn gunner_path() -> Vec<u32> {
+    let mut data: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../resources/native-entry/quest-catalog.json"
+    ))
+    .unwrap();
+    let rows = data["Rows"]
+        .as_array_mut()
+        .unwrap()
+        .drain(..)
+        .map(|r| (r["Id"].as_u64().unwrap() as u32, r))
+        .collect::<BTreeMap<_, _>>();
+    fn visit(q: u32, rows: &BTreeMap<u32, serde_json::Value>, ordered: &mut Vec<u32>) {
+        if q == 0 || ordered.contains(&q) {
+            return;
+        }
+        let n = &rows[&q];
+        if q == 3427 {
+            visit(3378, rows, ordered)
+        } else {
+            for i in n["Previous"].as_array().unwrap() {
+                visit(i.as_u64().unwrap() as u32, rows, ordered)
+            }
+        }
+        visit(n["AnswerParent"].as_u64().unwrap() as u32, rows, ordered);
+        ordered.push(q)
+    }
+    let mut ordered = vec![];
+    visit(3944, &rows, &mut ordered);
+    assert_eq!(ordered.len(), 496);
+    ordered
+}
+
+#[path = "continuous.rs"]
+mod continuous;

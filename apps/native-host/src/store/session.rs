@@ -2644,3 +2644,6 @@ mod synthetic_life_rejection_test {
         assert_eq!(durable_document.document, before_document.document);
     }
 }
+
+#[path = "ordinary_party_entry.rs"]
+mod ordinary_party_entry;

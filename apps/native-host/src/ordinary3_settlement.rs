@@ -689,7 +689,7 @@ fn plan46_inner(
         out.packets.push(packet(0, 32, life));
     }
     out.runtime.settlement_published = true;
-    let award = if out.runtime.campaign86 {
+    let mut award = if out.runtime.campaign86 {
         crate::campaign86::award(
             &out.runtime,
             selected,
@@ -705,6 +705,8 @@ fn plan46_inner(
             context.boosts,
         )?
     };
+    award.experience =
+        crate::premium_reconcile::stage86_xp(persisted, u64::from(award.experience))? as u32;
     if out.cards.round.is_none() {
         let draw = draw_round(selected.level, out.cards.card_equipment, random)?;
         out.cards.card_equipment = draw.free;
@@ -859,6 +861,98 @@ fn plan46_inner(
     fatigue.extend([0; 6]);
     out.packets.push(packet(0, 36, fatigue));
     Ok(out.synchronized())
+}
+
+#[cfg(test)]
+#[test]
+fn stage86_xp_ordinary_clear_publishes_actual_gain_and_preserves_cards() {
+    use crate::{
+        room_loading::RoomRuntime,
+        store::{AccountRecord, NativeAccountSnapshot},
+    };
+    use dof100_domain::native_level_progression::experience_for_level;
+    use serde_json::json;
+    let enabled = crate::campaign86::configured().unwrap().is_some();
+    let cap = experience_for_level(86).unwrap();
+    let runtime = RoomRuntime {
+        phase: "Dungeon".into(),
+        dungeon_id: 3,
+        map_id: 58553,
+        settlement_started: true,
+        dungeon_entered_at_ticks: 100_000_000,
+        ..Default::default()
+    };
+    let context = OrdinarySettlementContext {
+        runtime: &runtime,
+        cards: &runtime.cards,
+        current_owner: true,
+        now: 1_800_000_000,
+        now_ticks: 200_000_000,
+        adventure_level: 1,
+        remaining_fatigue: 155,
+        fatigue_limit: 156,
+        boosts: ClearBoosts {
+            fruit: true,
+            ..Default::default()
+        },
+        opal_active: false,
+        activities_master_enabled: false,
+        guild_present: false,
+        guild_solo: false,
+        store_ok: true,
+    };
+    for (level, left) in [(85, 7_u64), (86, 0)] {
+        let row = CharacterRecord {
+            id:1, account_id:"fixture".into(), slot:0, favorite_slot:0, name:"fixture".into(),
+            level, job:2, other:Default::default(),
+            state_json:json!({"level":level,"job":2,"grow_type":1,"exp":cap-left,"tutorial_finished":true,
+                "created":1_700_000_000,"inventory":[],"equipment":[],"skills":[],"accepted_quests":[],
+                "completed_quests":[],"fatigue":155,"gold":0}).to_string(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({"AccountFixedMaterials":{"fixture":{"Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}}}),
+            account: AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+        };
+        let plan = plan46(
+            &snapshot,
+            &row,
+            &[0; 11],
+            &context,
+            &mut crate::ordinary3_combat::TrustedLootRandom,
+        )
+        .unwrap();
+        let amount = if enabled {
+            left
+        } else {
+            u64::from(
+                clear_experience(level, 0, 1, context.boosts)
+                    .unwrap()
+                    .experience,
+            )
+        };
+        let find = |opcode| {
+            &plan
+                .packets
+                .iter()
+                .find(|p| p.opcode == opcode)
+                .unwrap()
+                .body
+        };
+        assert_eq!(&find(35)[..4], &(amount as u32).to_le_bytes());
+        assert_eq!(&find(37)[1..9], &(cap - left + amount).to_le_bytes());
+        assert_eq!(
+            plan.character.effective_experience().unwrap(),
+            cap - left + amount
+        );
+        assert!(plan.runtime.settlement_published && plan.cards.round.is_some());
+    }
 }
 
 #[cfg(test)]

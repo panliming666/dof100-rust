@@ -808,6 +808,25 @@ pub(crate) fn grant_awakening_stage(
     Ok(result)
 }
 
+fn stage86_ceiling() -> Result<u64, StoreError> {
+    dof100_domain::native_level_progression::experience_for_level(86).map_err(|_| invalid())
+}
+
+pub(crate) fn stage86_remaining(row: &CharacterRecord) -> Result<u64, StoreError> {
+    if row.level >= 86 {
+        return Ok(0);
+    }
+    Ok(stage86_ceiling()?.saturating_sub(row.effective_experience()?))
+}
+
+/// Apply after all multipliers, before publishing rewards or debiting a consumable.
+pub(crate) fn stage86_xp(row: &CharacterRecord, amount: u64) -> Result<u64, StoreError> {
+    if crate::campaign86::configured()?.is_none() {
+        return Ok(amount);
+    }
+    Ok(amount.min(stage86_remaining(row)?))
+}
+
 /// Original WithExpAndLevel, after the caller has calculated the trusted EXP
 /// total and resulting level. This does not perform selection-time repricing.
 pub fn grant_growth_experience(
@@ -818,6 +837,21 @@ pub fn grant_growth_experience(
     if !(1..=100).contains(&level) {
         return Err(invalid());
     }
+    // Absolute grants must stop before skill floors and profession unlocks.
+    // Existing characters above the ceiling keep their level and experience.
+    let (total_exp, level) = if crate::campaign86::configured()?.is_some() {
+        if row.level >= 86 {
+            return Ok(row.clone());
+        }
+        (
+            total_exp
+                .min(stage86_ceiling()?)
+                .max(row.effective_experience()?),
+            level.min(86),
+        )
+    } else {
+        (total_exp, level)
+    };
     let mut state = row.state()?;
     let old_level = state.get("level").map_or(Ok(1), |v| {
         v.as_i64()
@@ -1155,6 +1189,54 @@ mod branch_choice_tests {
             job: 0,
             state_json: state.to_string(),
             other: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn stage86_xp_clips_after_boost_and_stops_before_updating_skills() {
+        use dof100_domain::native_level_progression::experience_for_level;
+        let campaign = crate::campaign86::configured().unwrap().is_some();
+        let cap = experience_for_level(86).unwrap();
+        let mut before = paid();
+        before.level = 85;
+        let mut state = before.state().unwrap();
+        state["level"] = json!(85);
+        state["exp"] = json!(cap - 7);
+        state["inventory"] = json!([[65, 490710140, 1]]);
+        before.state_json = state.to_string();
+        assert_eq!(stage86_xp(&before, 6).unwrap(), 6);
+        assert_eq!(
+            stage86_xp(&before, u64::MAX).unwrap(),
+            if campaign { 7 } else { u64::MAX }
+        );
+        let target = experience_for_level(95).unwrap();
+        let jumped = grant_growth_experience(&before, target, 95).unwrap();
+        assert_eq!(jumped.level, if campaign { 86 } else { 95 });
+        assert_eq!(
+            jumped.effective_experience().unwrap(),
+            if campaign { cap } else { target }
+        );
+        let capsule = crate::golden_growth_capsule::Request {
+            slot: 65,
+            instance: 1,
+            original: vec![],
+        };
+        let use_item =
+            crate::golden_growth_capsule::consume(&before, &capsule, 1_800_000_000).unwrap();
+        assert_eq!(use_item.is_none(), campaign);
+        if campaign {
+            let exact = grant_growth_experience(&before, cap, 86).unwrap();
+            assert!(jumped == exact);
+            assert_eq!(stage86_xp(&exact, 1).unwrap(), 0);
+            assert!(grant_growth_experience(&exact, target, 95).unwrap() == exact);
+            let mut old = exact;
+            old.level = 95;
+            let mut old_state = old.state().unwrap();
+            old_state["level"] = json!(95);
+            old_state["exp"] = json!(target);
+            old.state_json = old_state.to_string();
+            assert_eq!(stage86_xp(&old, 1).unwrap(), 0);
+            assert!(grant_growth_experience(&old, target + 1, 95).unwrap() == old);
         }
     }
 

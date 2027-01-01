@@ -235,6 +235,9 @@ struct NativeActivityInput {
     gift_entropy: Option<Arc<dyn NativeRandomGiftEntropy>>,
 }
 
+#[path = "game_gateway.rs"]
+pub mod gateway;
+
 pub struct NativeGameServer {
     live_services: std::sync::Weak<Services>,
     stop: Arc<AtomicBool>,
@@ -266,6 +269,7 @@ struct Services {
     peer_delivery_failures: Arc<AtomicU32>,
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
+    party_sessions: party_dungeon::Sessions,
     /// One source GameServer owns one auction cache across every connection.
     auction: Mutex<Option<crate::store::JourneyDocument>>,
     pending_mail_headers: Mutex<BTreeSet<(u16, String)>>,
@@ -370,7 +374,7 @@ impl NativeGameServer {
         entropy: Arc<dyn NativeAradCampaignEntropy>,
     ) -> io::Result<Self> {
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -397,7 +401,7 @@ impl NativeGameServer {
         gift: Arc<dyn NativeRandomGiftEntropy>,
     ) -> io::Result<Self> {
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -423,7 +427,7 @@ impl NativeGameServer {
         entropy: Arc<dyn NativeAradCampaignEntropy>,
     ) -> io::Result<Self> {
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -448,7 +452,7 @@ impl NativeGameServer {
         activity_file: Option<PathBuf>,
     ) -> io::Result<Self> {
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -472,7 +476,7 @@ impl NativeGameServer {
         schedule: crate::journey_schedule::JourneySchedule,
     ) -> io::Result<Self> {
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -498,7 +502,7 @@ impl NativeGameServer {
     ) -> io::Result<Self> {
         self.shutdown();
         Self::start_with_counter(
-            listener,
+            gateway::Source::Local(listener),
             store,
             pending,
             config,
@@ -514,7 +518,7 @@ impl NativeGameServer {
     }
 
     fn start_with_counter(
-        listener: TcpListener,
+        listener: gateway::Source,
         store: Arc<NativeMysqlStore>,
         pending: Arc<PendingLogins>,
         config: NativeGameConfig,
@@ -537,8 +541,7 @@ impl NativeGameServer {
         } = activity;
         let journey_schedule =
             startup_activity_schedule(activity_file.clone(), journey_schedule_override.clone())?;
-        validate_startup_config(listener.local_addr()?, &config)?;
-        listener.set_nonblocking(true)?;
+        listener.prepare(&config)?;
         let pickup_rules = validate_startup_operating(&store)?;
         let town_resume = crate::town_movement::resume::TownResumeCatalog::pinned().map_err(db)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -560,6 +563,7 @@ impl NativeGameServer {
             guild_circle_attempts: Mutex::new(guild_application_delivery::CircleAttempts::default()),
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
+            party_sessions: Default::default(),
             auction: Mutex::new(None),
             pending_mail_headers: Mutex::new(BTreeSet::new()),
             pickup_rules,
@@ -574,7 +578,7 @@ impl NativeGameServer {
             let mut clients = Vec::new();
             while !services.stop.load(Ordering::Acquire) {
                 match listener.accept() {
-                    Ok((stream, peer)) if peer.ip().is_loopback() => {
+                    Ok((stream, authenticated)) => {
                         clients.retain(|h: &JoinHandle<()>| !h.is_finished());
                         if clients.len() >= 64 {
                             continue;
@@ -582,10 +586,9 @@ impl NativeGameServer {
                         let peer = peers.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
                         let shared = Arc::clone(&services);
                         clients.push(thread::spawn(move || {
-                            let _ = connection(stream, peer, &shared);
+                            let _ = connection(stream, peer, &shared, authenticated);
                         }));
                     }
-                    Ok(_) => {}
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(10))
                     }
@@ -626,7 +629,11 @@ impl Drop for NativeGameServer {
     }
 }
 
+#[path = "game_party_dungeon.rs"]
+mod party_dungeon;
+
 struct Session {
+    ordinary_run: Option<Arc<party_dungeon::Run>>,
     anton86: Option<anton86::Trial>,
     anton_channel: bool,
     peer: u32,
@@ -5861,7 +5868,12 @@ fn refresh_adventure_day(
     Ok(())
 }
 
-fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
+fn connection(
+    mut stream: TcpStream,
+    peer: u32,
+    services: &Services,
+    authenticated: Option<String>,
+) -> io::Result<()> {
     let remote_ip = stream.peer_addr()?.ip();
     // The listener polls, but each accepted stream uses blocking, timed reads.
     stream.set_nonblocking(false)?;
@@ -5888,7 +5900,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         peer,
     };
     let mut writer = endpoint.writer.clone();
-    let local_anton = std::env::var("DNF100_ANTON86_LOCAL").as_deref() == Ok("1")
+    let remote = authenticated.is_some();
+    let local_anton = !remote
+        && std::env::var("DNF100_ANTON86_LOCAL").as_deref() == Ok("1")
         && remote_ip.is_loopback()
         && services.config.public_address.is_loopback();
     #[cfg(test)]
@@ -5898,11 +5912,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         welcome[3] = 23;
     }
     send(&mut writer, 1, 1, &welcome)?;
-    let mut session = Session {
+    let session = Session {
+        ordinary_run: None,
         anton86: None,
         anton_channel: local_anton && welcome[3] == 23,
         peer,
-        account: None,
+        account: authenticated,
         verified_mac: None,
         channel_reconnect: false,
         rejected: false,
@@ -5993,13 +6008,26 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         battle_pass_view: None,
     };
     #[cfg(test)]
+    let mut session = session;
+    #[cfg(test)]
     if let Some(authenticated) = gateway_principal {
         session.account = Some(authenticated);
     }
+    let shared_session = Arc::new(Mutex::new(session));
+    let _registration = services.party_sessions.register(peer, &shared_session)?;
     let mut command_guard = None;
+    // Keep explicit per-handler reborrows while this loop temporarily lends the
+    // session between frames. A reference here also permits split field borrows
+    // that a MutexGuard's DerefMut does not.
+    #[expect(
+        clippy::needless_borrow,
+        reason = "preserve each command's existing session borrow boundary"
+    )]
     let result = (|| -> io::Result<()> {
+        let mut held_session = party_dungeon::lock(&shared_session)?;
         let mut post_dispatch: Option<DispatchPost> = None;
         loop {
+            let mut session = &mut *held_session;
             if let Some(post) = post_dispatch.take() {
                 observe_town_title(&mut writer, &mut session, services)?;
                 if post.fatigue_before.is_none() {
@@ -6207,6 +6235,10 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             // Only an idle peek may time out and retry. Once even one frame byte
             // is consumed, any short read closes the connection instead of losing
             // framing and treating the remainder as a fresh packet header.
+            // Remote party actions may use this player's own session while
+            // its reader waits. Never hold a session lock across socket reads.
+            services.party_sessions.observe(session)?;
+            drop(held_session);
             match stream.peek(&mut [0]) {
                 Ok(0) => break,
                 Ok(_) => {}
@@ -6216,11 +6248,19 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                     ) =>
                 {
-                    if local_anton && session.anton86.is_some() && !writer.retired() {
-                        let _guard = services
-                            .command_gate
-                            .lock()
-                            .map_err(|_| io::Error::other("native command gate"))?;
+                    // Use the same lock order for an idle tick as for a
+                    // command. A slow turn must not block party delivery.
+                    let _idle_guard = services
+                        .command_gate
+                        .lock()
+                        .map_err(|_| io::Error::other("native command gate"))?;
+                    held_session = party_dungeon::lock(&shared_session)?;
+                    let mut session = &mut *held_session;
+                    if writer.retired() {
+                        break;
+                    }
+                    services.party_sessions.start_room(session)?;
+                    if local_anton && session.anton86.is_some() {
                         anton86::poll(
                             &mut writer,
                             &mut session,
@@ -6232,10 +6272,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         || session.room_runtime.campaign86
                             && session.room_runtime.settlement_published
                     {
-                        let _idle_guard = services
-                            .command_gate
-                            .lock()
-                            .map_err(|_| io::Error::other("native command gate"))?;
                         live_activity_delivery::refresh(&mut session, services)?;
                         poll_ordinary_card_locked(&mut writer, &mut session, services)?;
                     }
@@ -6247,6 +6283,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             let Some(packet) = read_native_client_packet(&mut stream)? else {
                 break;
             };
+            stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+            let now = services.clock.unix_millis()?;
+            command_guard = Some(
+                services
+                    .command_gate
+                    .lock()
+                    .map_err(|_| io::Error::other("native command gate"))?,
+            );
+            held_session = party_dungeon::lock(&shared_session)?;
+            let mut session = &mut *held_session;
             if local_anton {
                 eprintln!(
                     "anton-local C{} len={} area={}/{} phase={}",
@@ -6265,14 +6311,6 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
             session
                 .airship_first_fleet
                 .observe_trade_frame(13 + packet.body.len())?;
-            stream.set_read_timeout(Some(Duration::from_millis(500)))?;
-            let now = services.clock.unix_millis()?;
-            command_guard = Some(
-                services
-                    .command_gate
-                    .lock()
-                    .map_err(|_| io::Error::other("native command gate"))?,
-            );
             if writer.retired() {
                 // A peer send failure can retire this socket while its read
                 // thread is waiting for the serialized command gate.
@@ -6459,7 +6497,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 drop(command_guard.take());
                 continue;
             }
-            if session.room_runtime.campaign86 && matches!(packet.key.opcode, 39 | 45) {
+            if session.room_runtime.campaign86 && matches!(packet.key.opcode, 39 | 43 | 45) {
                 let op = packet.key.opcode;
                 if !story3147_current_town_owner(&session, services)? {
                     send(&mut writer, 1, op, &[0, 20, 0])?;
@@ -6473,16 +6511,28 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 let result = services
                     .store
                     .prepare_session_command(row, |snapshot, row| {
-                        let (updated, items) = crate::campaign86::configured()?
-                            .ok_or(StoreError::InvalidRecord)?
-                            .command(
-                                &mut next,
+                        let book =
+                            crate::campaign86::configured()?.ok_or(StoreError::InvalidRecord)?;
+                        if op == 43 {
+                            let plan = book.pickup_story(
                                 snapshot,
                                 row,
-                                op,
+                                &next,
                                 &packet.body,
                                 (now / 1000) as i64,
+                                &services.pickup_rules,
                             )?;
+                            next = plan.runtime;
+                            return Ok((plan.globals, plan.character, plan.packets));
+                        }
+                        let (updated, items) = book.command(
+                            &mut next,
+                            snapshot,
+                            row,
+                            op,
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )?;
                         Ok((snapshot.globals.clone(), updated, items))
                     });
                 match result {
@@ -7057,7 +7107,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                 continue;
             }
             if packet.key.opcode == 21 && crate::seria_gold_shop::request(&packet.body) {
-                let owner = current_town_owner(&session, services)?;
+                let cubes = crate::seria_gold_shop::cube(&packet.body);
+                let owner = current_town_owner(&session, services)?
+                    && !session.anton_channel
+                    && session.anton86.is_none()
+                    && session.ordinary_run.is_none();
                 let context = crate::terranium_sale::Context {
                     selected: session.selected.as_ref(),
                     owner,
@@ -7070,16 +7124,28 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .as_ref()
                     .and_then(|row| session.roster_authority.get(&row.id))
                     .and_then(|view| view.fixed_revision);
-                let outcome =
+                let outcome = if cubes {
+                    crate::seria_gold_shop::exchange(
+                        &services.store,
+                        &context,
+                        &packet.body,
+                        fixed,
+                        session.owner_snapshot.as_ref(),
+                        session.peer,
+                    )
+                } else {
                     crate::seria_gold_shop::execute(&services.store, &context, &packet.body, fixed)
-                        .map_err(db)?;
+                }
+                .map_err(db)?;
                 if let Some(saved) = outcome.saved.as_ref() {
                     session.selected = Some(saved.character.clone());
                     session.owner_snapshot = Some(saved.snapshot.clone());
                     session.room_runtime.accepted_quests =
                         crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
                             .map_err(db)?;
-                    if let Some(row) = session
+                    if cubes {
+                        session.adopt_roster_snapshot(&saved.snapshot);
+                    } else if let Some(row) = session
                         .roster
                         .iter_mut()
                         .find(|r| r.id == saved.character.id)
@@ -7162,6 +7228,17 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         .map_err(|_| StoreError::Unavailable)
                 })
                 .map_err(db)?;
+                continue;
+            }
+            if party_dungeon::dispatch(
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+                now,
+            )? {
+                post_dispatch = None;
+                drop(command_guard.take());
                 continue;
             }
             if run_ordinary_card_dispatch(
@@ -8753,7 +8830,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                     session.assault_attachment.clear();
                     session.epic_choice_refusal.retire();
-                    if packet.body.first() == Some(&1)
+                    if !remote
+                        && packet.body.first() == Some(&1)
                         && session.account.is_some()
                         && session.verified_mac.is_some()
                     {
@@ -10334,17 +10412,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         send(&mut writer, 1, 16, &[0, 20, 0])?;
                         continue;
                     }
-                    // Ordinary groups have a real local roster, but multiplayer
-                    // dungeon execution is still unsupported. Leave solitary
-                    // admission and its existing validation unchanged.
-                    if let Some(binding) = session.endpoint.binding().map_err(db)?
-                        && services
-                            .town_presence
-                            .lock()
-                            .map_err(|_| io::Error::other("town-view lock"))?
-                            .has_multiple_current(&binding)
-                    {
-                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                    if party_dungeon::enter(&mut session, services, &packet.body, now)? {
                         continue;
                     }
                     // Only an admitted, supported ordinary route reaches the
@@ -10684,6 +10752,20 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     }
                 }
                 585 => {
+                    if remote {
+                        // This report can populate device state, never change the TLS owner.
+                        if session.verified_mac.is_none()
+                            && let Some(report) = NativeLogin585Layout::decode(&packet.body)
+                                .ok()
+                                .and_then(|v| v.report_observation())
+                        {
+                            let mac = normalize_mac(&report);
+                            if !mac.is_empty() {
+                                session.verified_mac = Some(mac);
+                            }
+                        }
+                        continue;
+                    }
                     if session.account.is_some() || session.rejected {
                         continue;
                     }
@@ -12036,6 +12118,14 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         session.adopt_roster_snapshot(&prepared.snapshot);
                     }
                     for packet in prepared.packets {
+                        if packet.class == 0
+                            && packet.opcode == 30
+                            && session.ordinary_run.is_some()
+                            && ordinary_card_scope(session)
+                        {
+                            services.party_sessions.loaded(session, packet)?;
+                            continue;
+                        }
                         observe_full_rest_profile(&mut session, services, &packet)?;
                         writer.write_packet(
                             MessageKey {
@@ -15593,8 +15683,9 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     let scope = crate::ordinary_starter_disassembly::Context {
                         current,
                         original_town: session.room_runtime.phase == "Town"
-                            && session.room_runtime.town == 40
-                            && session.room_runtime.area == 1
+                            && ((session.room_runtime.town == 40
+                                && session.room_runtime.area == 1)
+                                || crate::campaign86::configured().map_err(db)?.is_some())
                             && session.room_runtime.backpack_init_sent
                             && !session.room_runtime.in_login_room
                             && !session.entry_quest_pending
@@ -17091,6 +17182,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
         .command_gate
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
+    let mut session = party_dungeon::lock(&shared_session)?;
     session.honey_first.retire();
     session.fruit_welfare.retire();
     session.flower_default.retire();

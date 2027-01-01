@@ -93,6 +93,40 @@ fn catalog(dungeon: u32) -> Result<&'static Catalog, StoreError> {
     .as_ref()
     .map_err(|e| *e)
 }
+fn campaign_pickup_catalog() -> Result<&'static Catalog, StoreError> {
+    static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut items = vec![];
+        for (item, worn_slot, rarity) in crate::campaign86::Campaign::story_items()? {
+            let equipment = worn_slot > 0;
+            items.push(ItemRule {
+                item,
+                equipment,
+                start: if equipment { 9 } else { 121 },
+                end: if equipment { 64 } else { 176 },
+                rarity,
+                worn_slot,
+                durability: if equipment {
+                    crate::repair_catalog::max_durability(item as u32)?
+                } else {
+                    0
+                },
+                stack_capacity: if equipment { 1 } else { i64::from(i32::MAX) },
+                separate_copies: false,
+                voucher_days: 0,
+                shared_stone: false,
+            });
+        }
+        Ok(Catalog {
+            items,
+            power_objects: vec![],
+            power_reward: None,
+        })
+    })
+    .as_ref()
+    .map_err(|e| *e)
+}
+
 fn wisdom_pickup_catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Result<Catalog, StoreError>> = OnceLock::new();
     DATA.get_or_init(|| {
@@ -822,7 +856,27 @@ fn plan43_inner(
         }
         return Ok(out);
     }
-    let supported = if wisdom_options.is_some() {
+    let supported = if context.runtime.campaign86 {
+        let r = context.runtime;
+        r.pending_room.is_none()
+            && !r.player_dead
+            && r.dungeon_entered_at_ticks > 0
+            && r.killed_by_map
+                .get(&r.map_id)
+                .is_some_and(|set| !set.is_empty())
+            && snapshot.characters.contains(row)
+            && drop.key == key
+            && drop.count == 1
+            && drop.raw.is_none()
+            && drop.coin_source.is_none()
+            && drop.scene >= 2000
+            && key == 200000 + u32::from(drop.scene)
+            && context.pickup_rules.as_array().is_some_and(Vec::is_empty)
+            && campaign_pickup_catalog()?
+                .items
+                .iter()
+                .any(|i| i.item == drop.item)
+    } else if wisdom_options.is_some() {
         context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
             && context.runtime.wisdom.as_ref().is_some_and(|run| {
                 run.loot_granted
@@ -918,11 +972,15 @@ fn plan43_inner(
         .and_then(Value::as_object)
         .is_some_and(|r| r.contains_key(&receipt));
     // Never infer a live ground pickup from raw saved receipt names.
-    if (story3146 || story3147 || story3148 || story3149) && drop.picked != replay {
+    if (context.runtime.campaign86 || story3146 || story3147 || story3148 || story3149)
+        && drop.picked != replay
+    {
         return Err(invalid());
     }
     let pickup_data = || {
-        if context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
+        if context.runtime.campaign86 {
+            campaign_pickup_catalog()
+        } else if context.runtime.dungeon_id == crate::wisdom_pillar::DUNGEON
             && context.runtime.wisdom.is_some()
         {
             wisdom_pickup_catalog()
