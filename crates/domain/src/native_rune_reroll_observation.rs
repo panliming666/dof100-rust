@@ -65,4 +65,49 @@ mod tests {
             RerollShape::Unsupported
         );
     }
+
+    #[test]
+    fn original_catalog_all_eight_family_rarity_classes() {
+        // Fixed fd72 rune-book.json.gz contains precisely these eight
+        // family/rarity classes. The descriptor values below are detached
+        // mathematical inputs, not held instances or permission to reroll.
+        use RerollShape::*;
+        let cases = [
+            (0, 0, Unsupported),
+            (0, 1, Unsupported),
+            (0, 2, Unsupported),
+            (0, 3, Unsupported),
+            (1, 2, ReforgeAndRetune),
+            (1, 3, ReforgeAndRetune),
+            (2, 2, RetuneOnly),
+            (2, 3, RetuneOnly),
+        ];
+        for (family, rarity, expected) in cases {
+            let descriptor = [0, family, rarity, 0, 0, 0, 0, 0];
+            for sockets in [[1, 2, 3], [5, 4, 1]] {
+                assert_eq!(observe_reroll_shape(Some(&descriptor), &sockets), expected);
+            }
+            for sockets in [[1, 1, 2], [0, 2, 3], [1, 2, 6]] {
+                assert_eq!(
+                    observe_reroll_shape(Some(&descriptor), &sockets),
+                    Unsupported
+                );
+            }
+        }
+        for (family, rarity) in [
+            (1, 0),
+            (1, 1),
+            (2, 0),
+            (2, 1),
+            (1, 4),
+            (3, 2),
+            (u32::MAX, 3),
+        ] {
+            let descriptor = [0, family, rarity, 0, 0, 0, 0, 0];
+            assert_eq!(
+                observe_reroll_shape(Some(&descriptor), &[1, 2, 3]),
+                Unsupported
+            );
+        }
+    }
 }

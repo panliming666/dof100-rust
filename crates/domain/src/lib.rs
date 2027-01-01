@@ -656,3 +656,13 @@ pub mod native_aeterna_talin_medicine_display;
 pub mod native_battle_pass_offer_description;
 pub mod native_black_crow_rescue_display;
 pub mod native_earring_refinement_description;
+
+pub mod native_altar_interval_display;
+pub mod native_evildom_run_display;
+pub mod native_exile_result_description;
+pub mod native_grave_deadline_description;
+pub mod native_miang_compass_fusion_limit_display;
+pub mod native_miang_compound_cost_display;
+pub mod native_miang_virtual_seal_total_display;
+pub mod native_oculus_prayer_display;
+pub mod native_pixel_side_offer_description;
