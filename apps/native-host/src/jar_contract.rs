@@ -1,4 +1,4 @@
-//! fd72's four ordinary C44 contract items. Classic C1956 draws and the
+//! C44 contract items, including the campaign's four one-day versions. C1956 and the
 //! activity-615 jar shop have separate authorization and persistence paths.
 mod service;
 use crate::{
@@ -18,17 +18,24 @@ pub struct Rule {
     pub seconds: i64,
 }
 pub fn rule(item: i64) -> Option<Rule> {
-    let kind = match item {
-        31 => 22,
-        44 => 27,
-        2660409 => 84,
-        10000388 => 97,
+    contract_rule(item, crate::campaign86::k_profile())
+}
+fn contract_rule(item: i64, growth: bool) -> Option<Rule> {
+    let (kind, seconds) = match item {
+        31 => (22, 259_200),
+        44 => (27, 259_200),
+        2660409 => (84, 259_200),
+        10000388 => (97, 259_200),
+        30 if growth => (22, 86_400),
+        43 if growth => (27, 86_400),
+        2660703 if growth => (84, 86_400),
+        10000391 if growth => (97, 86_400),
         _ => return None,
     };
     Some(Rule {
         item,
         kind,
-        seconds: 259_200,
+        seconds,
     })
 }
 #[derive(Clone, Debug)]
@@ -105,7 +112,7 @@ pub fn read(
     {
         return Ok(Some(Read::Rejected));
     }
-    // Original PetProgress.Definition is absent for all four actual IDs, so
+    // Original PetProgress.Definition is absent for all contract IDs, so
     // compact normalization cannot redirect this family to pet list seven.
     Ok(Some(Read::Request(Request {
         slot,
@@ -216,6 +223,16 @@ fn consume(
         }
     }
     let next = period_inventory::write_effective_inventory(&next, &inventory, now)?;
+    // A malformed unrelated expiry can roll back WithInventory while a slot
+    // cleanup has already changed StateJson. Never credit an unspent contract.
+    if crate::campaign86::k_profile() {
+        let mut actual = period_inventory::effective_inventory(&next, now);
+        actual.sort_unstable();
+        inventory.sort_unstable();
+        if actual != inventory {
+            return Ok(None);
+        }
+    }
     let mut character = row.clone();
     character.state_json = next.to_string();
     if character.state_json == row.state_json {
@@ -249,4 +266,51 @@ fn finish(
     // never grants services and does not change source dictionary ordering.
     PremiumView::read(&globals, &row.account_id)?;
     Ok(Some(Plan { character, globals }))
+}
+
+#[cfg(test)]
+#[test]
+fn starter86_jar_one_day_contracts_preserve_days() {
+    for (day, three, kind) in [
+        (30, 31, 22),
+        (43, 44, 27),
+        (2660703, 2660409, 84),
+        (10000391, 10000388, 97),
+    ] {
+        assert!(contract_rule(day, false).is_none());
+        for (item, seconds) in [(day, 86_400), (three, 259_200)] {
+            let r = contract_rule(item, true).unwrap();
+            assert_eq!((r.kind, r.seconds), (kind, seconds));
+            let mut globals = json!({});
+            globals["PremiumExpirations"]["account"][kind.to_string()] = json!(300);
+            let entries = extension(&globals, "account", r, 200).unwrap().unwrap();
+            assert_eq!(entries[kind.to_string()], 300 + seconds);
+            if rule(item).is_none() {
+                continue;
+            }
+            let mut row = crate::ordinary_hell::tests::fixture(json!([[65, item, 2]]))
+                .characters
+                .remove(0);
+            row.account_id = "account".into();
+            let mut body = vec![65, 0, 0, 0, 0, 0, 0];
+            body.extend((item as u32).to_le_bytes());
+            body.extend([0; 4]);
+            let Some(Read::Request(request)) = read(Some(&row), &body, true, 200).unwrap() else {
+                panic!("C44")
+            };
+            if crate::campaign86::k_profile() {
+                let mut broken = row.clone();
+                let mut state = broken.state().unwrap();
+                state["adventure_item_expiry"] = json!({"65":["bad",0]});
+                broken.state_json = serde_json::to_string_pretty(&state).unwrap();
+                assert!(plan(&globals, &broken, &request, 200).unwrap().is_none());
+            }
+            let result = plan(&globals, &row, &request, 200).unwrap().unwrap();
+            assert_eq!(result.globals["PremiumExpirations"]["account"], entries);
+            assert_eq!(
+                result.character.state().unwrap()["inventory"],
+                json!([[65, item, 1]])
+            );
+        }
+    }
 }

@@ -879,6 +879,9 @@ fn plain_pet_food(mail: &Value, i: usize) -> bool {
         && a["GmGear"].is_null()
         && !online_mail(mail)
 }
+pub(crate) fn grant_jar_food(state: &mut Value, count: i64) -> bool {
+    place_pet_food(state, 24, count).is_ok()
+}
 fn place_pet_food(state: &mut Value, item: i64, count: i64) -> Result<(), ClaimIssue> {
     let fail = |reason| ClaimIssue {
         item,
@@ -1064,6 +1067,21 @@ fn plain_recovery_attachment(mail: &Value, i: usize) -> bool {
         && a["Claimed"].as_bool() == Some(false)
         && a["ItemId"].as_i64().is_some_and(ordinary_recovery)
         && a["Count"].as_i64().is_some()
+}
+// Journal overflow contains one ordinary, untimed roll. Use the same
+// stack limits and tab rules on collection as on the original draw.
+fn jar_letter(mail: &Value, i: usize) -> bool {
+    let [a] = items(mail) else { return false };
+    i == 0
+        && string(mail, "Sender") == "土罐"
+        && string(mail, "Title") == "土罐的袖珍罐"
+        && number(mail, "Gold") == 0
+        && number(mail, "Cera") == 0
+        && !flag(a, "Claimed")
+        && a["RawItem"].is_null()
+        && a["Transfer"].is_null()
+        && a["GmGear"].is_null()
+        && crate::classic_jar::mail_reward(number(a, "ItemId"), number(a, "Count"))
 }
 fn allowed_plain_attachment(mail: &Value, i: usize) -> bool {
     let a = &items(mail)[i];
@@ -1269,6 +1287,16 @@ fn mail_candidate(
                 tab: 0,
                 reason: "到账记录需要核对，未重复入账",
             }));
+        }
+        if crate::campaign86::k_profile() && jar_letter(mail, i) {
+            let Some(received) =
+                crate::classic_jar::place_reward(&projected, item, count as i32, now)?
+            else {
+                return Ok(Err(issue("背包空间不足，请整理后再领取土罐奖励")));
+            };
+            state = received.state()?;
+            receipts.insert(key, json!(expiry));
+            continue;
         }
         if coin {
             receipts.insert(key, json!(expiry));
@@ -1597,7 +1625,10 @@ fn claim_mail_inner(
                 !(panda_durable.is_some()
                     || allowed_plain_attachment(m, i)
                     || (string(m, "ToAccount") == row.account_id
-                        && (raw_stone(m, i).is_some() || plain_pet_food(m, i) || plain_gear(m, i))))
+                        && ((crate::campaign86::k_profile() && jar_letter(m, i))
+                            || raw_stone(m, i).is_some()
+                            || plain_pet_food(m, i)
+                            || plain_gear(m, i))))
             }) {
                 return Ok(None);
             }
@@ -1944,6 +1975,20 @@ fn claim_mail_inner(
 #[cfg(test)]
 mod gear_mail_tests {
     use super::*;
+    #[test]
+    fn jar_letter_checks_exact_item_count_and_shape() {
+        let mut m = json!({"Sender":"土罐","Title":"土罐的袖珍罐","Gold":0,"Cera":0,"Items":[{"ItemId":490711018,"Count":1,"Claimed":false}]});
+        assert!(jar_letter(&m, 0));
+        assert!(!jar_letter(&m, 1));
+        m["Items"][0]["Count"] = json!(99999);
+        assert!(!jar_letter(&m, 0));
+        m["Items"][0]["Count"] = json!(1);
+        m["Items"][0]["Transfer"] = json!({});
+        assert!(!jar_letter(&m, 0));
+        m["Items"][0]["Transfer"] = Value::Null;
+        m["Sender"] = json!("test");
+        assert!(!jar_letter(&m, 0));
+    }
     #[test]
     fn recovery_attachment_preserves_original_state() {
         let mut state = json!({"inventory":[[90,1107,7]],"inventory_locks":{"91":true}});

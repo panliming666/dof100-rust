@@ -3,11 +3,72 @@
 use super::*;
 use crate::{golden_growth_capsule as capsule, ordinary3_session::OrdinarySessionState};
 
+const STARTER_ACTION: u32 = 193;
+
+pub(super) fn starter_action(body: &[u8]) -> bool {
+    body.get(7..11) == Some(STARTER_ACTION.to_le_bytes().as_slice())
+}
+
+// C507 contains an action, not an item id. Translate only the exact no-target
+// request into the ordinary held-item reader, pinning the 86 starter item so
+// a stale slot cannot activate the monthly level-95 capsule.
+fn starter_request(body: &[u8]) -> Option<[u8; 10]> {
+    if body.len() != 19 || !starter_action(body) || body[2..7] != [0; 5] || body[11..] != [0; 8] {
+        return None;
+    }
+    let mut request = [0; 10];
+    request[..2].copy_from_slice(&body[..2]);
+    request[6..].copy_from_slice(&(crate::starter86::CAPSULE as u32).to_le_bytes());
+    Some(request)
+}
+
+fn action_ack(slot: u16, success: bool) -> Vec<u8> {
+    let mut ack = if success { vec![1] } else { vec![0, 19, 0] };
+    ack.extend(slot.to_le_bytes());
+    ack.push(0);
+    ack.extend(STARTER_ACTION.to_le_bytes());
+    ack
+}
+
+pub(super) fn apply_action(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+) -> io::Result<()> {
+    let slot = body
+        .first_chunk::<2>()
+        .copied()
+        .map(u16::from_le_bytes)
+        .unwrap_or_default();
+    if let Some(request) = starter_request(body)
+        && !session.anton_channel
+        && session.anton86.is_none()
+        && session.hope86.is_none()
+        && session.ordinary_run.is_none()
+        && session.room_runtime.active_dungeon_route.is_none()
+        && apply_inner(writer, session, services, &request, Some(slot))?
+    {
+        return Ok(());
+    }
+    send(writer, 1, 507, &action_ack(slot, false))
+}
+
 pub(super) fn apply(
     writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
     body: &[u8],
+) -> io::Result<bool> {
+    apply_inner(writer, session, services, body, None)
+}
+
+fn apply_inner(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+    body: &[u8],
+    action_slot: Option<u16>,
 ) -> io::Result<bool> {
     let Some(selected) = command_selected_view(session).map_err(db)? else {
         return Ok(false);
@@ -38,7 +99,16 @@ pub(super) fn apply(
         title_bead_delivery::adopt_saved(session, saved).map_err(db)?;
     }
     let mut io_failure = None;
-    let prefix = capsule::publish_before_adventure::<StoreError>(&outcome, clock, |packet| {
+    let prefix = capsule::publish_before_adventure::<StoreError>(&outcome, clock, |mut packet| {
+        // Send a single reply on the originating command. Reuse the same
+        // post-commit inventory, growth, skills and quest notifications.
+        if let Some(slot) = action_slot
+            && packet.class == 1
+            && packet.opcode == 44
+        {
+            packet.opcode = 507;
+            packet.body = action_ack(slot, outcome.prepared.is_some());
+        }
         writer
             .write_packet(
                 MessageKey {
@@ -254,4 +324,64 @@ fn adopt(session: &mut Session, state: &OrdinarySessionState) -> Result<(), Stor
     session
         .endpoint
         .set_adventure(Some(state.adventure.clone()))
+}
+
+#[cfg(test)]
+mod action_tests {
+    use super::*;
+    const REQUEST: [u8; 19] = [70, 0, 0, 0, 0, 0, 0, 193, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    #[test]
+    fn starter86_capsule_action_193_native_wire() {
+        let compact = starter_request(&REQUEST).unwrap();
+        assert_eq!(&compact[..6], &[70, 0, 0, 0, 0, 0]);
+        assert_eq!(&compact[6..], &498000006u32.to_le_bytes());
+        assert_eq!(action_ack(70, true), [1, 70, 0, 0, 193, 0, 0, 0]);
+        assert_eq!(action_ack(70, false), [0, 19, 0, 70, 0, 0, 193, 0, 0, 0]);
+        for i in 2..REQUEST.len() {
+            let mut altered = REQUEST;
+            altered[i] ^= 1;
+            assert!(starter_request(&altered).is_none());
+        }
+        for len in 0..REQUEST.len() {
+            assert!(starter_request(&REQUEST[..len]).is_none());
+        }
+        assert!(starter_request(&[0; 20]).is_none());
+    }
+
+    #[test]
+    #[ignore = "requires private 86 starter profile"]
+    fn starter86_capsule_action_193_held_slot_and_single_use() {
+        use serde_json::json;
+        let now = 1798300000;
+        let compact = starter_request(&REQUEST).unwrap();
+        let mut row =
+            crate::ordinary_hell::tests::fixture(json!([[70, 498000006, 1], [71, 51, 1]]))
+                .characters
+                .remove(0);
+        let mut state = row.state().unwrap();
+        let req = capsule::recognize(&row, &compact, now)
+            .unwrap()
+            .expect("held 86 capsule");
+        assert!(capsule::consume(&row, &req, now).unwrap().is_none());
+        row.level = 3;
+        state["level"] = json!(3);
+        state["exp"] =
+            json!(dof100_domain::native_level_progression::experience_for_level(3).unwrap());
+        row.state_json = state.to_string();
+        let next = capsule::consume(&row, &req, now).unwrap().unwrap();
+        assert_eq!(next.level, 86);
+        assert_eq!(
+            crate::period_inventory::effective_inventory(&next.state().unwrap(), now),
+            [(71, 51, 1)]
+        );
+        assert!(capsule::recognize(&next, &compact, now).unwrap().is_none());
+        state["inventory_locks"] = json!({"70":true});
+        row.state_json = state.to_string();
+        assert!(capsule::recognize(&row, &compact, now).unwrap().is_none());
+        state["inventory_locks"] = json!({});
+        state["inventory"] = json!([[70, 490710140, 1]]);
+        row.state_json = state.to_string();
+        assert!(capsule::recognize(&row, &compact, now).unwrap().is_none());
+    }
 }

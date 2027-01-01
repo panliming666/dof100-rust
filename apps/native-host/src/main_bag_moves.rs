@@ -126,6 +126,15 @@ fn slot_evidence(state: &Value, key: i32) -> bool {
     }
     state.as_object().is_none_or(|root| {
         root.iter().any(|(name, value)| {
+            // C495/N426 stores read notice IDs. These can equal bag positions
+            // or internal worn slots without referencing either inventory.
+            if name == "inform_notice_2nd"
+                && value
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().all(|id| id.as_u64().is_some_and(|n| n < 255)))
+            {
+                return false;
+            }
             !matches!(
                 name.as_str(),
                 "inventory"
@@ -177,6 +186,7 @@ pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack
         || u32::try_from(stack.1).is_ok_and(|item| {
             crate::ordinary_recovery::seria_plain(item)
                 || crate::ordinary_recovery::level_gold_plain(item)
+                || crate::ordinary_recovery::jar_recovery(item)
         });
     let allowed = if held_only {
         ((3..=8).contains(&stack.0)
@@ -187,7 +197,7 @@ pub(crate) fn ordinary_recovery_consumption_safe(state: &Value, stack: ItemStack
     };
     // This finite original Gold-shop stack limit applies only to use;
     // do not widen the ordinary custody/move/merge catalogs.
-    let cap = if stack.1 == 10305900 {
+    let cap = if matches!(stack.1, 10305900 | 490703929) {
         1000
     } else {
         stack_cap(stack.1)
@@ -1124,6 +1134,22 @@ mod remy_move_tests {
             assert!(ordinary_recovery_consumption_safe(
                 &state,
                 (65, item, i64::from(i32::MAX))
+            ));
+        }
+    }
+
+    #[test]
+    fn second_notice_ids_are_not_position_references() {
+        let keys = [16, 17, 65553];
+        let mut state = json!({"inform_notice_2nd":[0,16,17,254]});
+        assert!(gear_positions_known(&state, &keys));
+        assert!(bare_title_positions_clean(&state, &keys));
+        state["other_links"] = json!({"source":17});
+        assert!(!gear_positions_known(&state, &keys));
+        for bad in [json!({"slot":16}), json!([16, "17"]), json!([65553])] {
+            assert!(!gear_positions_known(
+                &json!({"inform_notice_2nd":bad}),
+                &keys
             ));
         }
     }

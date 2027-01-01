@@ -262,6 +262,7 @@ pub(crate) fn open_tool(
     town: bool,
     now: i64,
     file: Option<&std::path::Path>,
+    classic_enabled: bool,
 ) -> Result<Option<Vec<EntryPacket>>, StoreError> {
     if body.len() < 15 || body[2] != 0 {
         return Ok(None);
@@ -273,7 +274,7 @@ pub(crate) fn open_tool(
     let bag = crate::tutorial_flags::inventory(&state, now);
     let mut matches = bag.iter().filter(|r| r.0 == i32::from(slot));
     let (_, item, count) = matches.next().copied().unwrap_or_default();
-    let known = |id| furnace(id).is_some() || crate::reinforce_fixed::paid::portable(id);
+    let known = |id| furnace(id).is_some() || crate::reinforce_fixed::paid::portable(id, true);
     if !known(item) && !known(i64::from(supplied)) {
         return Ok(None);
     }
@@ -283,7 +284,8 @@ pub(crate) fn open_tool(
         || count < 1
         || !usable(&state, i32::from(slot))
         || supplied != 0 && i64::from(supplied) != item
-        || !(crate::reinforce_fixed::paid::portable(item) || available(item, file)?)
+        || !(crate::reinforce_fixed::paid::portable(item, classic_enabled)
+            || available(item, file)?)
     {
         return Ok(Some(vec![packet(1, 44, vec![0, 20, 0])]));
     }
@@ -834,14 +836,14 @@ mod staged_tests {
             let mut click = [0; 15];
             click[0] = 65;
             click[7..11].copy_from_slice(&490021327u32.to_le_bytes());
-            let ack = open_tool(Some(&row), &click, true, NOW, None)
+            let ack = open_tool(Some(&row), &click, true, NOW, None, false)
                 .unwrap()
                 .unwrap();
             assert_eq!(ack[0].body[0], 1);
             assert_eq!(ack[1].opcode, 14);
             assert_eq!(row.state().unwrap(), state);
             assert_eq!(
-                open_tool(Some(&row), &click, false, NOW, None)
+                open_tool(Some(&row), &click, false, NOW, None, false)
                     .unwrap()
                     .unwrap()[0]
                     .body,
