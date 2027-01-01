@@ -69,3 +69,81 @@ fn source_first_and_boss_are_not_room_list_endpoints() {
         assert!(layout(id).is_none());
     }
 }
+
+#[test]
+fn source_blade_stage_levels_cover_only_actual_activity_catalog() {
+    use dof100_domain::native_blade_song_route_metadata::{
+        LAYOUTS, LayoutKind, source_stage_level_label,
+    };
+    let source = [
+        (20, 17, 27),
+        (35, 28, 36),
+        (45, 37, 45),
+        (55, 46, 53),
+        (65, 54, 62),
+        (75, 63, 71),
+        (85, 72, 81),
+        (95, 82, 91),
+        (110, 92, 99),
+        (120, 100, 100),
+    ];
+    let mut counted = [0; 10];
+    let mut scenarios = 0;
+    for row in &LAYOUTS {
+        match row.kind {
+            LayoutKind::Activity => {
+                let index = usize::from(row.source_stage - 1);
+                let label = source_stage_level_label(row.dungeon).unwrap();
+                assert_eq!(label.stage, row.source_stage);
+                assert_eq!(
+                    (
+                        label.basis_level,
+                        label.recommended_min,
+                        label.recommended_max
+                    ),
+                    source[index]
+                );
+                counted[index] += 1;
+            }
+            LayoutKind::Scenario => {
+                scenarios += 1;
+                assert_eq!(source_stage_level_label(row.dungeon), None);
+            }
+        }
+    }
+    assert_eq!(counted, [15; 10]);
+    assert_eq!(scenarios, 13);
+    assert_eq!(source_stage_level_label(0), None);
+}
+
+#[test]
+fn source_blade_recommendation_boundaries_do_not_imply_player_cap_or_route() {
+    use dof100_domain::native_blade_song_route_metadata::recommended_stage_label as label;
+    let source = [
+        (20, 17, 27),
+        (35, 28, 36),
+        (45, 37, 45),
+        (55, 46, 53),
+        (65, 54, 62),
+        (75, 63, 71),
+        (85, 72, 81),
+        (95, 82, 91),
+        (110, 92, 99),
+        (120, 100, 100),
+    ];
+    for (index, (basis, lo, hi)) in source.into_iter().enumerate() {
+        for level in lo..=hi {
+            let row = label(level).unwrap();
+            assert_eq!(row.stage, (index + 1) as u8);
+            assert_eq!(
+                (row.basis_level, row.recommended_min, row.recommended_max),
+                (basis, lo, hi)
+            );
+        }
+    }
+    for outside in [0, 16, 101, 120, 255] {
+        assert_eq!(label(outside), None);
+    }
+    assert_eq!(label(99).unwrap().basis_level, 110);
+    assert_eq!(label(100).unwrap().basis_level, 120);
+}
