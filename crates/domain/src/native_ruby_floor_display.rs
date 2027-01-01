@@ -82,4 +82,31 @@ mod tests {
             assert_eq!(observed_regular_floor_display(floor), None);
         }
     }
+
+    #[test]
+    fn old_week_count_is_ignored_but_same_or_future_week_is_not() {
+        // Fixed source RubyCleared03 chooses the current-week object before
+        // reading its count; a past object's invalid numeric count is not read.
+        let current = "2026-12-31";
+        let previous = "2026-12-24";
+        let future = "2027-01-07";
+        for count in [None, Some(i32::MIN), Some(-1), Some(61), Some(i32::MAX)] {
+            assert_eq!(observed_weekly_cleared(None, count, current), Some(0));
+            assert_eq!(
+                observed_weekly_cleared(Some(previous), count, current),
+                Some(0)
+            );
+            assert_eq!(observed_weekly_cleared(Some(future), count, current), None);
+        }
+        assert_eq!(
+            observed_weekly_cleared(Some(current), None, current),
+            Some(0)
+        );
+        for invalid in [i32::MIN, -1, 61, i32::MAX] {
+            assert_eq!(
+                observed_weekly_cleared(Some(current), Some(invalid), current),
+                None
+            );
+        }
+    }
 }
