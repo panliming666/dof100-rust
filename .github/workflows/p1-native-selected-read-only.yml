@@ -31,7 +31,7 @@ jobs:
             grep -F '1 passed; 0 failed' "/tmp/p1-${target}.log"
             echo "P1_SELECTED_PASS ${target}"
           }
-          run_one assault game_live_activity::tests::assault_gift_owner_receipt_and_malformed_are_read_only --lib
+          run_one assault game::live_activity_delivery::tests::assault_gift_owner_receipt_and_malformed_are_read_only --lib
           run_one honey_subsecond honey_first_claim::tests::source_panel_truncates_subsecond_display_without_rounding_a_tier --lib
           run_one arad_matrix arad_catalog::capsule_boundary_observation_tests::original_arad_capsule_boundary_matrix --lib
           run_one arad_login adventure_day::warm_arad_reward::tests::original_login_remaining_read_only_clamp_and_date_boundaries --lib
