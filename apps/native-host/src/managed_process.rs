@@ -404,6 +404,36 @@ fn stop_command(directory: &PrivateDir, timeout: Duration) -> Result<()> {
     }
 }
 
+/// Read-only observation of a previously completed managed startup.
+/// A positive result is not a service-health check or an authorization.
+/// Resample the exact owner generation, its readiness/stop records and
+/// both existing locks. An absent, malformed or changing record is not ready.
+fn startup_observed(directory: &PrivateDir) -> bool {
+    let Some(id) = directory.record(OWNER).ok().flatten() else {
+        return false;
+    };
+    (0..2).all(|_| {
+        directory.record(OWNER).ok().flatten().as_ref() == Some(&id)
+            && directory
+                .record(&id.filename("ready"))
+                .ok()
+                .flatten()
+                .as_ref()
+                == Some(&id)
+            && matches!(directory.active_lease(&id), Ok(true))
+            && matches!(runtime_lock::is_held_at(&directory.path), Ok(true))
+            && matches!(directory.record(&id.filename("stop")), Ok(None))
+    })
+}
+
+pub(crate) fn configured_startup_observation() -> &'static str {
+    if PrivateDir::configured().is_ok_and(|directory| startup_observed(&directory)) {
+        "startup completed (observed marker, not a health check)"
+    } else {
+        "not confirmed"
+    }
+}
+
 pub(crate) fn start() -> Result<()> {
     let directory = PrivateDir::configured()?;
     // Linux executes our existing image rather than resolving a mutable
@@ -493,6 +523,58 @@ mod tests {
         }
         assert!(child.stop_requested());
     }
+    #[test]
+    fn startup_status_is_read_only_and_requires_exact_active_generation() {
+        // Synthetic private marker/lock fixtures only. No child or service
+        // is started. The status observer itself creates or removes nothing.
+        let temp = Temp::new();
+        let directory = temp.dir();
+        let read_image = || {
+            fs::read_dir(&directory.path)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    (entry.file_name(), fs::read(entry.path()).unwrap())
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let observe = |expected| {
+            let before = read_image();
+            assert_eq!(startup_observed(&directory), expected);
+            assert_eq!(read_image(), before);
+        };
+        observe(false);
+        let original = runtime_lock::acquire_at(&directory.path).unwrap();
+        observe(false); // foreground ownership is not managed readiness
+        let id = Identity::new(1, generation().unwrap()).unwrap();
+        let foreign = Identity::new(1, generation().unwrap()).unwrap();
+        directory.create(OWNER, &id.bytes()).unwrap();
+        observe(false); // no readiness or generation lease
+        let lease = directory.create(&id.filename("lease"), &[]).unwrap();
+        FileExt::try_lock_exclusive(&lease).unwrap();
+        observe(false); // startup not complete
+        let ready = id.filename("ready");
+        directory.create(&ready, &foreign.bytes()).unwrap();
+        observe(false); // wrong generation, even if the PID is identical
+        directory.remove_record(&ready, &foreign).unwrap();
+        directory.create(&ready, &id.bytes()).unwrap();
+        observe(true);
+        directory.create(&id.filename("stop"), b"invalid").unwrap();
+        observe(false); // unreadable stop record does not permit positive
+        fs::remove_file(directory.path.join(id.filename("stop"))).unwrap();
+        directory.create(&id.filename("stop"), &id.bytes()).unwrap();
+        observe(false); // exact stop already requested
+        directory.remove_record(&id.filename("stop"), &id).unwrap();
+        observe(true);
+        drop(original);
+        observe(false); // marker + lease without runtime ownership
+        let original = runtime_lock::acquire_at(&directory.path).unwrap();
+        drop(lease);
+        observe(false); // stale ready/owner even with a foreground lock
+        drop(original);
+        observe(false);
+    }
+
     const TEST_WAIT: Duration = Duration::from_secs(3);
     #[test]
     fn real_child_ready_duplicate_rejection_and_cooperative_stop() {
