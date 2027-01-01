@@ -5,6 +5,7 @@ use dof100_domain::{
     native_adventure_mastery_level_display::observe_mastery_level,
     native_adventure_progress::{
         ADVENTURE_CAPSULE_CAP, ADVENTURE_POINT_INTERVAL, ADVENTURE_POINT_LIMIT, ADVENTURE_REQUIRED,
+        project_observed_team_level,
     },
     native_encoded_name::{VERIFIED_NATIVE_NAME_PROFILE_ID, VerifiedNativeNameProfile},
 };
@@ -321,7 +322,7 @@ impl NativeAdventureProfile {
         } else {
             0
         };
-        let mut balance = team_balance(&snapshot.globals, account, &snapshot.characters)?;
+        let balance = team_balance(&snapshot.globals, account, &snapshot.characters)?;
         let units = balance / ADVENTURE_POINT_INTERVAL;
         let held = integer(data, "Crystals", 0)?;
         if !(0..=ADVENTURE_POINT_LIMIT).contains(&held) {
@@ -329,17 +330,7 @@ impl NativeAdventureProfile {
         }
         let points = ADVENTURE_POINT_LIMIT
             .min(held + units.saturating_sub(unsigned(data, "Settled", 0)?).min(250) as i32);
-        let mut level = 1usize;
-        while level < 40 && balance >= ADVENTURE_REQUIRED[level + 1] {
-            level += 1;
-            balance -= ADVENTURE_REQUIRED[level];
-        }
-        let experience = if level == 40 { 0 } else { balance };
-        let next = if level == 40 {
-            0
-        } else {
-            ADVENTURE_REQUIRED[level + 1]
-        };
+        let (level, experience, next) = project_observed_team_level(balance);
         let mut since = integer(data, "CreatedDate", 0)?;
         if since == 0 {
             let mut first = if snapshot.account.created > 0 && snapshot.account.created <= now {
@@ -504,7 +495,7 @@ impl NativeAdventureProfile {
         u64_at(&mut block, 0x1d00, capsule);
         Ok(Self {
             name,
-            level: level as u8,
+            level,
             experience,
             next,
             capsule,
@@ -648,6 +639,52 @@ mod public_profile_tests {
         assert_eq!(expired.characters[0].state_json, expired_before);
         assert_eq!(snapshot.globals, expired.globals);
         assert_eq!(snapshot.revision, expired.revision);
+    }
+
+    #[test]
+    fn existing_owner_panel_reuses_exact_source_team_level_remainder_split() {
+        use crate::store::AccountRecord;
+        // Explicit detached account display arithmetic only. No real role,
+        // award, balance change, access permission, or persistent operation.
+        let owner = "team-level-display-fixture";
+        let now = 1_800_000_000;
+        for (balance, level, experience, next) in [
+            (0u64, 1, 0, 500_000_000),
+            (499_999_999, 1, 499_999_999, 500_000_000),
+            (500_000_000, 2, 0, 530_000_000),
+            (1_029_999_999, 2, 529_999_999, 530_000_000),
+            (1_030_000_000, 3, 0, 561_800_000),
+            (198_018_254_676, 39, 51_550_067_964, 51_550_067_965),
+            (198_018_254_677, 40, 0, 0),
+            (198_018_254_678, 40, 0, 0),
+        ] {
+            // Source 30% team conversion: this synthetic fixed numeric input
+            // yields precisely the specified previously observed balance.
+            let earned = (balance * 10).div_ceil(3);
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: json!({"AdventureAccounts":{"team-level-display-fixture":{"Extra":earned}}}),
+                account: AccountRecord {
+                    id: owner.into(),
+                    created: 0,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: Vec::new(),
+            };
+            let unchanged = snapshot.globals.clone();
+            assert_eq!(
+                team_balance(&snapshot.globals, owner, &snapshot.characters).unwrap(),
+                balance
+            );
+            let profile = NativeAdventureProfile::from_snapshot(&snapshot, now).unwrap();
+            assert_eq!(
+                (profile.level, profile.experience, profile.next),
+                (level, experience, next)
+            );
+            assert_eq!(snapshot.globals, unchanged);
+            assert_eq!(snapshot.revision, 1);
+        }
     }
 
     #[test]
