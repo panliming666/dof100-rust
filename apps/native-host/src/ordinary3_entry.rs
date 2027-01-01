@@ -892,7 +892,7 @@ pub fn plan(
         packets.push(packet(0, 36, fatigue_body));
         return Ok(finish(character, runtime, packets, true));
     }
-    let (info, map) = if let Some((l, d)) = campaign {
+    let (info, mut map) = if let Some((l, d)) = campaign {
         let first = l.rooms.get(runtime.room as usize).ok_or_else(invalid)?;
         (
             crate::campaign86::Campaign::info(l, d),
@@ -907,6 +907,11 @@ pub fn plan(
         return Err(invalid());
     }
     runtime.pending_room = Some([u32::from(map[0]), u32::from(map[1]), runtime.map_id]);
+    if let Some(run) = &runtime.hell86
+        && crate::campaign86::j_profile()
+    {
+        run.enter_first(&runtime, &mut map)?;
+    }
     if context.loopback {
         runtime.room_load = true;
     }

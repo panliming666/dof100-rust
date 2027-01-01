@@ -1010,7 +1010,14 @@ fn plan43_inner(
         if crate::campaign86::expedition::active(drop.item)
             && crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
             && !context.runtime.campaign86
-            && drop.count == 1
+            && (drop.count == 1
+                || ((4..=5).contains(&drop.count)
+                    && drop.key == key
+                    && context
+                        .runtime
+                        .hell86
+                        .as_ref()
+                        .is_some_and(|run| run.reserves_trophy(drop.map) && run.owns(drop))))
         {
             static TROPHY: OnceLock<Catalog> = OnceLock::new();
             return Ok(TROPHY.get_or_init(|| Catalog {
@@ -1019,7 +1026,7 @@ fn plan43_inner(
                     equipment: false,
                     start: 121,
                     end: 176,
-                    rarity: 2,
+                    rarity: if crate::campaign86::j_profile() { 4 } else { 2 },
                     worn_slot: 0,
                     durability: 0,
                     stack_capacity: crate::campaign86::expedition::CAP,

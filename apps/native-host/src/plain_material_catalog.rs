@@ -60,6 +60,12 @@ fn load() -> Option<BTreeMap<i64, PlainMaterial>> {
     parse(&text)
 }
 pub(crate) fn lookup(item: i64) -> Option<PlainMaterial> {
+    if item == i64::from(crate::hope_gear::FRAGMENT) && crate::campaign86::j_profile() {
+        return Some(PlainMaterial {
+            start: 121,
+            capacity: i64::from(i32::MAX),
+        });
+    }
     if crate::campaign86::expedition::active(item) {
         return Some(PlainMaterial {
             start: 121,

@@ -212,6 +212,27 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires J profile and private epic index"]
+    fn hope_three_piece_wear_refreshes_set_and_ear_on_relog() {
+        let mut s = fixture(json!([
+            [9, 100344958, 1],
+            [10, 100353139, 1],
+            [11, 100390093, 1]
+        ]));
+        let mut state = s.characters[0].state().unwrap();
+        state["ex_equip_slot_stat"] = json!(19);
+        s.characters[0].state_json = state.to_string();
+        for (bag, item, actor) in [(9, 100344958, 22), (10, 100353139, 23), (11, 100390093, 25)] {
+            let packets = wear(&mut s, bag, item, actor, 0);
+            assert_eq!(worn(&packets, 13).is_some(), bag == 11);
+        }
+        assert!(
+            crate::hope_gear::set_tiers(&s.characters[0].state().unwrap(), NOW)
+                .contains_key(&13032)
+        );
+    }
+
+    #[test]
     #[ignore = "requires I profile and private epic index"]
     fn exchange_amplified_coat_completes_and_breaks_set() {
         let mut s = fixture(json!([

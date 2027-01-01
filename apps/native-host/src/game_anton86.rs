@@ -100,7 +100,14 @@ fn roster(
         .ok_or_else(|| io::Error::other("invalid Anton squad"))?;
     Ok(wire::notice(9, body))
 }
-fn area(s: &mut Session, id: u16, town: u32, zone: u8, x: u16, y: u16) -> Vec<EntryPacket> {
+pub(super) fn area(
+    s: &mut Session,
+    id: u16,
+    town: u32,
+    zone: u8,
+    x: u16,
+    y: u16,
+) -> Vec<EntryPacket> {
     let rt = &mut s.room_runtime;
     rt.phase = "Town".into();
     rt.town = town;

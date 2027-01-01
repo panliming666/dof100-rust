@@ -151,6 +151,7 @@ pub(crate) fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
         // Original ordinary side meetings: NPC2's town-phase table.
         3100 | 3101 => Some(&[(38, 1), (68, 0)]),
         // NPC 45 uses the same ordinary-town fallback as 3287.
+        _ if crate::campaign86::cube_gate(id) => None,
         4539 | 2002 if crate::campaign86::configured().ok().flatten().is_some() => Some(&[]),
         10100 => Some(&[(39, 0)]),
         // Original ordinary NPC58 fallback. The two distinct gunner
@@ -207,7 +208,8 @@ pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    if crate::campaign86::awakening_cost(id)
+    if crate::campaign86::cube_gate(id)
+        || crate::campaign86::awakening_cost(id)
         || id == 12829 && crate::campaign86::anton_enabled()
         || crate::campaign86::configured()
             .ok()
@@ -246,7 +248,8 @@ pub(crate) fn collection_progress_response(
     let supported = matches!(
         quest,
         3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270 | 3284 | 3293
-    ) || crate::campaign86::awakening_cost(quest)
+    ) || crate::campaign86::cube_gate(quest)
+        || crate::campaign86::awakening_cost(quest)
         || quest == 12829 && crate::campaign86::anton_enabled()
         || crate::campaign86::configured()?.is_some_and(|book| book.second_collection(quest));
     if !supported
@@ -264,7 +267,12 @@ pub(crate) fn collection_progress_response(
     else {
         return Ok(collection_progress_rejected());
     };
-    if crate::selection_switch::source_selected_physical(snapshot, selected)? != *row {
+    // C31 publishes the saved physical row. It contains no virtual cube
+    // slots to strip. Require exact equality with the live owner row in
+    // that case. The hand-in still validates the pool revision separately.
+    if !(crate::campaign86::cube_gate(quest) && selected == row)
+        && crate::selection_switch::source_selected_physical(snapshot, selected)? != *row
+    {
         return Ok(collection_progress_rejected());
     }
     let state = row.state()?;

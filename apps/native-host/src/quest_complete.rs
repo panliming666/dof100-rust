@@ -490,7 +490,14 @@ impl Rewards {
             (4539, 81, 623411, 30),
             (2002, 85, 710417, 30),
             (12829, 85, 765595, 110),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            crate::campaign86::CUBE_GATES
+                .into_iter()
+                .filter(|(id, _)| crate::campaign86::j_profile() && !matches!(id, 4539 | 2002))
+                .map(|(id, lv)| (id, lv, 0, 0)),
+        ) {
             let fix = if id == 12829 {
                 vec![
                     vec![10095688, 3, -1, -1],
@@ -989,7 +996,8 @@ fn plan(
     now: i64,
     missing_equipment: &mut usize,
 ) -> Result<Option<Candidate>, StoreError> {
-    let entry = matches!(id, 4539 | 2002 | 12829) && crate::campaign86::configured()?.is_some();
+    let entry = (crate::campaign86::cube_gate(id) || matches!(id, 4539 | 2002 | 12829))
+        && crate::campaign86::configured()?.is_some();
     if entry
         && (phase != "Town"
             || row.level > 86
@@ -1004,7 +1012,7 @@ fn plan(
         return Ok(None);
     }
     let is_shared = shared::delta(id).is_some();
-    let data = if single {
+    let data = if single || crate::campaign86::cube_gate(id) {
         &crate::campaign86::configured()?.ok_or_else(invalid)?.awards
     } else if matches!(id, 3181 | 3182 | 3209) {
         shared_catalog()?
@@ -1308,6 +1316,9 @@ fn plan(
     quests.append_accept_steps(&mut active, &done.iter().copied().collect());
     next["accepted_quests"] = json!(active);
     next["completed_quests"] = json!(done);
+    if id == 6170 && crate::campaign86::j_profile() {
+        next["ex_equip_slot_stat"] = json!(crate::growth_equip_ticket::slot_stat(&next) | 16);
+    }
     if matches!(id, 13050 | 13053) {
         let day = dof100_domain::FatigueDay::from_unix_seconds(now).ordinal();
         next["quest_daily_day"] = json!(crate::store::fatigue_day(day));
