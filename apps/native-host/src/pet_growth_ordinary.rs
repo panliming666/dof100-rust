@@ -503,7 +503,7 @@ pub(crate) fn prepare(
         || r.siroco_chain_quest != 0
         || !r.material_run_paid
         || r.pet_fatigue_paid != 1
-        || !crate::ordinary_catalog::base_boss(r.dungeon_id, r.map_id)?
+        || !crate::campaign86::boss(r)?
         || !r.accepted_quests.is_empty()
         || !crate::quests::accepted_ids(&row.state()?)?.is_empty()
         || snapshot.account.id != row.account_id

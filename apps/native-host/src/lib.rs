@@ -51,6 +51,7 @@ pub mod bag_protection_replay;
 pub mod bag_sort_replay;
 pub mod blade_delete;
 mod branch_select;
+pub mod campaign86;
 mod career_change;
 pub mod career_preview;
 mod carve_ordinary;
@@ -367,8 +368,8 @@ pub(crate) mod title_return_query;
 pub mod myth_light_fd72;
 
 pub mod awakening_scene_room;
-pub mod awakening_trial_progress_observation;
 pub mod awakening_ticket;
+pub mod awakening_trial_progress_observation;
 pub mod growth_equip_ticket;
 
 pub mod ordinary_stage_projection;

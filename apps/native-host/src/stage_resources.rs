@@ -16,7 +16,11 @@ mod starter;
 pub use hell::*;
 pub use starter::*;
 
-fn read<T: serde::de::DeserializeOwned>(root: &Path, file: &str, hash: &str) -> io::Result<T> {
+pub(crate) fn read<T: serde::de::DeserializeOwned>(
+    root: &Path,
+    file: &str,
+    hash: &str,
+) -> io::Result<T> {
     let f = fs::File::open(root.join(file))?;
     if !f.metadata()?.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());

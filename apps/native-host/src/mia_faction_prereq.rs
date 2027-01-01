@@ -36,16 +36,24 @@ pub(crate) fn eligible(
     now: i64,
     ready_required: bool,
 ) -> Result<bool, StoreError> {
-    if row.level != 96 || row.job != 0 {
+    // Ordinary levelling retains the actual C33 answer. The old level-96
+    // manual-past witness has an empty answer map and stays separate.
+    let natural = (85..=86).contains(&row.level) && crate::campaign86::configured()?.is_some();
+    if !natural && (row.level != 96 || row.job != 0) {
         return Ok(false);
     }
     let state = row.state()?;
-    if state.get("grow_type").map_or(Some(0), Value::as_u64) != Some(0)
-        || state.get("blade_song").is_some_and(|v| !v.is_null())
-        || state.get("faction_choice").and_then(Value::as_u64) != Some(u64::from(QUEST))
-        || !state
+    let answer_ok = if natural {
+        state["faction_question_answers"] == serde_json::json!({"3868":0})
+    } else {
+        state
             .get("faction_question_answers")
             .is_none_or(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty()))
+    };
+    if (!natural && state.get("grow_type").map_or(Some(0), Value::as_u64) != Some(0))
+        || state.get("blade_song").is_some_and(|v| !v.is_null())
+        || state.get("faction_choice").and_then(Value::as_u64) != Some(u64::from(QUEST))
+        || !answer_ok
         || state
             .get("quest_airship_used")
             .is_some_and(|v| !v.is_null())

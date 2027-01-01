@@ -872,11 +872,11 @@ mod tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "../tests/ordinary_job2_natural20_past_preview_native.rs"]
 mod natural20_prior_fixture;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod natural20_readonly_plan_tests {
     use super::*;
     use sha2::{Digest, Sha256};

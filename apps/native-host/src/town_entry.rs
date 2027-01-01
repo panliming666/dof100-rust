@@ -325,6 +325,7 @@ pub fn validate_ordinary_entry_character(row: &CharacterRecord) -> Result<(), St
                     &state, row.job, row.level,
                 )
                 && !crate::story3150_archive::reselect_archive_observed(&state, row.job, row.level)
+                && !crate::story3150_archive::continued(&state, row.job, row.level)
                 && !crate::story3150_archive::next_3151_reselect_archive_observed(
                     &state, row.job, row.level,
                 )

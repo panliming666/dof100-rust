@@ -69,6 +69,8 @@ impl NativeRoomLoadingCatalog {
 #[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct RoomRuntime {
+    #[serde(skip)]
+    pub campaign86: bool,
     /// Created by successful paid Wisdom entry, never read from an external room view.
     #[serde(skip)]
     pub wisdom: Option<crate::wisdom_pillar::Run>,

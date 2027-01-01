@@ -325,7 +325,8 @@ pub(super) fn after_saved(
 }
 
 pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
-    runtime.dungeon_id == 1000
+    !runtime.campaign86
+        && runtime.dungeon_id == 1000
         && runtime.siroco_chain_quest == 3151
         && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
 }

@@ -323,7 +323,21 @@ mod tests {
             invalid[field] = replacement;
             assert!(!next_3150_reselect_archive_observed(&invalid, 9, 13));
             row.state_json = invalid.to_string();
-            assert!(crate::town_entry::validate_ordinary_entry_character(&row).is_err());
+            // The later 3150 ready-before-card visit is a distinct supported
+            // archive. It must never match the earlier acceptance witness.
+            if field == "wisdom_map_ready" {
+                assert!(crate::story3150_archive::ready_or_finished_without_card(
+                    &invalid, 9, 13
+                ));
+                crate::town_entry::validate_ordinary_entry_character(&row).unwrap();
+                let mut wrong = invalid;
+                wrong[field] = json!({"3151":true});
+                row.state_json = wrong.to_string();
+            }
+            assert!(
+                crate::town_entry::validate_ordinary_entry_character(&row).is_err(),
+                "{field}"
+            );
         }
         for (name, mutation) in [
             ("card:50", None),

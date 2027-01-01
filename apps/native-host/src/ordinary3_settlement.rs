@@ -653,7 +653,7 @@ fn plan46_inner(
         return Ok(out.synchronized());
     }
     if out.runtime.phase != "Dungeon"
-        || !crate::ordinary_catalog::base_boss(out.runtime.dungeon_id, out.runtime.map_id)?
+        || !crate::campaign86::boss(&out.runtime)?
         || (out.runtime.entry_pet_serial != 0
             && !pet.is_some_and(|resolved| resolved.matches(selected, &out.runtime)))
         || context.activities_master_enabled
@@ -670,10 +670,12 @@ fn plan46_inner(
         .iter()
         .find(|row| row.id == selected.id && row.account_id == selected.account_id)
         .ok_or_else(invalid)?;
-    if !crate::ordinary3_combat::ordinary_quest_scope(
-        out.runtime.dungeon_id,
-        &crate::quests::accepted_ids(&persisted.state()?)?,
-    ) {
+    if !out.runtime.campaign86
+        && !crate::ordinary3_combat::ordinary_quest_scope(
+            out.runtime.dungeon_id,
+            &crate::quests::accepted_ids(&persisted.state()?)?,
+        )
+    {
         return Err(invalid());
     }
     // Base3 has neither a matching specific-clear challenge nor a recommended
@@ -687,13 +689,17 @@ fn plan46_inner(
         out.packets.push(packet(0, 32, life));
     }
     out.runtime.settlement_published = true;
-    let award = clear_experience_for_dungeon(
-        out.runtime.dungeon_id,
-        selected.level,
-        out.runtime.dungeon_difficulty,
-        context.adventure_level,
-        context.boosts,
-    )?;
+    let award = if out.runtime.campaign86 {
+        crate::campaign86::award(&out.runtime, selected, context.boosts)?
+    } else {
+        clear_experience_for_dungeon(
+            out.runtime.dungeon_id,
+            selected.level,
+            out.runtime.dungeon_difficulty,
+            context.adventure_level,
+            context.boosts,
+        )?
+    };
     if out.cards.round.is_none() {
         let draw = draw_round(selected.level, out.cards.card_equipment, random)?;
         out.cards.card_equipment = draw.free;

@@ -284,6 +284,76 @@ pub(super) fn next_3151_reselect_archive_observed(state: &Value, job: u8, level:
     closed_card_reselect(&historical, job, level)
 }
 
+/// A later task changes the active list, but the closed tutorial visits
+/// remain historical facts. Never recover a draw or grant entry here.
+pub(super) fn continued(state: &Value, job: u8, level: u8) -> bool {
+    if job != 9
+        || !(15..=86).contains(&level)
+        || state["tutorial_finished"] != true
+        || state.get("story3147_abandoned_visits").is_some()
+        || !no_pending(state, "pending_story_cards")
+        || !no_pending(state, "pending_story_card_mail")
+        || !matches!(crate::campaign86::configured(), Ok(Some(_)))
+    {
+        return false;
+    }
+    let (Ok(done), Ok(active), Some(current)) = (
+        crate::quests::ids(state, "completed_quests"),
+        crate::quests::accepted_ids(state),
+        state["story_clear_entry"].as_i64(),
+    ) else {
+        return false;
+    };
+    let mut all = std::collections::BTreeSet::new();
+    if state["completed_quests"] != json!(done)
+        || state["accepted_quests"] != json!(active)
+        || !done.starts_with(&[3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875, 3149, 3150])
+        || !done.iter().chain(&active).all(|q| all.insert(*q))
+        || !(done.contains(&3151)
+            || active.contains(&3151) && state["wisdom_map_ready"]["3151"] == true)
+        || !["wisdom_map_ready", "npc_quest_ready"].iter().all(|&k| {
+            state[k].as_object().is_some_and(|flags| {
+                flags
+                    .iter()
+                    .all(|(q, v)| v == true && active.iter().any(|i| i.to_string() == *q))
+            })
+        })
+    {
+        return false;
+    }
+    use crate::story3149_archive::closed_five_receipts_observed;
+    // Later ordinary card claims share this ledger but do not overwrite
+    // the last tutorial visit. Isolate its prefix without removing any
+    // stored receipt. Only canonical, completed later draws are separable.
+    let mut history = state.clone();
+    let Some(entries) = history["dungeon_reward_receipts"].as_object_mut() else {
+        return false;
+    };
+    entries.retain(|name, v| {
+        let Some((prefix, n)) = name.split_once(':') else {
+            return true;
+        };
+        !(matches!(prefix, "card" | "paid-card")
+            && v == true
+            && n.parse::<i64>()
+                .is_ok_and(|t| t > current && t.to_string() == n))
+    });
+    if closed_five_receipts_observed(&history, current) {
+        return true;
+    }
+    let Some(receipts) = history["dungeon_reward_receipts"].as_object_mut() else {
+        return false;
+    };
+    if receipts.remove(&key(current)) != Some(Value::Bool(true)) {
+        return false;
+    }
+    let previous = receipts
+        .keys()
+        .filter_map(|k| k.strip_prefix("card:")?.parse::<i64>().ok())
+        .max();
+    previous.is_some_and(|p| p < current && closed_five_receipts_observed(&history, p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,6 +406,14 @@ mod tests {
             let mut malformed = state.clone();
             malformed[field] = value;
             assert!(!next_3151_reselect_archive_observed(&malformed, 9, 15));
+            if field == "wisdom_map_ready" && crate::campaign86::configured().unwrap().is_some() {
+                // The optional route can now actually finish 3151 and return
+                // to town before hand-in. It is not an idle 3150 archive.
+                assert!(continued(&malformed, 9, 15));
+                row.state_json = malformed.to_string();
+                crate::town_entry::validate_ordinary_entry_character(&row).unwrap();
+                malformed[field] = json!({"3152":true});
+            }
             if field != "accepted_quests" {
                 row.state_json = malformed.to_string();
                 assert!(crate::town_entry::validate_ordinary_entry_character(&row).is_err());
