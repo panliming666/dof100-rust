@@ -24,8 +24,11 @@ jobs:
           grep -F '3 passed; 0 failed;' /tmp/missing-read-1.log
           echo 'SOURCE_READ_PASS_1_3'
           cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'quest_arrival::npc_tests::' 2>&1 | tee /tmp/missing-read-2.log
-          grep -F '12 passed; 0 failed;' /tmp/missing-read-2.log
-          echo 'SOURCE_READ_PASS_2_12'
+          grep -F '9 passed; 0 failed;' /tmp/missing-read-2.log
+          echo 'SOURCE_READ_PASS_2_9'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'quest_arrival::early_4873_negative::' 2>&1 | tee /tmp/missing-read-2b.log
+          grep -F '3 passed; 0 failed;' /tmp/missing-read-2b.log
+          echo 'SOURCE_READ_PASS_2B_3'
           cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'craft::actor_amplification_display_tests::' 2>&1 | tee /tmp/missing-read-3.log
           grep -F '2 passed; 0 failed;' /tmp/missing-read-3.log
           echo 'SOURCE_READ_PASS_3_2'
