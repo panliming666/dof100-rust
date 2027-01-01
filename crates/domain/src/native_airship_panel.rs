@@ -844,4 +844,66 @@ mod tests {
             (300, 10, 3, 8)
         );
     }
+
+    #[test]
+    fn original_mission_signed_counts_goals_and_independent_flags() {
+        // Fixed source SideMissions goals (Event 2557, IDs 1..45), used
+        // only as the independent oracle for synthetic display observations.
+        let goals = [
+            1, 5, 20, 30, 5, 7, 6, 1, 1, 1, 1, 1, 5, 9, 15, 22, 45_000, 90_000, 180_000, 300_000,
+            500_000, 1, 45, 95, 3, 7, 12, 1, 3, 6, 2, 3, 6, 1, 1, 1, 50, 1, 3, 7, 1, 1, 1, 1, 1,
+        ];
+        let f = fleet();
+        for (index, goal) in goals.into_iter().enumerate() {
+            let id = index as i32 + 1;
+            let daily = id <= 7;
+            for count in [i32::MIN, goal - 1, goal, i32::MAX] {
+                for flagged in [false, true] {
+                    let mut l = log();
+                    l.today.clear();
+                    l.total.clear();
+                    l.cities.clear();
+                    l.daily_claims = 0;
+                    l.once_claims = 0;
+                    // Wrong dictionary and wrong flag must never win.
+                    if daily {
+                        l.total
+                            .insert(id, if count == i32::MAX { 0 } else { i32::MAX });
+                        l.today.insert(id, count);
+                        l.once_claims = 1u64 << id;
+                        if flagged {
+                            l.daily_claims = 1u64 << id;
+                        }
+                    } else {
+                        l.today
+                            .insert(id, if count == i32::MAX { 0 } else { i32::MAX });
+                        l.total.insert(id, count);
+                        l.daily_claims = 1u64 << id;
+                        if id >= 38 {
+                            // Source city goals ignore both claim masks.
+                            l.once_claims = 1u64 << id;
+                            if flagged {
+                                l.cities.push(301 + id - 38);
+                            }
+                        } else if flagged {
+                            l.once_claims = 1u64 << id;
+                        }
+                    }
+                    let before = l.clone();
+                    let rendered = observe_fleet_panel(context(), &f, &l).unwrap();
+                    assert_eq!(rendered.missions.len(), 45);
+                    assert_eq!(
+                        rendered.missions[index],
+                        MissionDisplay {
+                            id,
+                            count,
+                            completed: count >= goal,
+                            claimed_or_city_unlocked: flagged,
+                        }
+                    );
+                    assert_eq!(l, before);
+                }
+            }
+        }
+    }
 }

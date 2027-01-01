@@ -666,3 +666,9 @@ pub mod native_miang_compound_cost_display;
 pub mod native_miang_virtual_seal_total_display;
 pub mod native_oculus_prayer_display;
 pub mod native_pixel_side_offer_description;
+
+pub mod native_guild_benefit_total_display;
+pub mod native_neo_ability_points_display;
+pub mod native_neo_book_experience_observation;
+
+pub mod native_oculus_named_bonus_display;
