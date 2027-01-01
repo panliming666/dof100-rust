@@ -115,7 +115,7 @@ pub(crate) fn expected_registration(
     }
 }
 /// Exact source registration comparison for an already independently observed row.
-/// Later reward revisions are accepted only for the fixed actual Lv20 source shape.
+/// Reward revisions retain their Lv2 registration after continued campaign play.
 pub(crate) fn expected_registration_for_row(
     row: &CharacterRecord,
     registered: i64,
@@ -486,6 +486,149 @@ mod tests {
             .unwrap()
             .is_none()
         );
+    }
+    #[test]
+    fn campaign_reselect_keeps_registration_without_replaying_rewards() {
+        use super::super::level20_archive::Tier;
+        use dof100_domain::native_level_progression::experience_for_level;
+        let enabled = crate::campaign86::configured().unwrap().is_some();
+        let active = observation(true);
+        let stamps = [
+            (NOW - 50, NOW - 50 + 30 * 86400),
+            (NOW - 40, NOW - 40 + 30 * 86400),
+            (NOW - 30, NOW - 30 + 30 * 86400),
+        ];
+        for tier in [Tier::First10, Tier::Second20] {
+            let mut read = fixture(true);
+            read.row.level = 20;
+            read.own_registration = tier.expected_member(&read.row, NOW - 60);
+            read.document = JourneyDocument {
+                revision: i64::try_from(tier.count()).unwrap(),
+                document: tier
+                    .expected_archive(&read.row, NOW - 60, &stamps[..tier.count()], NOW)
+                    .unwrap(),
+            };
+            let admit = |read: &OwnRead| {
+                Admission::compare_before_c4(
+                    &[0, 0],
+                    &read.row.account_id,
+                    std::slice::from_ref(&read.row),
+                    true,
+                    (SelectionOrigin::ProgressedRoster, &active),
+                    read,
+                    NOW,
+                )
+                .unwrap()
+            };
+            for (level, awakened) in [
+                (20, false),
+                (21, false),
+                (50, true),
+                (86, true),
+                (86, false),
+            ] {
+                read.row.level = level;
+                let mut state = json!({"job":2,"level":level,"exp":experience_for_level(level).unwrap(),
+                    "fatigue":143,"grow_type":1,"tutorial_finished":true,"cera":0,
+                    "accepted_quests":[3145],"completed_quests":[]});
+                if awakened {
+                    state["accepted_quests"] = json!([]);
+                    state["completed_quests"] = json!([3356, 3378]);
+                    read.row.state_json = state.to_string();
+                    read.row =
+                        crate::premium_reconcile::grant_awakening_stage(&read.row, 0x11).unwrap();
+                    state = read.row.state().unwrap();
+                    assert_eq!(state["grow_type"], 0x11);
+                    for (field, value) in [
+                        ("completed_quests", json!([3356])),
+                        ("completed_quests", json!([3378])),
+                        ("completed_quests", json!([3356, 3357])),
+                        ("completed_quests", json!([3356, 3357, 3378])),
+                        ("grow_type", json!(0x12)),
+                        ("grow_type", json!(0x21)),
+                    ] {
+                        let mut invalid = state.clone();
+                        invalid[field] = value;
+                        read.row.state_json = invalid.to_string();
+                        assert!(admit(&read).is_none());
+                    }
+                }
+                read.row.state_json = state.to_string();
+                crate::town_entry::validate_ordinary_entry_character(&read.row).unwrap();
+                let admission = admit(&read);
+                assert_eq!(admission.is_some(), enabled);
+                if let Some(a) = admission {
+                    assert_eq!(a.kind(), ArchiveKind::Rewarded(tier));
+                    assert_eq!(a.claimed_level_display(), tier.level());
+                    let owner = &read.row.account_id;
+                    let mut snapshot = crate::store::NativeAccountSnapshot {
+                        account: crate::store::AccountRecord {
+                            id: owner.clone(),
+                            created: NOW - 70,
+                            password_hash: None,
+                            other: Default::default(),
+                        },
+                        revision: read.world_revision,
+                        globals: json!({
+                            "BladeSong":{(owner):read.own_registration},
+                            "AccountCera":{(owner):0},
+                            "AdventureAccounts":{(owner):{"LoginDay":read.adventure_login_day,"LoginDays":1}}
+                        }),
+                        characters: vec![read.row.clone()],
+                    };
+                    a.validate_snapshot(&snapshot, &read.row, NOW).unwrap();
+                    snapshot.globals["BladeSong"][owner]["InitialLevel"] = json!(level);
+                    assert!(a.validate_snapshot(&snapshot, &read.row, NOW).is_err());
+                    assert!(
+                        a.compare_after_c4(
+                            &read.row.account_id,
+                            &read.row,
+                            true,
+                            &active,
+                            &read,
+                            NOW
+                        )
+                        .unwrap()
+                    );
+                    assert!(
+                        !a.compare_after_c4(
+                            &read.row.account_id,
+                            &read.row,
+                            false,
+                            &active,
+                            &read,
+                            NOW
+                        )
+                        .unwrap()
+                    );
+                    let mut stale = read.clone();
+                    stale.world_revision += 1;
+                    assert!(
+                        !a.compare_after_c4(
+                            &read.row.account_id,
+                            &read.row,
+                            true,
+                            &active,
+                            &stale,
+                            NOW
+                        )
+                        .unwrap()
+                    );
+                }
+                for (field, value) in [
+                    ("exp", json!(1)),
+                    ("fatigue", json!(157)),
+                    ("completed_quests", json!([3145])),
+                    ("accepted_quests", json!([u32::MAX])),
+                    ("completed_quests", json!([null])),
+                ] {
+                    let mut bad = state.clone();
+                    bad[field] = value;
+                    read.row.state_json = bad.to_string();
+                    assert!(admit(&read).is_none());
+                }
+            }
+        }
     }
     #[test]
     fn detached_source_postreward_display_and_archive_read_only_boundaries() {

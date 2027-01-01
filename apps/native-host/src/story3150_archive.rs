@@ -309,8 +309,6 @@ pub(super) fn continued(state: &Value, job: u8, level: u8) -> bool {
         || state["accepted_quests"] != json!(active)
         || !done.starts_with(&[3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875, 3149, 3150])
         || !done.iter().chain(&active).all(|q| all.insert(*q))
-        || !(done.contains(&3151)
-            || active.contains(&3151) && state["wisdom_map_ready"]["3151"] == true)
         || !["wisdom_map_ready", "npc_quest_ready"].iter().all(|&k| {
             state[k].as_object().is_some_and(|flags| {
                 flags
@@ -322,22 +320,48 @@ pub(super) fn continued(state: &Value, job: u8, level: u8) -> bool {
         return false;
     }
     use crate::story3149_archive::closed_five_receipts_observed;
-    // Later ordinary card claims share this ledger but do not overwrite
-    // the last tutorial visit. Isolate its prefix without removing any
-    // stored receipt. Only canonical, completed later draws are separable.
+    // Later C43 pickups and card claims share this ledger without updating
+    // the last tutorial visit. A pickup may precede a card or a retreat.
+    // Separate only canonical completed receipts on a local copy.
     let mut history = state.clone();
     let Some(entries) = history["dungeon_reward_receipts"].as_object_mut() else {
         return false;
     };
+    let mut later_pickup = false;
     entries.retain(|name, v| {
-        let Some((prefix, n)) = name.split_once(':') else {
+        let Some((prefix, suffix)) = name.split_once(':') else {
             return true;
         };
-        !(matches!(prefix, "card" | "paid-card")
-            && v == true
-            && n.parse::<i64>()
-                .is_ok_and(|t| t > current && t.to_string() == n))
+        let ticks = match prefix {
+            "card" | "paid-card" => suffix,
+            "pickup" => {
+                let Some((ticks, key)) = suffix.split_once(':') else {
+                    return true;
+                };
+                if !key
+                    .parse::<u32>()
+                    .is_ok_and(|k| k > 0 && k.to_string() == key)
+                {
+                    return true;
+                }
+                ticks
+            }
+            _ => return true,
+        };
+        let later = v == true
+            && ticks
+                .parse::<i64>()
+                .is_ok_and(|t| t > current && t.to_string() == ticks);
+        later_pickup |= later && prefix == "pickup";
+        !later
     });
+    if !(done.contains(&3151)
+        || active.contains(&3151) && state["wisdom_map_ready"]["3151"] == true)
+    {
+        // Aborting the first campaign visit after a pickup must not require
+        // a completed map. Preserve the exact idle 3151 admission checks.
+        return later_pickup && next_3151_reselect_archive_observed(&history, job, level);
+    }
     if closed_five_receipts_observed(&history, current) {
         return true;
     }
@@ -358,6 +382,56 @@ pub(super) fn continued(state: &Value, job: u8, level: u8) -> bool {
 mod tests {
     use super::*;
     #[test]
+    fn campaign_reselect_preserves_later_ground_pickups() {
+        let enabled = crate::campaign86::configured().unwrap().is_some();
+        let mut state = json!({
+            "tutorial_finished":true,"accepted_quests":[3152],
+            "completed_quests":[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151],
+            "wisdom_map_ready":{},"npc_quest_ready":{},"story_clear_entry":60,
+            "dungeon_reward_receipts":{"card:10":true,"card:20":true,"pickup:20:1":true,
+                "card:30":true,"pickup:30:2":true,"card:40":true,"pickup:40:3":true,
+                "card:50":true,"pickup:50:1":true,"card:60":true,
+                "pickup:70:13":true,"card:70":true,"paid-card:70":true,"pickup:80:1":true}
+        });
+        for level in [20, 86] {
+            state["level"] = json!(level);
+            state["exp"] = json!(
+                dof100_domain::native_level_progression::experience_for_level(level).unwrap()
+            );
+            let row = crate::store::CharacterRecord {
+                id: 1,
+                account_id: "fixture".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "fixture".into(),
+                level,
+                job: 9,
+                state_json: state.to_string(),
+                other: Default::default(),
+            };
+            assert_eq!(
+                crate::town_entry::validate_ordinary_entry_character(&row).is_ok(),
+                enabled
+            );
+            assert_eq!(row.state().unwrap(), state);
+        }
+        for (key, value) in [
+            ("pickup:80:2", false),
+            ("pickup:80:0", true),
+            ("pickup:080:2", true),
+            ("pickup:80:02", true),
+            ("pickup:80:4294967296", true),
+            ("pickup:60:1", true),
+            ("pickup:20:1", false),
+            ("card:20", false),
+        ] {
+            let mut bad = state.clone();
+            bad["dungeon_reward_receipts"][key] = json!(value);
+            assert!(!continued(&bad, 9, 86), "{key}");
+        }
+    }
+
+    #[test]
     fn next_3151_reselect_only_normal_closed_six_receipts() {
         let state = json!({
             "tutorial_finished":true,"accepted_quests":[3151],
@@ -369,6 +443,14 @@ mod tests {
                 "card:50":true,"pickup:50:1":true,"card:60":true}
         });
         assert!(next_3151_reselect_archive_observed(&state, 9, 15));
+        let mut retreated = state.clone();
+        retreated["dungeon_reward_receipts"]["pickup:70:1"] = json!(true);
+        assert_eq!(
+            continued(&retreated, 9, 15),
+            crate::campaign86::configured().unwrap().is_some()
+        );
+        retreated["dungeon_reward_receipts"]["pickup:70:1"] = json!(false);
+        assert!(!continued(&retreated, 9, 15));
         assert!(!reselect_archive_observed(&state, 9, 15));
         assert!(!handin_ready_observed(&state, 9, 15));
         assert!(pending_recovery_observed(&state, 9, 15).is_none());

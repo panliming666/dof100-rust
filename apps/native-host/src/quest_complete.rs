@@ -633,7 +633,7 @@ pub(crate) fn campaign_handin(
     } else {
         0
     };
-    Ok(plan(s, r, id, choice, "Town", 1798300000, &mut 0)?.map(|p| p.next))
+    Ok(plan_turn_in(s, r, id, choice, "Town", 1798300000, &mut 0)?.map(|p| p.next))
 }
 
 #[cfg(test)]
@@ -718,6 +718,59 @@ fn plan_restricted_award_growth(
     Ok((award, after.original.after))
 }
 
+pub(crate) fn event_step(id: u32) -> bool {
+    matches!(
+        id,
+        3609 | 3610
+            | 5149
+            | 3613
+            | 3472
+            | 3474
+            | 3817
+            | 3680
+            | 3687
+            | 3688
+            | 3689
+            | 3693
+            | 3763
+            | 3767
+    )
+}
+
+pub(crate) fn event_parent(id: u32) -> bool {
+    NativeQuestCatalog::pinned()
+        .is_ok_and(|catalog| catalog.all_steps(id).iter().copied().any(event_step))
+        && crate::campaign86::configured()
+            .ok()
+            .flatten()
+            .is_some_and(|book| book.nodes.contains_key(&id))
+}
+
+// LevelStory.ResumeStoryEventAsync retries one earned event on a parent
+// interaction. A map-only step still needs its own room completion event.
+pub(crate) fn resume_story_event(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    parent: u32,
+    phase: &str,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if phase != "Town" || row.level > 86 || !event_parent(parent) {
+        return Ok(None);
+    }
+    let catalog = NativeQuestCatalog::pinned()?;
+    let done = ids(&row.state()?, "completed_quests")?
+        .into_iter()
+        .collect();
+    if !catalog
+        .next_accept_step(parent, &done)
+        .is_some_and(|step| event_step(step) && catalog.parent_id(step) == Some(parent))
+    {
+        return Ok(None);
+    }
+    advance_story_step(snapshot, row, parent, now)
+}
+
 // C# LevelStory.EventStep and map-only children have no separate turn-in
 // NPC. Apply the same costs/rewards to the in-flight row, never save twice.
 pub(crate) fn advance_story_step(
@@ -736,7 +789,7 @@ pub(crate) fn advance_story_step(
     let Some(step) = catalog.next_accept_step(parent, &done) else {
         return Ok(None);
     };
-    if parent == 3146
+    if (parent == 3146 && (step != 3054 || !crate::quests::starter_history(row, step)?))
         || !book.nodes.contains_key(&parent)
         || !book.auto_step(parent, step)
         || !accepted.contains(&parent)
@@ -759,6 +812,28 @@ pub(crate) fn advance_story_step(
     {
         return Ok(None);
     }
+    if parent == 3146 {
+        // Source FinishMapStep: the terminal step has no quest reward.
+        // The prior Toby event was committed by the object handler.
+        let mut active = accepted;
+        let mut completed = ids(&state, "completed_quests")?;
+        if !catalog.acceptance_character_eligible(row, step)?
+            || !catalog.finish_step_allowed(step, &active.iter().copied().collect(), &done)
+            || !catalog.requirements_state(step, &done)
+        {
+            return Ok(None);
+        }
+        completed.push(step);
+        active.retain(|q| *q != step);
+        let mut next = state;
+        next["accepted_quests"] = json!(active);
+        next["completed_quests"] = json!(completed);
+        clear_objective_flags(&mut next, step);
+        let mut candidate = row.clone();
+        candidate.state_json = next.to_string();
+        return crate::selection_switch::commit_projection(snapshot, row, &candidate, now)
+            .map(Some);
+    }
     // Evaluate against this same transaction's intermediate inventory.
     let mut staged = snapshot.clone();
     let prior = staged
@@ -769,11 +844,56 @@ pub(crate) fn advance_story_step(
     *prior = row.clone();
     Ok(plan(&staged, row, step, u16::MAX, "Town", now, &mut 0)?.map(|r| r.next))
 }
+fn clear_objective_flags(next: &mut Value, id: u32) {
+    for key in [
+        "npc_quest_ready",
+        "epic_hunt_counts",
+        "quest_hunt_ready",
+        "wisdom_map_ready",
+        "quest_clear_counts",
+        "quest_last_clear_day",
+    ] {
+        if let Some(map) = next.get_mut(key).and_then(Value::as_object_mut) {
+            map.shift_remove(&id.to_string());
+        }
+    }
+}
 struct Candidate {
     next: CharacterRecord,
     exp: u32,
     capped_adventure: Option<Value>,
 }
+// When a ready child was the last missing objective, evaluate its parent
+// against the post-cost row. Keep the original snapshot for the single CAS.
+// A still-incomplete parent gets a failure ACK but retains the earned step.
+fn plan_turn_in(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    id: u32,
+    choice: u16,
+    phase: &str,
+    now: i64,
+    missing: &mut usize,
+) -> Result<Option<Candidate>, StoreError> {
+    let Some(next) = resume_story_event(snapshot, row, id, phase, now)? else {
+        return plan(snapshot, row, id, choice, phase, now, missing);
+    };
+    let mut staged = snapshot.clone();
+    let prior = staged
+        .characters
+        .iter_mut()
+        .find(|r| *r == row)
+        .ok_or(StoreError::RevisionConflict)?;
+    *prior = next.clone();
+    Ok(
+        plan(&staged, &next, id, choice, phase, now, missing)?.or(Some(Candidate {
+            next,
+            exp: 0,
+            capped_adventure: None,
+        })),
+    )
+}
+
 fn plan(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -842,7 +962,8 @@ fn plan(
     let state = logical.state()?;
     if id == 3150
         && (phase != "Town"
-            || !crate::story3150_archive::handin_ready_observed(&state, row.job, row.level))
+            || !(crate::quests::starter_history(row, id)?
+                || crate::story3150_archive::handin_ready_observed(&state, row.job, row.level)))
     {
         return Ok(None);
     }
@@ -883,7 +1004,8 @@ fn plan(
                     != Some(true)))
         || (id == 4875
             && (!quests.requirements_state(id, &flags)
-                || !crate::story3148_archive::meeting_current(Some(snapshot), row, true)?))
+                || !(crate::quests::starter_history(row, id)?
+                    || crate::story3148_archive::meeting_current(Some(snapshot), row, true)?)))
     {
         return Ok(None);
     }
@@ -910,7 +1032,17 @@ fn plan(
             .exp
             .saturating_add((u64::from(base) * 20 / 100) as u32);
     }
-    let original = crate::tutorial_flags::inventory(&runtime.state()?, now);
+    // Quest progress reads the full account view. Ordinary story settlement
+    // must only write the physical inventory. Shared balances are projected
+    // in slots 363..374 and are settled through their own transaction.
+    let physical_story = !is_shared
+        && row.level <= 86
+        && crate::campaign86::configured()?.is_some_and(|book| book.nodes.contains_key(&id));
+    let original = if physical_story {
+        crate::tutorial_flags::inventory(&state, now)
+    } else {
+        crate::tutorial_flags::inventory(&runtime.state()?, now)
+    };
     let mut bag = original.clone();
     let mut gold = crate::ordinary3_pickup::wallet(&state, "gold");
     let prior_gold = gold;
@@ -1065,20 +1197,20 @@ fn plan(
         let day = dof100_domain::FatigueDay::from_unix_seconds(now).ordinal();
         next["quest_daily_day"] = json!(crate::store::fatigue_day(day));
     }
-    for key in [
-        "npc_quest_ready",
-        "epic_hunt_counts",
-        "quest_hunt_ready",
-        "wisdom_map_ready",
-        "quest_clear_counts",
-        "quest_last_clear_day",
-    ] {
-        if let Some(map) = next.get_mut(key).and_then(Value::as_object_mut) {
-            map.shift_remove(&id.to_string());
-        }
-    }
+    clear_objective_flags(&mut next, id);
     let mut candidate = row.clone();
     candidate.state_json = next.to_string();
+    // Northmyre's branch-specific clear grants first awakening on the
+    // pre-reward level. A ticket user keeps their existing stage and ranks.
+    if physical_story && crate::quests::northmyre(id) && quests.awakening(id) == 1 {
+        let grow = crate::completion_projection::grow(row)?;
+        if grow >> 4 == 0 {
+            if row.level < 50 {
+                return Ok(None);
+            }
+            candidate = crate::premium_reconcile::grant_awakening_stage(&candidate, grow | 0x10)?;
+        }
+    }
     candidate = apply_original_award_growth(candidate, row.level, &mut award, quests, id)?;
     if candidate.level >= 100
         && !capped_daily
@@ -1233,7 +1365,7 @@ pub fn execute_scoped(
             }
             row.clone()
         };
-        let Some(candidate) = plan(
+        let Some(candidate) = plan_turn_in(
             &snapshot,
             &physical,
             id,
@@ -1289,14 +1421,10 @@ pub fn packets(
 ) -> Result<Vec<EntryPacket>, StoreError> {
     packets_with_pool(before, snapshot, row, quest, exp, now, None)
 }
-pub fn packets_with_pool(
-    before: &CharacterRecord,
-    snapshot: &NativeAccountSnapshot,
-    row: &CharacterRecord,
-    quest: u32,
-    exp: u32,
+pub(crate) fn quest_item_changes(
+    prior: &CharacterRecord,
+    after: &CharacterRecord,
     now: i64,
-    prior_snapshot: Option<&NativeAccountSnapshot>,
 ) -> Result<Vec<EntryPacket>, StoreError> {
     let packet = |class, opcode, body, compressed| EntryPacket {
         class,
@@ -1305,16 +1433,6 @@ pub fn packets_with_pool(
         compressed,
     };
     let mut result = Vec::new();
-    let prior = if let Some(prior) = prior_snapshot {
-        crate::selection_switch::source_selected_runtime(prior, before)?
-    } else {
-        before.clone()
-    };
-    let after = if prior_snapshot.is_some() {
-        crate::selection_switch::source_selected_runtime(snapshot, row)?
-    } else {
-        row.clone()
-    };
     let old = crate::inventory::rows_at(&prior.state()?, now)?;
     let state = after.state()?;
     let bag = crate::inventory::rows_at(&state, now)?;
@@ -1339,7 +1457,7 @@ pub fn packets_with_pool(
         ));
     }
     let gold = crate::ordinary3_pickup::wallet(&state, "gold");
-    if gold != crate::ordinary3_pickup::wallet(&before.state()?, "gold") {
+    if gold != crate::ordinary3_pickup::wallet(&prior.state()?, "gold") {
         result.push(packet(
             0,
             14,
@@ -1350,6 +1468,36 @@ pub fn packets_with_pool(
             false,
         ));
     }
+    Ok(result)
+}
+
+pub fn packets_with_pool(
+    before: &CharacterRecord,
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    quest: u32,
+    exp: u32,
+    now: i64,
+    prior_snapshot: Option<&NativeAccountSnapshot>,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    let packet = |class, opcode, body, compressed| EntryPacket {
+        class,
+        opcode,
+        body,
+        compressed,
+    };
+    let prior = if let Some(prior) = prior_snapshot {
+        crate::selection_switch::source_selected_runtime(prior, before)?
+    } else {
+        before.clone()
+    };
+    let after = if prior_snapshot.is_some() {
+        crate::selection_switch::source_selected_runtime(snapshot, row)?
+    } else {
+        row.clone()
+    };
+    let mut result = quest_item_changes(&prior, &after, now)?;
+    let state = after.state()?;
     if exp > 0 {
         let bonus = state
             .get("gm_sp")
@@ -1381,9 +1529,22 @@ pub fn packets_with_pool(
         .to_vec();
         result.push(packet(0, 37, body, false));
     }
-    if row.level > before.level {
+    let awakened = crate::quests::northmyre(quest)
+        && crate::completion_projection::grow(before)? != crate::completion_projection::grow(row)?;
+    let mut awakening_ack = None;
+    if row.level > before.level || awakened {
         let contract = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?
             .skill_contract(now);
+        if awakened {
+            let mut ack = crate::completion_projection::awakening_ack(
+                row,
+                quest,
+                crate::completion_projection::grow(row)? >> 4,
+                contract,
+            )?;
+            ack[4..8].copy_from_slice(&exp.to_le_bytes());
+            awakening_ack = Some(ack);
+        }
         result.push(packet(
             0,
             19,
@@ -1391,11 +1552,23 @@ pub fn packets_with_pool(
             false,
         ));
     }
-    let mut ack = vec![1];
-    ack.extend((quest as u16).to_le_bytes());
-    ack.push(0);
-    ack.extend(exp.to_le_bytes());
-    ack.extend([0; 3]);
+    if event_parent(quest) && !ids(&state, "completed_quests")?.contains(&quest) {
+        result.extend(
+            crate::quest_accept::snapshot_packets(snapshot, row, now)?
+                .into_iter()
+                .filter(|p| p.opcode != 345),
+        );
+        result.push(packet(1, 34, vec![0, 7, 0], false));
+        return Ok(result);
+    }
+    let ack = awakening_ack.unwrap_or_else(|| {
+        let mut ack = vec![1];
+        ack.extend((quest as u16).to_le_bytes());
+        ack.push(0);
+        ack.extend(exp.to_le_bytes());
+        ack.extend([0; 3]);
+        ack
+    });
     result.push(packet(1, 34, ack, false));
     result.extend(
         crate::quest_accept::snapshot_packets(snapshot, row, now)?

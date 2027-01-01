@@ -605,10 +605,10 @@ where
         failure: None,
         caught: Vec::new(),
     };
-    let story3146_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3146;
-    let story3147_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3147;
-    let story3148_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3148;
-    let story3149_pickup = context.opcode == 43 && result.state.runtime.siroco_chain_quest == 3149;
+    let story3146_pickup = context.opcode == 43 && result.state.runtime.legacy_story(3146);
+    let story3147_pickup = context.opcode == 43 && result.state.runtime.legacy_story(3147);
+    let story3148_pickup = context.opcode == 43 && result.state.runtime.legacy_story(3148);
+    let story3149_pickup = context.opcode == 43 && result.state.runtime.legacy_story(3149);
     let receipt_reader = if context.opcode == 43
         && context.body.len() >= 4
         && !story3146_pickup
@@ -660,7 +660,7 @@ where
             || selected_authority(&result.state.snapshot, &before, receipt_reader).is_ok())
         && crate::ordinary_catalog::native_ordinary(result.state.runtime.dungeon_id)
         && result.state.runtime.phase == "Dungeon";
-    let story3150 = result.state.runtime.siroco_chain_quest == 3150;
+    let story3150 = result.state.runtime.legacy_story(3150);
     let completed = if !valid || (story3150 && (context.opcode != 39 || observed.is_some() || full))
     {
         Err(failure(OrdinaryStage::Guard, StoreError::InvalidRecord))
@@ -908,18 +908,18 @@ where
     C: FnMut() -> i64,
 {
     let original_runtime = result.state.runtime.clone();
-    let story3145 = original_runtime.siroco_chain_quest == 3145
-        && original_runtime.active_dungeon_route.is_some();
-    let story3146 = original_runtime.siroco_chain_quest == 3146
-        && original_runtime.active_dungeon_route.is_some();
-    let story3147 = original_runtime.siroco_chain_quest == 3147
-        && original_runtime.active_dungeon_route.is_some();
-    let story3148 = original_runtime.siroco_chain_quest == 3148
-        && original_runtime.active_dungeon_route.is_some();
-    let story3149 = original_runtime.siroco_chain_quest == 3149
-        && original_runtime.active_dungeon_route.is_some();
-    let story3150 = original_runtime.siroco_chain_quest == 3150
-        && original_runtime.active_dungeon_route.is_some();
+    let story3145 =
+        original_runtime.legacy_story(3145) && original_runtime.active_dungeon_route.is_some();
+    let story3146 =
+        original_runtime.legacy_story(3146) && original_runtime.active_dungeon_route.is_some();
+    let story3147 =
+        original_runtime.legacy_story(3147) && original_runtime.active_dungeon_route.is_some();
+    let story3148 =
+        original_runtime.legacy_story(3148) && original_runtime.active_dungeon_route.is_some();
+    let story3149 =
+        original_runtime.legacy_story(3149) && original_runtime.active_dungeon_route.is_some();
+    let story3150 =
+        original_runtime.legacy_story(3150) && original_runtime.active_dungeon_route.is_some();
     let event_before = story3150.then(|| result.state.snapshot.clone());
     let before = if story3145 || story3146 || story3147 || story3148 || story3149 || story3150 {
         // Only the current physical selected role and real production entropy.

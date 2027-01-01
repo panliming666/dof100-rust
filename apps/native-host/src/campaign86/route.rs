@@ -89,6 +89,10 @@ impl Campaign {
             || r.player_dead
             || r.settlement_started
             || r.pending_room.is_some()
+            // The first room has no enemies. The Toby object (3157) must
+            // actually complete before moving on to the boss step (3054).
+            || (r.siroco_chain_quest == 3146 && r.map_id == 76131
+                && r.accepted_quests.contains(&3157))
             || !self.cleared(r, r.map_id)
         {
             return None;

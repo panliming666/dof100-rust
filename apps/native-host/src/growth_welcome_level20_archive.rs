@@ -16,12 +16,11 @@ pub(crate) enum Tier {
 impl Tier {
     pub(crate) fn from_observed_role(row: &CharacterRecord, revision: i64) -> Option<Self> {
         let state = row.state().ok()?;
+        let original = row.level == 20 && state["exp"] == 1_219_958 && state["fatigue"] == 144;
         if !progressed(row)
             || row.job != 2
             || row.slot != 0
-            || row.level != 20
-            || state["exp"] != 1_219_958
-            || state["fatigue"] != 144
+            || !(original || super::campaign_progress(row, &state))
         {
             return None;
         }

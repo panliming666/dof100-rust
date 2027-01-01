@@ -198,6 +198,44 @@ pub struct AcceptScope<'a> {
     pub environment: &'a QuestEnvironment<'a>,
 }
 
+pub(crate) fn plan_acceptance(
+    logical: &CharacterRecord,
+    id: u32,
+    existing: &[u32],
+    done: &BTreeSet<u32>,
+    environment: &QuestEnvironment<'_>,
+) -> Result<Option<Vec<u32>>, StoreError> {
+    let catalog = NativeQuestCatalog::pinned()?;
+    if !catalog.acceptance_character_eligible(logical, id)?
+        || !historical_eligible(logical, id, done)?
+    {
+        return Ok(None);
+    }
+    let mut active = existing.to_vec();
+    let completed = done.contains(&id);
+    let repeated = active.contains(&id);
+    if completed {
+        if let Some(index) = active.iter().position(|&i| i == id) {
+            active.remove(index);
+        }
+    } else {
+        if !catalog.accept_conditions(logical, id, environment)?
+            || (matches!(id, 4875 | 3150)
+                && logical.job != 9
+                && logical.level <= 86
+                && crate::campaign86::configured()?.is_some()
+                && !crate::quests::starter_history(logical, id)?)
+        {
+            return Ok(None);
+        }
+        if !repeated {
+            active.push(id);
+        }
+        catalog.append_accept_steps(&mut active, done);
+    }
+    Ok(Some(active))
+}
+
 pub fn execute_scoped(
     store: &NativeMysqlStore,
     scope: AcceptScope<'_>,
@@ -237,68 +275,37 @@ pub fn execute_scoped(
     if faction && phase != "Town" {
         return Ok(fail(7));
     }
-    if !catalog.acceptance_character_eligible(logical, id)?
-        || !historical_eligible(logical, id, &done)?
-    {
-        return Ok(fail(20));
-    }
-    let mut active = session_accepted.unwrap_or(&previous).to_vec();
+    let existing = session_accepted.unwrap_or(&previous);
     let completed = done.contains(&id);
-    let repeated = active.contains(&id);
-    if completed {
-        if let Some(index) = active.iter().position(|&i| i == id) {
-            active.remove(index);
-        }
-    } else {
-        if !catalog.accept_conditions(logical, id, environment)? {
-            return Ok(fail(20));
-        }
-        if !repeated {
-            active.push(id);
-        }
-        catalog.append_accept_steps(&mut active, &done);
-        // A not-yet-earned story event remains an ordinary repeat ACK;
-        // the actually ready auto-hand-in is still a distinct unsupported
-        // transaction and must not be represented as an ACK-only completion.
-        if repeated
-            && crate::campaign86::configured()?.is_none_or(|book| !book.nodes.contains_key(&id))
-            && phase == "Town"
-            && let Some(step) = catalog.next_accept_step(id, &done)
-            && matches!(
-                step,
-                3609 | 3610
-                    | 5149
-                    | 3613
-                    | 3472
-                    | 3474
-                    | 3817
-                    | 3680
-                    | 3687
-                    | 3688
-                    | 3689
-                    | 3693
-                    | 3763
-                    | 3767
-            )
-            && active.contains(&step)
+    let repeated = existing.contains(&id);
+    let Some(active) = plan_acceptance(logical, id, existing, &done, environment)? else {
+        return Ok(fail(20));
+    };
+    // Without a campaign index preserve the original closed event path.
+    if !completed
+        && repeated
+        && crate::campaign86::configured()?.is_none_or(|book| !book.nodes.contains_key(&id))
+        && phase == "Town"
+        && let Some(step) = catalog.next_accept_step(id, &done)
+        && crate::quest_complete::event_step(step)
+        && active.contains(&step)
+    {
+        let mut prospective = logical.clone();
+        let mut root = state.clone();
+        root["accepted_quests"] = json!(active);
+        prospective.state_json = root.to_string();
+        let progress = NativeQuestProgressView::new(
+            &prospective,
+            catalog,
+            NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?;
+        let effective = catalog.effective_completed(logical)?.into_iter().collect();
+        if catalog.requirements_state(id, &effective)
+            && catalog.acceptance_character_eligible(logical, step)?
+            && progress.remaining(step)? == 0
         {
-            let mut prospective = logical.clone();
-            let mut root = state.clone();
-            root["accepted_quests"] = json!(active);
-            prospective.state_json = root.to_string();
-            let progress = NativeQuestProgressView::new(
-                &prospective,
-                catalog,
-                NativeQuestProgressCatalog::pinned()?,
-                now,
-            )?;
-            let effective = catalog.effective_completed(logical)?.into_iter().collect();
-            if catalog.requirements_state(id, &effective)
-                && catalog.acceptance_character_eligible(logical, step)?
-                && progress.remaining(step)? == 0
-            {
-                return Ok(fail(20));
-            }
+            return Ok(fail(20));
         }
     }
     let mut result = AcceptResult {
@@ -307,12 +314,11 @@ pub fn execute_scoped(
         saved: None,
         reset_accepted: Some(previous.clone()),
     };
-    if active == previous
-        && !(id == 3273
-            && phase == "Town"
-            && !completed
-            && crate::campaign86::configured()?.is_some())
-    {
+    let resume = phase == "Town"
+        && !completed
+        && (repeated || id == 3273)
+        && crate::quest_complete::event_parent(id);
+    if active == previous && !resume {
         return Ok(result);
     }
     let attempt = (|| {
@@ -364,21 +370,25 @@ pub fn execute_scoped(
         let candidate = source_selected_physical(&snapshot, &candidate)?;
         let candidate =
             crate::selection_switch::commit_projection(&snapshot, before, &candidate, now)?;
-        let candidate = if phase == "Town" && id == 3273 {
+        let mut changes = Vec::new();
+        let candidate = if resume {
             if let Some(advanced) =
-                crate::quest_complete::advance_story_step(&snapshot, &candidate, id, now)?
+                crate::quest_complete::resume_story_event(&snapshot, &candidate, id, phase, now)?
             {
+                changes = crate::quest_complete::quest_item_changes(before, &advanced, now)?;
                 result.refresh = true;
                 advanced
+            } else if active == previous {
+                return Ok(None);
             } else {
                 candidate
             }
         } else {
             candidate
         };
-        store
-            .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
-            .map(Some)
+        let mut saved = store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)?;
+        saved.packets = changes;
+        Ok(Some(saved))
     })();
     match attempt {
         Ok(Some(saved)) => {
@@ -386,6 +396,7 @@ pub fn execute_scoped(
             result.saved = Some(saved);
             Ok(result)
         }
+        Ok(None) if resume && active == previous => Ok(result),
         Ok(None) | Err(StoreError::RevisionConflict | StoreError::Unavailable) => {
             if completed {
                 Ok(result)
@@ -526,7 +537,9 @@ impl AcceptResult {
         if let Some(accepted) = self.reset_accepted {
             *publication.accepted = accepted;
         }
+        let mut changes = Vec::new();
         if let Some(saved) = self.saved {
+            changes = saved.packets;
             let row = saved.character;
             let view =
                 crate::selection_session::RequestedRoster::from_physical(&saved.snapshot, &row)
@@ -544,6 +557,9 @@ impl AcceptResult {
             body: self.ack,
             compressed: false,
         })?;
+        for item in changes {
+            send(item)?;
+        }
         if self.refresh
             && let Some(row) = publication.selected.as_ref()
         {

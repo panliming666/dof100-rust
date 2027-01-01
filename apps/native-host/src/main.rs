@@ -89,6 +89,8 @@ fn local_database_config() -> Result<NativeMysqlConfig, Box<dyn Error>> {
 }
 
 fn local_initialize_database() -> Result<(), Box<dyn Error>> {
+    // Do not initialize a legacy schema when this configuration cannot start.
+    local_stage_config_for_live_startup()?;
     let config = local_database_config()
         .map_err(|_| "native database initialization: invalid local configuration")?;
     NativeMysqlStore::initialize_empty(config).map_err(|error| match error {

@@ -1370,7 +1370,7 @@ impl NativeMysqlStore {
                     actor: &actor,
                 },
             )?;
-            if story3147 && plan.admitted {
+            if story3147 && plan.admitted && !plan.runtime.campaign86 {
                 let observation = observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3147_entry::candidate_matches(
                     &observation,
@@ -1388,7 +1388,7 @@ impl NativeMysqlStore {
                     observation,
                 });
             }
-            if story3148 && plan.admitted {
+            if story3148 && plan.admitted && !plan.runtime.campaign86 {
                 let observation = fourth_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3148_entry::candidate_matches(
                     &observation,
@@ -1406,7 +1406,7 @@ impl NativeMysqlStore {
                     observation,
                 });
             }
-            if story3149 && plan.admitted {
+            if story3149 && plan.admitted && !plan.runtime.campaign86 {
                 let observation = fifth_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3149_entry::candidate_matches(
                     &observation,
@@ -1438,7 +1438,7 @@ impl NativeMysqlStore {
                 }
                 first3151_draft = Some((snapshot.clone(), plan.character.clone()));
             }
-            if story3150 && plan.admitted {
+            if story3150 && plan.admitted && !plan.runtime.campaign86 {
                 let observation = first3150_observation.ok_or(StoreError::InvalidRecord)?;
                 if !crate::story3150_entry::candidate_matches(
                     &observation,
@@ -1905,9 +1905,9 @@ impl NativeMysqlStore {
     ) -> Result<(PreparedSessionCommand, crate::room_loading::RoomRuntime), StoreError> {
         let mut next = runtime.clone();
         let prepared = self.prepare_session_command(expected, |snapshot, row| {
-            let story3147 = runtime.siroco_chain_quest == 3147;
-            let story3148 = runtime.siroco_chain_quest == 3148;
-            let story3149 = runtime.siroco_chain_quest == 3149;
+            let story3147 = runtime.legacy_story(3147);
+            let story3148 = runtime.legacy_story(3148);
+            let story3149 = runtime.legacy_story(3149);
             let story3150 = crate::story3150_entry::first_slice_active(runtime);
             let story3151 = crate::story3151_entry::first_slice_active(runtime);
             if (story3151
@@ -2051,19 +2051,19 @@ impl NativeMysqlStore {
                     }],
                 ));
             }
-            if runtime.siroco_chain_quest == 3147 {
+            if runtime.legacy_story(3147) {
                 let plan =
                     crate::story3147_movement::plan_move(snapshot, row, body, runtime, true)?;
                 next = plan.runtime;
                 return Ok((snapshot.globals.clone(), plan.character, plan.packets));
             }
-            if runtime.siroco_chain_quest == 3148 {
+            if runtime.legacy_story(3148) {
                 let plan =
                     crate::story3148_movement::plan_move(snapshot, row, body, runtime, true)?;
                 next = plan.runtime;
                 return Ok((snapshot.globals.clone(), plan.character, plan.packets));
             }
-            if runtime.siroco_chain_quest == 3149 {
+            if runtime.legacy_story(3149) {
                 let plan =
                     crate::story3149_movement::plan_move(snapshot, row, body, runtime, true)?;
                 next = plan.runtime;

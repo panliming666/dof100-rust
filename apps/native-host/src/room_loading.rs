@@ -182,6 +182,15 @@ pub struct RoomRuntime {
     pub material_run_paid: bool,
     pub pet_fatigue_paid: i32,
 }
+
+impl RoomRuntime {
+    // PVF routes reuse the early quest numbers, but never carry the
+    // specialized career's visit proofs, combat ledger or settlement tokens.
+    pub(crate) fn legacy_story(&self, quest: u32) -> bool {
+        !self.campaign86 && self.siroco_chain_quest == quest
+    }
+}
+
 impl From<&TutorialRuntime> for RoomRuntime {
     fn from(source: &TutorialRuntime) -> Self {
         Self {

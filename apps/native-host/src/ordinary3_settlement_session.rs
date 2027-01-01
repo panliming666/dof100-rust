@@ -179,6 +179,17 @@ where
     }
     result
 }
+// A commit with an unknown result must never be replayed. The pet ledger
+// has a separate commit and cannot be retried as part of the EXP transaction.
+fn retryable_story_save(campaign: bool, pet_resolved: bool, error: StoreError) -> bool {
+    campaign
+        && !pet_resolved
+        && matches!(
+            error,
+            StoreError::RevisionConflict | StoreError::Unavailable
+        )
+}
+
 fn core46<P, C, R>(
     store: &NativeMysqlStore,
     result: &mut OrdinarySessionResult,
@@ -267,7 +278,9 @@ where
             result.caught.push(delivery);
         }
     }
-    result.state.runtime.settlement_published = true;
+    // Story N31 is only a terminal signal. Publish the result after the
+    // experience transaction succeeds, keeping the frozen round on retry.
+    result.state.runtime.settlement_published = !base.campaign86;
     // Original RecordSettlementProgress is its own source CAS before normal
     // character EXP and card publication. A null source save is observed once;
     // it never creates a second attempt from a repeated completed clear.
@@ -373,9 +386,21 @@ where
             StoreError::InvalidRecord,
         )
     })?;
-    let saved = store
-        .save_ordinary3_experience(&old_snapshot, candidate, globals, pending.requires_save)
-        .map_err(|error| fault(OrdinaryStage::SettlementExperienceSave, error))?;
+    let saved = match store.save_ordinary3_experience(
+        &old_snapshot,
+        candidate,
+        globals,
+        pending.requires_save,
+    ) {
+        Ok(saved) => saved,
+        Err(error) if retryable_story_save(base.campaign86, pet_resolved.is_some(), error) => {
+            result
+                .caught
+                .push(fault(OrdinaryStage::SettlementExperienceSave, error));
+            return Ok(());
+        }
+        Err(error) => return Err(fault(OrdinaryStage::SettlementExperienceSave, error)),
+    };
     let complete = if let Some(token) = &pet_resolved {
         crate::ordinary3_settlement::plan46_after_pet(
             &old_snapshot,
@@ -454,4 +479,28 @@ where
     .map_err(|error| fault(OrdinaryStage::CardUi, error))?;
     result.state.runtime.cards = plan.cards;
     publish(result, OrdinaryStage::CardUi, plan.packets, publisher)
+}
+
+#[cfg(test)]
+mod campaign86_save_tests {
+    use super::*;
+
+    #[test]
+    fn retry_only_known_uncommitted_single_stage_saves() {
+        for error in [StoreError::RevisionConflict, StoreError::Unavailable] {
+            assert!(retryable_story_save(true, false, error));
+            assert!(!retryable_story_save(false, false, error));
+            assert!(!retryable_story_save(true, true, error));
+        }
+        assert!(!retryable_story_save(
+            true,
+            false,
+            StoreError::CommitOutcomeUnknown
+        ));
+        assert!(!retryable_story_save(
+            true,
+            false,
+            StoreError::InvalidRecord
+        ));
+    }
 }

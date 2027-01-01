@@ -457,7 +457,18 @@ impl<'a> NativeQuestProgressView<'a> {
             .try_fold(0i64, |sum, r| sum.checked_add(r.2).ok_or_else(invalid))
     }
     fn wisdom(&self, id: u32) -> bool {
-        self.catalog.wisdom.contains(&id) && flag(&self.state, "wisdom_map_ready", id)
+        // 3054 is a map-only child, absent from the standalone wisdom list.
+        let starter_map = id == 3054
+            && self.row.job != 9
+            && self.accepted.contains(&3146)
+            && self.accepted.contains(&3054)
+            && self.done.contains(&3157)
+            && crate::campaign86::configured()
+                .ok()
+                .flatten()
+                .is_some_and(|book| book.auto_step(3146, 3054));
+        (self.catalog.wisdom.contains(&id) || starter_map)
+            && flag(&self.state, "wisdom_map_ready", id)
     }
     fn faction_can_progress(&self, id: u32) -> bool {
         !(3870..=3874).contains(&id)
