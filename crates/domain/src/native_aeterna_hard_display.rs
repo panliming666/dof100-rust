@@ -28,7 +28,9 @@ pub fn observed_hard_display_until(
         _ => return Err(HardDisplayError::UnknownGroup),
     };
     let now = observed_unix_seconds.ok_or(HardDisplayError::UnknownObservation)?;
-    if now < 0 {
+    // HardNotice obtains seconds from DateTimeOffset.UtcNow. Values
+    // after 9999-12-31T23:59:59Z cannot be source observations.
+    if !(0..=253_402_300_799).contains(&now) {
         return Err(HardDisplayError::InvalidObservation);
     }
     let offset = i128::from(minute) * 60;
@@ -83,8 +85,14 @@ mod tests {
             observed_hard_display_until(101, Some(-1)),
             Err(HardDisplayError::InvalidObservation)
         );
-        for time in [i64::from(i32::MAX), i64::MAX] {
+        for time in [i64::from(i32::MAX), 253_402_300_799] {
             assert_eq!(observed_hard_display_until(101, Some(time)), Ok(i32::MAX));
+        }
+        for time in [253_402_300_800, i64::MAX] {
+            assert_eq!(
+                observed_hard_display_until(101, Some(time)),
+                Err(HardDisplayError::InvalidObservation)
+            );
         }
     }
 }

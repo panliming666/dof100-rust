@@ -23,7 +23,12 @@ pub fn observed_gathering_counts(
     entry_day: i32,
     observed_distinct_daily_counts: &BTreeMap<i32, usize>,
 ) -> Option<GatheringResultCounts> {
-    if entry_day <= 0 || observed_distinct_daily_counts.keys().any(|&day| day <= 0) {
+    let valid_day = |day| (1..=3_652_058).contains(&day);
+    if !valid_day(entry_day)
+        || observed_distinct_daily_counts
+            .keys()
+            .any(|&day| !valid_day(day))
+    {
         return None;
     }
     let entry_week = tournament_week(entry_day);
@@ -82,6 +87,24 @@ mod tests {
                 entry_week_count: 3,
             })
         );
+    }
+
+    #[test]
+    fn original_dateonly_upper_bound_is_not_an_observed_service_day() {
+        let empty = BTreeMap::new();
+        assert_eq!(
+            observed_gathering_counts(3_652_058, &empty),
+            Some(GatheringResultCounts {
+                entry_day_count: 0,
+                entry_week_count: 0,
+            })
+        );
+        assert_eq!(observed_gathering_counts(3_652_059, &empty), None);
+        assert_eq!(
+            observed_gathering_counts(3_652_058, &BTreeMap::from([(3_652_059, 1)])),
+            None
+        );
+        assert_eq!(observed_gathering_counts(i32::MAX, &empty), None);
     }
 
     #[test]
