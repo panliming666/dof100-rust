@@ -38,13 +38,13 @@ jobs:
           cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry::tests::' 2>&1 | tee /tmp/reader-6.log
           grep -F '2 passed; 0 failed;' /tmp/reader-6.log
           echo 'READER_PASS_6_2'
-          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry_dispatch::tests::' 2>&1 | tee /tmp/reader-7.log
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry::dispatch::tests::' 2>&1 | tee /tmp/reader-7.log
           grep -F '2 passed; 0 failed;' /tmp/reader-7.log
           echo 'READER_PASS_7_2'
-          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry_decoration::tests::' 2>&1 | tee /tmp/reader-8.log
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry::decoration::tests::' 2>&1 | tee /tmp/reader-8.log
           grep -F '3 passed; 0 failed;' /tmp/reader-8.log
           echo 'READER_PASS_8_3'
-          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_manual_recall_model::tests::' 2>&1 | tee /tmp/reader-9.log
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pixel_entry::manual_recall::tests::' 2>&1 | tee /tmp/reader-9.log
           grep -F '3 passed; 0 failed;' /tmp/reader-9.log
           echo 'READER_PASS_9_3'
           echo 'READER_ALL_PASS_16'
