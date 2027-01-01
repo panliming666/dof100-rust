@@ -60,6 +60,7 @@ def prepare(root, name, bind, port):
     with open("remote100.json", "x") as f:
         json.dump(data, f, indent=2)
     with open(".env", "x") as f:
+        f.write(f"COMPOSE_PROJECT_NAME=rust86-preview-{secrets.token_hex(6)}\n")
         f.write(f"RUST86_IP={address}\nRUST86_PORT={port}\nRUST86_REGISTRATION=0\n")
     print("Prepared dedicated database passwords, TLS identity, .env and remote100.json")
     print("Registration disabled. No services started.")

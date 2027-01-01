@@ -6259,6 +6259,7 @@ fn connection(
                     if writer.retired() {
                         break;
                     }
+                    services.party_sessions.start_room(session)?;
                     if local_anton && session.anton86.is_some() {
                         anton86::poll(
                             &mut writer,
@@ -12117,6 +12118,14 @@ fn connection(
                         session.adopt_roster_snapshot(&prepared.snapshot);
                     }
                     for packet in prepared.packets {
+                        if packet.class == 0
+                            && packet.opcode == 30
+                            && session.ordinary_run.is_some()
+                            && ordinary_card_scope(session)
+                        {
+                            services.party_sessions.loaded(session, packet)?;
+                            continue;
+                        }
                         observe_full_rest_profile(&mut session, services, &packet)?;
                         writer.write_packet(
                             MessageKey {

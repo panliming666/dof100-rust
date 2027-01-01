@@ -228,7 +228,10 @@ async fn setup(s: &mut Stream, ip: IpAddr, w: &Arc<World>) -> io::Result<Option<
             .try_acquire_owned()
             .map_err(|_| invalid())?;
         let l = lease.clone();
-        let socket = tokio::task::spawn_blocking(move || l.player.open()).await??;
+        let Ok(socket) = tokio::task::spawn_blocking(move || l.player.open()).await? else {
+            reply(s, result(false, "频道已满或暂时不可用")).await?;
+            return Ok(None);
+        };
         socket.set_nonblocking(true)?;
         (Some(TcpStream::from_std(socket)?), Some(slot))
     } else {

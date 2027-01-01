@@ -8,10 +8,13 @@ pub(super) struct Sessions(Mutex<BTreeMap<u32, Registered>>);
 struct Registered {
     state: Weak<Mutex<Session>>,
     scene: Option<Scene>,
+    run: Option<Weak<Run>>,
+    ready: Option<(Arc<PeerEndpoint>, crate::town_entry::EntryPacket)>,
 }
 #[derive(PartialEq, Eq)]
 enum Scene {
     Town(u32, u32),
+    Loading,
     Battle(u32, u32),
 }
 pub(super) struct Registration<'a>(&'a Sessions, u32);
@@ -31,20 +34,85 @@ impl Sessions {
     pub(super) fn observe(&self, session: &Session) -> io::Result<()> {
         let rt = &session.room_runtime;
         if let Some(row) = lock(&self.0)?.get_mut(&session.peer) {
+            row.run = session
+                .ordinary_run
+                .as_ref()
+                .filter(|_| matches!(rt.phase.as_str(), "Dungeon" | "DungeonSelect"))
+                .map(Arc::downgrade);
             row.scene = match rt.phase.as_str() {
+                "DungeonSelect" => Some(Scene::Loading),
+                "Dungeon" if rt.pending_room.is_some() => Some(Scene::Loading),
                 "Town" if session.selected.is_some() => Some(Scene::Town(rt.town, rt.area)),
-                "Dungeon" | "DungeonSelect" if rt.map_id != 0 && session.ordinary_run.is_some() => {
+                "Dungeon" if rt.map_id != 0 && session.ordinary_run.is_some() => {
                     Some(Scene::Battle(rt.dungeon_id, rt.map_id))
                 }
                 _ => None,
             };
+            if !matches!(row.scene, Some(Scene::Battle(..))) {
+                row.ready = None;
+            }
+        }
+        Ok(())
+    }
+
+    // C37 acknowledges each load individually. Hold the original N30 until
+    // every connected participant in this paid room can consume a kill.
+    pub(super) fn loaded(
+        &self,
+        session: &Session,
+        packet: crate::town_entry::EntryPacket,
+    ) -> io::Result<()> {
+        self.observe(session)?;
+        if let Some(row) = lock(&self.0)?.get_mut(&session.peer) {
+            row.ready = Some((session.endpoint.clone(), packet));
+        }
+        self.start_room(session)
+    }
+    pub(super) fn start_room(&self, session: &Session) -> io::Result<()> {
+        let Some(run) = session.ordinary_run.as_ref() else {
+            return Ok(());
+        };
+        let group = Arc::downgrade(run);
+        let mut map = lock(&self.0)?;
+        let same = |r: &Registered| r.run.as_ref().is_some_and(|v| v.ptr_eq(&group));
+        if !map
+            .get(&session.peer)
+            .is_some_and(|p| p.ready.is_some() && same(p))
+        {
+            return Ok(());
+        }
+        let scene = Some(Scene::Battle(run.dungeon, session.room_runtime.map_id));
+        if map.values().any(|r| same(r) && r.scene != scene) {
+            return Ok(());
+        }
+        let sends = map
+            .values_mut()
+            .filter(|r| same(r))
+            .filter_map(|r| r.ready.take())
+            .collect::<Vec<_>>();
+        drop(map);
+        for (endpoint, p) in sends {
+            if endpoint
+                .writer
+                .write_packet(
+                    MessageKey {
+                        class: p.class,
+                        opcode: p.opcode,
+                    },
+                    &p.body,
+                    p.compressed,
+                )
+                .is_err()
+            {
+                endpoint.retire();
+            }
         }
         Ok(())
     }
     pub(super) fn together(&self, left: u32, right: u32) -> bool {
         let Ok(map) = self.0.lock() else { return false };
         let scene = |p| map.get(&p).and_then(|r| r.scene.as_ref());
-        scene(left).is_some_and(|a| Some(a) == scene(right))
+        scene(left).is_some_and(|a| !matches!(a, Scene::Loading) && Some(a) == scene(right))
     }
     pub(super) fn register(&self, peer: u32, s: &Shared) -> io::Result<Registration<'_>> {
         lock(&self.0)?.insert(
@@ -52,6 +120,8 @@ impl Sessions {
             Registered {
                 state: Arc::downgrade(s),
                 scene: None,
+                ready: None,
+                run: None,
             },
         );
         Ok(Registration(self, peer))

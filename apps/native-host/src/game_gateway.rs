@@ -106,6 +106,13 @@ impl VerifiedPlayer {
         self.sender
             .try_send((game, self.account.clone()))
             .map_err(|_| io::Error::other("game unavailable"))?;
+        // The listener may reject the connection after queueing (e.g. full).
+        // Require an actual native welcome, leaving all its bytes for the client.
+        source.set_read_timeout(Some(Duration::from_secs(5)))?;
+        if source.peek(&mut [0u8; 1])? == 0 {
+            return Err(io::Error::other("game admission rejected"));
+        }
+        source.set_read_timeout(None)?;
         Ok(source)
     }
 }
