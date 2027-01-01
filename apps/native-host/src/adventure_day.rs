@@ -152,6 +152,37 @@ pub fn arad_globals(
         snapshot.globals.clone()
     })
 }
+/// Read-only C1395 for a selected growth character after a challenge or
+/// roster change. Never consume pending rewards, replace the live cache,
+/// draw a new expedition or persist a projected challenge account on read.
+pub(crate) fn growth_owner_overview(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    now: i64,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    if row.account_id != snapshot.account.id
+        || !snapshot
+            .characters
+            .iter()
+            .any(|r| r.id == row.id && r.account_id == row.account_id)
+    {
+        return Err(StoreError::InvalidRecord);
+    }
+    let data = normalized_account(account(snapshot), now)?;
+    let mut packets = arad_packets(snapshot, now)?;
+    packets.push(packet(
+        1763,
+        ChallengeCatalog::pinned()?.notification1763(&data, false)?,
+    ));
+    packets.push(EntryPacket {
+        class: 1,
+        opcode: 1395,
+        body: NativeAdventureProfile::from_snapshot(snapshot, now)?.info_body(row.id, true)?,
+        compressed: false,
+    });
+    Ok(packets)
+}
+
 fn arad_packets(
     snapshot: &NativeAccountSnapshot,
     now: i64,

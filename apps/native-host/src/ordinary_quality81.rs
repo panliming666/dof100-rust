@@ -187,7 +187,7 @@ fn plan(
     if crate::selection_switch::commit_projection(snapshot, row, &candidate, now)? != candidate {
         return Ok(None);
     }
-    receipt(candidate, &state, r, GEAR, 0)
+    receipt(candidate, &state, r, GEAR, TOOL, 0)
 }
 
 fn receipt(
@@ -195,6 +195,7 @@ fn receipt(
     state: &Value,
     r: Request,
     gear: u32,
+    tool: u32,
     remaining: u32,
 ) -> Result<Option<Plan>, StoreError> {
     let mut ack = vec![1];
@@ -217,7 +218,7 @@ fn receipt(
             crate::ordinary3_pickup::item_update(
                 state,
                 i32::from(r.material),
-                i64::from(if remaining == 0 { u32::MAX } else { TOOL }),
+                i64::from(if remaining == 0 { u32::MAX } else { tool }),
                 i64::from(remaining),
                 0,
             )?,
@@ -232,9 +233,44 @@ fn receipt(
     }))
 }
 
-// CharStore.Adjustments.cs / equipment-adjustments.json, tool 15: any
-// job, level >= 1, no rarity restriction. Resolve both slots from the
-// authoritative physical inventory. Only the selected stack is charged.
+// Match C# EquipmentAdjustments and growth [fixed probability kaleido].
+// Starter weapons have new IDs. The starter catalog also covers all 30-day
+// armor and accessory choices. Only this rental family allows live GrowthUntil.
+fn stage_quality_target(item: i64, tool: u32) -> Result<bool, StoreError> {
+    let starter = crate::starter86::wear_rule(item, None);
+    let level = if starter.is_some_and(|rule| matches!(rule.internal,11..=16|18..=23)) {
+        85
+    } else if let Some([11..=16 | 18..=23, level, 9, 64, _]) =
+        crate::skill_switch_projection::SkillSwitchCatalog::pinned()?.known_equipment_rule(item)
+    {
+        level
+    } else {
+        return Ok(false);
+    };
+    Ok(match tool {
+        TOOL | 897 => true,
+        490711025 | 490025786 | 490710318 => {
+            (1..=100).contains(&level)
+                && !crate::game::item_categories::custody_contains("myth", item as u32)
+        }
+        490025682 => (1..=100).contains(&level),
+        _ => false,
+    })
+}
+fn stage_quality(tool: u32, random: &mut impl LootRandom) -> Result<u32, StoreError> {
+    match tool {
+        TOOL | 897 => quality(random),
+        490711025 | 490025786 | 490710318 => {
+            let value = random.draw(DrawKind::NextRange, 80, 100)?;
+            if !(80..=99).contains(&value) {
+                return Err(invalid());
+            }
+            Ok(999_999_893 + value as u32)
+        }
+        490025682 => Ok(999_999_998),
+        _ => Err(invalid()),
+    }
+}
 fn story_plan(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -267,20 +303,14 @@ fn story_plan(
     let Some(&(_, item, _)) = items.iter().find(|t| t.0 == target && t.2 == 1) else {
         return Ok(None);
     };
-    let Some((index, &(_, _, count))) = items
-        .iter()
-        .enumerate()
-        .find(|(_, t)| t.0 == material && t.1 == i64::from(TOOL))
+    let Some((index, &(_, tool, count))) = items.iter().enumerate().find(|(_, t)| t.0 == material)
     else {
         return Ok(None);
     };
     let gear = u32::try_from(item).map_err(|_| invalid())?;
+    let tool = u32::try_from(tool).map_err(|_| invalid())?;
     if (r.item != 0 && r.item != gear)
-        || !matches!(
-            crate::skill_switch_projection::SkillSwitchCatalog::pinned()?
-                .known_equipment_rule(item),
-            Some([11..=16 | 18..=23, _, 9, 64, _])
-        )
+        || !stage_quality_target(item, tool)?
         || crate::period_inventory::classify(item) != 0
         || crate::main_bag_moves::durable_charm(item)
         || !state["adventure_item_expiry"][target.to_string()].is_null()
@@ -298,16 +328,17 @@ fn story_plan(
     }
     crate::selection_switch::commit_view(snapshot, row)?;
     let existing = crate::craft::NativeCraftView::read(&state)?;
-    if existing
-        .states
-        .get(&target)
-        .is_some_and(|c| c.item != item || c.growth_until != 0 || c.privilege_lease != 0)
-    {
+    if existing.states.get(&target).is_some_and(|c| {
+        c.item != item
+            || c.privilege_lease != 0
+            || c.growth_until != 0
+                && (c.growth_until <= now || crate::starter86::wear_rule(item, None).is_none())
+    }) {
         return Ok(None);
     }
     let remaining = u32::try_from(count - 1).map_err(|_| invalid())?;
     let bag = state["inventory"].as_array_mut().ok_or_else(invalid)?;
-    if bag.get(index) != Some(&json!([material, TOOL, count])) {
+    if bag.get(index) != Some(&json!([material, tool, count])) {
         return Ok(None);
     }
     if remaining == 0 {
@@ -319,23 +350,20 @@ fn story_plan(
         state["equipment_craft"] = json!({});
     }
     let key = target.to_string();
-    let value = quality(random)?;
+    let value = stage_quality(tool, random)?;
     if existing.states.contains_key(&target) {
         state["equipment_craft"][key]["Quality"] = json!(value);
     } else {
-        state["equipment_craft"][key] = serde_json::to_value(CraftState {
-            item,
-            quality: value,
-            ..Default::default()
-        })
-        .map_err(|_| invalid())?;
+        // No unrelated default fields. In particular, empty Myth or
+        // lease fields would turn a transferable item into a special one.
+        state["equipment_craft"][key] = json!({"Item":item, "Quality":value});
     }
     let mut candidate = row.clone();
     candidate.state_json = state.to_string();
     if crate::selection_switch::commit_projection(snapshot, row, &candidate, now)? != candidate {
         return Ok(None);
     }
-    receipt(candidate, &state, r, gear, remaining)
+    receipt(candidate, &state, r, gear, tool, remaining)
 }
 pub(crate) struct Context {
     pub(crate) current: bool,
@@ -437,6 +465,53 @@ mod tests {
             },
             characters: vec![row],
             globals: json!({"AccountFixedMaterials":{"synthetic":{"Version":1,"Revision":12,"Counts":[3,4,0,0,95,0,0,0,8,0,0,0]}}}),
+        }
+    }
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_adjust_rental_ordinary_and_silver_keep_instance() {
+        struct Silver;
+        impl LootRandom for Silver {
+            fn draw(&mut self, k: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+                assert_eq!((k.name(), min, max), ("NextRange", 80, 100));
+                Ok(99)
+            }
+        }
+        let now = 1_798_300_800;
+        for (slot, gear) in [(22, 498100004), (23, 400230082)] {
+            let k = slot.to_string();
+            let mut s = fixture(
+                json!({"inventory":[[slot,gear,1],[65,15,10026],[74,490711025,3]],
+                "equipment_craft":{(k.clone()):{"Item":gear,"Upgrade":10,"Forge":5,"NoDisassembly":true,"NoEpicExchange":true,"GrowthUntil":now+1800}},
+                "durability":{(k.clone()):23},"quest_clear_counts":{"22":23,"65":74}}),
+            );
+            let req = |material| Request {
+                item: gear,
+                target: slot,
+                material,
+            };
+            let p = story_plan(&s, &s.characters[0], req(74), now, &mut Silver)
+                .unwrap()
+                .unwrap();
+            let state = p.row.state().unwrap();
+            assert_eq!(state["equipment_craft"][&k]["Quality"], 999999992);
+            assert_eq!(state["inventory"][2], json!([74, 490711025, 2]));
+            assert_eq!(&p.packets[2].body[5..9], &490711025u32.to_le_bytes());
+            s.characters[0] = p.row;
+            let p = story_plan(&s, &s.characters[0], req(65), now, &mut Fixed(100))
+                .unwrap()
+                .unwrap();
+            let state = p.row.state().unwrap();
+            assert_eq!(state["inventory"][1], json!([65, 15, 10025]));
+            assert_eq!(state["equipment_craft"][&k]["Quality"], 999999998);
+            assert_eq!(state["equipment_craft"][&k]["GrowthUntil"], now + 1800);
+            assert_eq!(state["equipment_craft"][&k]["Forge"], 5);
+            assert_eq!(state["durability"][&k], 23);
+            assert!(
+                story_plan(&s, &s.characters[0], req(74), now + 1800, &mut NoDraw)
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
     #[test]

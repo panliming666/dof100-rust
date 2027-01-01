@@ -48,6 +48,9 @@ pub(crate) fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool
     found == 1
 }
 pub(crate) fn slot_evidence(state: &Value, key: i32) -> bool {
+    if crate::campaign86::k_profile() {
+        return crate::main_bag_moves::growth_slot_evidence(state, key);
+    }
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
             && text.bytes().all(|b| b.is_ascii_digit())
@@ -159,7 +162,9 @@ fn ordinary_cargo_tool_mixed_sort(item: i64) -> bool {
         )
 }
 fn supported(item: i64) -> bool {
-    redirect_material(item)
+    crate::main_bag_moves::growth_stack(item).is_some()
+        || crate::main_bag_moves::growth_gear(item)
+        || redirect_material(item)
         || ordinary_recovery(item)
         || ordinary_cargo_tool_sort(item)
         || matches!(item, 1065 | 3610 | 3619 | 6002 | 6004 | 10002610 | 10002617)
@@ -711,7 +716,7 @@ fn mixed_known_charm_sort_safe(
 fn gear_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, now: i64) -> bool {
     let gear = ordered
         .iter()
-        .filter(|r| crate::ordinary_armor_catalog::lookup(r.1).is_some())
+        .filter(|r| crate::main_bag_moves::ordinary_gear(r.1))
         .collect::<Vec<_>>();
     if gear.is_empty() {
         return true;
@@ -757,8 +762,7 @@ fn gear_sort_safe(state: &Value, ordered: &[ItemStack], mapping: &Mapping, now: 
             .get(from.to_string())
             .filter(|v| !v.is_null())
             && (craft["Item"].as_i64() != Some(stack.1)
-                || !craft["Fusion"].is_null()
-                || !craft["Myth"].is_null()
+                || crate::ordinary_gear_wear::unsupported_options(craft)
                 || craft
                     .get("GrowthUntil")
                     .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0)))
@@ -1222,11 +1226,16 @@ pub fn execute(
         return Ok(Some(reject()));
     }
     let snapshot = store.account_snapshot(&row.account_id)?;
-    let Some(current) = snapshot.characters.iter().find(|r| *r == row) else {
+    let physical = crate::selection_switch::source_selected_physical(&snapshot, row).ok();
+    let Some(current) = snapshot
+        .characters
+        .iter()
+        .find(|r| *r == row || (crate::campaign86::k_profile() && Some(*r) == physical.as_ref()))
+    else {
         return Ok(Some(reject()));
     };
     let prepared = match plan(&snapshot, current, order, now)? {
-        Plan::Unsupported => return Ok(None),
+        Plan::Unsupported => return Ok(crate::campaign86::k_profile().then(reject)),
         Plan::Rejected => return Ok(Some(reject())),
         Plan::NoChange => None,
         Plan::Save(candidate) => {
@@ -1238,18 +1247,17 @@ pub fn execute(
     };
     let row = prepared.as_ref().map_or(current, |r| &r.character);
     let body = personal_cargo_body(row, now)?;
-    Ok(Some(SortResult {
-        prepared,
-        packets: vec![
-            EntryPacket {
-                class: 0,
-                opcode: 13,
-                body,
-                compressed: false,
-            },
-            ack(true),
-        ],
-    }))
+    let mut packets = vec![
+        EntryPacket {
+            class: 0,
+            opcode: 13,
+            body,
+            compressed: false,
+        },
+        ack(true),
+    ];
+    packets.extend(crate::bag_protection::cargo_pins(row, now)?);
+    Ok(Some(SortResult { prepared, packets }))
 }
 
 #[cfg(test)]

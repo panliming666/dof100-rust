@@ -132,13 +132,24 @@ pub const L_PVF: &str = "433C7E0BA26AE009C8ED2CDB7F17453BE9A2D0A442478021D6DDF13
 pub const M_PVF: &str = "C7D70DC238F65C58ADC81BE84C8BC364D931EE59781ACA9664D3A823F58341D3";
 pub const N_PVF: &str = "A6C71A25C1D14866966CCF39CB26FD4F5E987991D71D130C8BA9EAFDC2666241";
 
+pub const P_PVF: &str = "7634E34F9CA9DFB4426B73463D3864458117AC566646E349D6015CF16938676D";
+
+pub fn p_profile() -> bool {
+    static P: OnceLock<bool> = OnceLock::new();
+    *P.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR").is_some()
+            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(P_PVF))
+    })
+}
+
 pub const O_PVF: &str = "EC30D8B5777DEA97227204ACB372A3D8A5A826EF71071E542ECB9DD6F3ECAF4A";
 
 pub fn o_profile() -> bool {
     static O: OnceLock<bool> = OnceLock::new();
     *O.get_or_init(|| {
-        std::env::var_os("DNF100_STORY86_DIR").is_some()
-            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(O_PVF))
+        p_profile()
+            || std::env::var_os("DNF100_STORY86_DIR").is_some()
+                && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(O_PVF))
     })
 }
 

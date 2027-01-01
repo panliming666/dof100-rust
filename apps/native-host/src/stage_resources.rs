@@ -26,8 +26,13 @@ pub(crate) fn read<T: serde::de::DeserializeOwned>(
         return Err(io::ErrorKind::InvalidInput.into());
     }
     let mut raw = Vec::new();
-    f.take(1_048_577).read_to_end(&mut raw)?;
-    if raw.len() > 1_048_576 || format!("{:x}", Sha256::digest(&raw)) != hash {
+    let limit = if file == "collection95.json" && crate::campaign86::p_profile() {
+        8_388_608
+    } else {
+        1_048_576
+    };
+    f.take(limit as u64 + 1).read_to_end(&mut raw)?;
+    if raw.len() > limit || format!("{:x}", Sha256::digest(&raw)) != hash {
         return Err(io::Error::new(io::ErrorKind::InvalidData, file));
     }
     serde_json::from_slice(&raw).map_err(io::Error::other)

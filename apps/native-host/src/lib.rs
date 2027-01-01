@@ -247,6 +247,7 @@ mod rune_moves;
 mod second_notice;
 pub mod selection_accepted;
 pub mod selection_allowance;
+mod selection_emblems;
 pub mod selection_fragments;
 pub mod selection_gift;
 pub mod selection_packets;

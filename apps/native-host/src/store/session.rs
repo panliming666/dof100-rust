@@ -1950,7 +1950,14 @@ impl NativeMysqlStore {
                 privilege_enabled: false,
                 privilege_until: 0,
             };
-            let mut plan = crate::room_loading::plan_loading(Some(row), runtime, &context)?;
+            // C1421 persists even an empty switch preset. Use the same live
+            // references as town entry for all rooms, including repeat C37.
+            let mut plan = crate::room_loading::plan_loading_with_switch(
+                Some(row),
+                runtime,
+                &context,
+                premium.active(22, now),
+            )?;
             let mut character = row.clone();
             if plan.accepted {
                 if runtime.campaign86 {

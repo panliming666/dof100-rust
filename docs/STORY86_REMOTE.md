@@ -11,6 +11,28 @@
 - I 版一觉和二觉分别在 50 级和 75 级各交 100 个无色小晶块，免觉醒试炼。持有对应的新手完成券也可以直接用券，保留无色。请配套使用 `index/story86-cubes.json`。
 - 阶段为 86，启动时会拒绝其他阶段配置。85 级且完成任务 3779 后可接 12829，交付 100 个无色小晶块。86 级前往舰队区域 19/1 找海岚（NPC 330），每个魔刹石 1000 金币，50 个兑换一张门票。单人开战才扣票。同一服务进程内的断线恢复窗口为 300 秒。
 
+## P 版成长服联调候选
+
+基于 Rust dev `ba81dfcd46`，对照 FreshRoot `c1a8d2be` 与 Serve100 `43baa6e7`。保持成长服实例独立。原有实例仍须使用各自版本的资源和配置。
+
+### 成套准备
+
+1. 用 `tools/build_items_p.py --forge <AradForge> --pvf <O版原件> --output <P版新文件>` 生成客户端。输出需与原件同目录。P 版 SHA-256 为 `7634E34F9CA9DFB4426B73463D3864458117AC566646E349D6015CF16938676D`。客户端补充包还包含 11 个独立 NPK，按清单逐一校验后放进 ImagePacks2。禁止覆盖同名异版文件。
+2. 用 `tools/build_growth_custody.py <FreshRoot目录> <custody.json>` 导出仓库规则，再用 `tools/build_collection95.py --forge <AradForge> --pvf <P版> --custody <custody.json> --output <新目录/collection95.json>` 构建 62,526 项索引。摘要为 `db8159a57301691c109e0a3230fff0c0e1515a6c1f67338ee4b1c653f06a5798`。其余 7 份索引沿用 O 版。二进制、媒体与完整私有索引均在仓库外保存。
+3. 试用服准备命令指定 `--p`。回退时同时恢复程序、8 个索引、环境配置、登录器版本和客户端。先备份试用服数据库并确认角色离线。
+
+### 核对依据及范围
+
+- 对照 EquipmentAdjustments、账号金库策略、普通药剂目录及 Gitee 背包流转，修复普通与耀银调整箱、个人仓库位置锁及整理、账号金库存取、消耗品双向拖动和错栏徽章。保留受保护、过期、未知格位和绑定检查。代币券 2681762 依据 GiftOrdinaryAcquisitionTests 存放材料栏，不重复入账。
+- 对照 GiftCatalog、AvatarOptionRules、LocalGiftBoxes、LocalPvfCashPackageCatalog 和 LocalCashAvatarCatalog，按实际礼盒校准商品名称与 251 条职业字段，保留编号、价格、活动门槛及抽取权重。购买前校验职业及固定或随机装扮选项。1501320 至 1501323 的部分属性无对应选项，1502204 缺普通发放规则，拒购并保留余额。1504253 保留活动限制。未知商品返回失败及余额。
+- 对照 LegacyJars、LocalPvfLotteryCatalog、LocalTeleportPackets 和 LocalTeleportRules，核验七彩迷雾袖珍罐的 49 项结果及瞬移药剂的目的地、资格、扣除和冷却。冒险团按本人当前数据响应。
+- 对照 LocalPartyCreatePackets 和 C# 攻坚创建、普通副本目录，兼容组队预设，保留安徒恩类型 8，招募期间开放海岚材料商店。普通与深渊读图沿用保存的换装状态。补入 6 个天空之城常驻副本、10 个安徒恩普通副本和 11 处地图标题。
+- 原生攻坚窗口与商品表成套恢复到 J 版，独立 257、258 商店保留。窗口恢复原有超时空漩涡和普雷标签。尚未实机确认客户端闪退、试穿和账号金库锁图标。9596、9607、暴走安徒恩 5096 和旧版专属毕业奖励仍缺完整依据。
+
+### 验证
+
+Rust 1.88 常规 931 通过、220 跳过，另选取含私有索引的 109 项回归全部通过，两组有重叠。Windows 与 Linux 严格 Clippy 通过。Linux 发布版在本机隔离 MySQL 和双账号连接下验证购买、拒购后继续操作、开盒、瞬移、冷却、仓库与邮件流程。两次独立生成的 PVF 摘要一致，601 处修改全部回读。配套媒体检查 62,669 个不同图标帧。以上结果不覆盖客户端交互与渲染。
+
 ## O 版仓库、耐久与商店
 
 基于 dev `84223801c5`。新建环境使用 `--o` 和 `Script.rust86-O.pvf`，SHA256 为 `EC30D8B5777DEA97227204ACB372A3D8A5A826EF71071E542ECB9DD6F3ECAF4A`。用 `tools/build_items_o.py --forge <AradForge> --pvf <N包> --output <同目录新文件>` 生成。随后用 `tools/build_collection95.py --forge <AradForge> --pvf <O包> --output <新索引>` 重建 `collection95.json`，摘要应为 `32c6fafee3deee47f68a0b1c0b6cad8e94e865cbeec4d85067f331fbf6d88b85`，其他七份索引沿用 N 版。升级与回退需同步切换程序、索引、PVF 和区服配置。

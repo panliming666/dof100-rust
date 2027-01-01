@@ -1639,6 +1639,9 @@ mod sky_castle_base_pickup_content_tests {
             8
         );
         assert!(data.power_objects.is_empty() && data.power_reward.is_none());
-        assert!(!crate::ordinary_catalog::native_ordinary(10));
+        assert_eq!(
+            crate::ordinary_catalog::native_ordinary(10),
+            crate::campaign86::k_profile()
+        );
     }
 }

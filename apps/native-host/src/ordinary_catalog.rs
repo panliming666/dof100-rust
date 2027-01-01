@@ -45,8 +45,104 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 15;
+pub const ADDITIONAL_COUNT: usize = 31;
+pub(crate) const SKY_SOURCE_COMMIT: &str = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
+pub(crate) fn sky_castle(dungeon: u32) -> bool {
+    matches!(dungeon, 10 | 12..=15 | 17)
+}
+/// Gate 28 uses ordinary monster placements. It is independent of team raid state.
+pub(crate) fn anton_hunt(dungeon: u32) -> bool {
+    matches!(dungeon, 9595 | 9597 | 9599..=9606)
+}
+pub(crate) fn hunt_layout(
+    dungeon: u32,
+) -> Option<&'static dof100_domain::native_ordinary_hunt_route_metadata::LayoutMetadata> {
+    if !anton_hunt(dungeon) || !crate::campaign86::k_profile() {
+        return None;
+    }
+    dof100_domain::native_ordinary_hunt_route_metadata::layout(dungeon, 0)
+}
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
+    AdditionalBase {
+        dungeon: 9595,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9595-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9597,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9597-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9599,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9599-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9600,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9600-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9601,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9601-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9602,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9602-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9603,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9603-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9604,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9604-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9605,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9605-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9606,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9606-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 10,
+        monster_level: 20,
+        metadata: include_bytes!("../resources/native-entry/ordinary10-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 12,
+        monster_level: 21,
+        metadata: include_bytes!("../resources/native-entry/ordinary12-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 13,
+        monster_level: 22,
+        metadata: include_bytes!("../resources/native-entry/ordinary13-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 14,
+        monster_level: 23,
+        metadata: include_bytes!("../resources/native-entry/ordinary14-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 15,
+        monster_level: 25,
+        metadata: include_bytes!("../resources/native-entry/ordinary15-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 17,
+        monster_level: 24,
+        metadata: include_bytes!("../resources/native-entry/ordinary17-source-catalog.json"),
+    },
     AdditionalBase {
         dungeon: 5,
         monster_level: 6,
@@ -124,6 +220,9 @@ const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     },
 ];
 pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
+    if (sky_castle(dungeon) || anton_hunt(dungeon)) && !crate::campaign86::k_profile() {
+        return None;
+    }
     ADDITIONAL
         .iter()
         .enumerate()
@@ -198,9 +297,13 @@ pub(crate) fn district(dungeon: u32) -> Option<OrdinaryDistrict> {
 pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
     matches!((town, area), (38, 2) | (14, 2) | (22, 2))
         || ((town, area) == (54, 4) && crate::campaign86::j_profile())
+        || (matches!((town, area), (40, 7) | (20, 2)) && crate::campaign86::k_profile())
 }
 
 pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {
+    if let Some(layout) = hunt_layout(dungeon) {
+        return Ok(layout.rooms.iter().any(|room| room.map == map));
+    }
     if dungeon == 3 {
         return Ok((58548..=58553).contains(&map));
     }
@@ -216,6 +319,9 @@ pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {
         .is_some_and(|rooms| rooms.iter().any(|room| room["Id"] == map)))
 }
 pub fn base_boss(dungeon: u32, map: u32) -> Result<bool, StoreError> {
+    if let Some(layout) = hunt_layout(dungeon) {
+        return Ok(layout.boss_map == map);
+    }
     if dungeon == 3 {
         return Ok(map == 58553);
     }

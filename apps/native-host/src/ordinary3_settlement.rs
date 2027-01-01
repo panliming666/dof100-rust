@@ -1197,6 +1197,9 @@ mod sky_castle_base_clear_content_tests {
             }
         }
         assert_eq!(vectors, 505);
-        assert!(!crate::ordinary_catalog::native_ordinary(10));
+        assert_eq!(
+            crate::ordinary_catalog::native_ordinary(10),
+            crate::campaign86::k_profile()
+        );
     }
 }

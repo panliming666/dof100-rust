@@ -659,7 +659,7 @@ pub(super) fn dispatch(
         else {
             return deny(w, op);
         };
-        team.luke = luke;
+        team.bind_lobby(luke, kind);
         if team.assign(id, 1, 0).is_none() {
             return deny(w, op);
         }

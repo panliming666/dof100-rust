@@ -19,6 +19,7 @@ const STONES_PER_TICKET: i64 = 50;
 pub(super) fn routed(body: &[u8]) -> bool {
     (body.get(8..12) == Some(SHOP.to_le_bytes().as_slice())
         || crate::campaign86::k_profile()
+            && !crate::campaign86::p_profile()
             && body.get(8..12) == Some(K_RAID_SHOP.to_le_bytes().as_slice()))
         && matches!(
             u32::from_le_bytes(body[..4].try_into().unwrap()),
@@ -111,6 +112,17 @@ fn order(
     Ok((next, slot, total))
 }
 
+fn shop_available(t: &Trial, lobby: (u32, u32)) -> bool {
+    !t.raid.is_luke()
+        && !t.paid
+        && t.map.is_none()
+        && t.raid.state() == AntonState::Recruiting
+        && matches!(
+            (lobby, t.team.is_some()),
+            ((19, 1), false) | ((19, 2), true)
+        )
+}
+
 pub(super) fn purchase(
     w: &mut SharedWriter,
     s: &mut Session,
@@ -119,11 +131,9 @@ pub(super) fn purchase(
     now: i64,
 ) -> io::Result<bool> {
     let plan = || -> Result<buy::Outcome, StoreError> {
-        if s.anton86
-            .as_ref()
-            .is_none_or(|t| t.raid.is_luke() || t.team.is_some())
-            || (s.room_runtime.town, s.room_runtime.area) != (19, 1)
-        {
+        let t = s.anton86.as_ref().ok_or(StoreError::InvalidRecord)?;
+        let lobby = (s.room_runtime.town, s.room_runtime.area);
+        if !shop_available(t, lobby) {
             return Err(StoreError::InvalidRecord);
         }
         let (item, count) = parse(body).ok_or(StoreError::InvalidRecord)?;
@@ -188,6 +198,20 @@ mod tests {
     }
 
     #[test]
+    fn starter86_hiram_remains_available_during_recruitment_only() {
+        let mut t = Trial::lobby(1, false);
+        assert!(shop_available(&t, (19, 1)));
+        assert!(!shop_available(&t, (19, 2)));
+        assert!(!shop_available(&Trial::lobby(1, true), (19, 1)));
+        let member = wire::Member::new(1, "测试", 0, 1).unwrap();
+        t.team = Some(wire::Raid::new(GROUP, LINE, b"team".to_vec(), 7, member).unwrap());
+        assert!(shop_available(&t, (19, 2)));
+        assert!(!shop_available(&t, (19, 1)));
+        assert!(!shop_available(&t, (32, 4)));
+        t.paid = true;
+        assert!(!shop_available(&t, (19, 2)));
+    }
+    #[test]
     fn starter86_raid_shop_alias_keeps_npc_and_price_scope() {
         let mut req = [STONE, 1, K_RAID_SHOP, 0]
             .into_iter()
@@ -196,12 +220,14 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             parse(&req),
-            crate::campaign86::k_profile().then_some((STONE, 1))
+            (crate::campaign86::k_profile() && !crate::campaign86::p_profile())
+                .then_some((STONE, 1))
         );
         req[12..16].copy_from_slice(&RAID_WINDOW_NPC.to_le_bytes());
         assert_eq!(
             parse(&req),
-            crate::campaign86::k_profile().then_some((STONE, 1))
+            (crate::campaign86::k_profile() && !crate::campaign86::p_profile())
+                .then_some((STONE, 1))
         );
         req[12..16].copy_from_slice(&5u32.to_le_bytes());
         assert_eq!(parse(&req), None);

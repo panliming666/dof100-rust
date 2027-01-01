@@ -486,6 +486,7 @@ pub fn plan_stage_with_perks(
         }
         SelectionStage::Medals => {
             let next = migrate_medals(row, now)?;
+            let next = crate::selection_emblems::migrate(&next, now)?;
             let attempted = next != *row;
             (next, attempted, false)
         }
@@ -609,6 +610,7 @@ pub fn prepare_character(
         commits.push("DenseOre");
     }
     let after = migrate_medals(&row, now)?;
+    let after = crate::selection_emblems::migrate(&after, now)?;
     commit_step(snapshot, &mut row, after, now, &mut commits, "Medals")?;
     let (after, attempted) =
         crate::selection_sync::synchronize_account_quests(snapshot, &row, now)?;
