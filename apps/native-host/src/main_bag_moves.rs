@@ -265,10 +265,10 @@ fn supported(item: i64) -> bool {
 
 // Growth C19 also carries previously issued starter boxes and jar rewards.
 // The occupied slot alone is not evidence that an item is a consumable.
-fn growth_supply(stack: ItemStack, state: &Value, now: i64) -> bool {
+fn growth_supply(stack: ItemStack, state: &Value, now: i64, range: (i32, i32)) -> bool {
     let (slot, item, count) = stack;
     let key = slot.to_string();
-    if !crate::bag_protection::category_position_open(state, slot as u16, (65, 120))
+    if !crate::bag_protection::category_position_open(state, slot as u16, range)
         || [
             "unsealed",
             "durability",
@@ -290,10 +290,11 @@ fn growth_supply(stack: ItemStack, state: &Value, now: i64) -> bool {
         return expiry.is_null();
     }
     if count <= 0
+        || (range.0 == 121 && growth_stack(item).is_none() && plain_range(item) != Some(121))
         || bag_instance(item)
         || !matches!(
             crate::bag_protection::known_category(item),
-            Ok(Some((65, 120)))
+            Ok(Some(category)) if category == range
         )
         || count > growth_cap(item)
     {
@@ -313,11 +314,30 @@ fn growth_supply(stack: ItemStack, state: &Value, now: i64) -> bool {
     }
 }
 
+// These plain materials and jar stacks have no per-copy attributes.
+// Capacity follows the C# StackCapacity fallback for unbounded materials.
+pub(crate) fn growth_stack(item: i64) -> Option<(i32, i64)> {
+    if !crate::campaign86::k_profile() {
+        return None;
+    }
+    match item {
+        // Collection currency and letter follow the material limits in collection95.
+        490986800 => Some((121, 1_000_000)),
+        72683718 | 3330 | 10007367 | 10158964 | 3171 | 3326 => Some((121, i64::from(i32::MAX))),
+        crate::classic_jar::JAR => Some((65, i64::from(i32::MAX))),
+        51 => Some((65, 1)),
+        _ => Some((
+            crate::classic_jar::reward_start(item)?,
+            crate::classic_jar::stack_cap(item)?,
+        )),
+    }
+}
+
 fn growth_cap(item: i64) -> i64 {
     if crate::starter86::is_box(item) || matches!(item, 498000001..=498000008) {
         1
     } else {
-        crate::classic_jar::consumable_cap(item).unwrap_or_else(|| stack_cap(item))
+        growth_stack(item).map_or_else(|| stack_cap(item), |(_, cap)| cap)
     }
 }
 
@@ -806,7 +826,60 @@ fn plan(
     if first == second {
         return Ok(Plan::Reject(false));
     }
-    let state = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut state = crate::selection_switch::commit_view(snapshot, row)?;
+    let source = code(request.first);
+    let target = code(request.second);
+    let pin_a = crate::bag_protection::take_drag_pin(&mut state, request.source, source);
+    let pin_b = crate::bag_protection::take_drag_pin(&mut state, request.target, target);
+    let mut result = plan_positions(snapshot, row, request, phase, now, state)?;
+    if (pin_a || pin_b)
+        && let Plan::Changed {
+            character, merged, ..
+        } = &mut result
+    {
+        let mut next = character.state()?;
+        let inventory = crate::tutorial_flags::inventory(&next, now);
+        // A split keeps its source pin. Only a complete move transfers it.
+        let stacked = *merged || request.count > 0 && source == target;
+        let remainder =
+            (stacked || target == 0) && inventory.iter().any(|s| s.0 == first && s.1 == source);
+        if pin_a {
+            crate::bag_protection::put_drag_pin(
+                &mut next,
+                if remainder {
+                    request.source
+                } else {
+                    request.target
+                },
+                source,
+            );
+        }
+        if pin_b {
+            crate::bag_protection::put_drag_pin(
+                &mut next,
+                if stacked {
+                    request.target
+                } else {
+                    request.source
+                },
+                target,
+            );
+        }
+        character.state_json = next.to_string();
+    }
+    Ok(result)
+}
+
+fn plan_positions(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    request: BagRequest,
+    phase: &str,
+    now: i64,
+    state: Value,
+) -> Result<Plan, StoreError> {
+    let first = i32::from(request.source);
+    let second = i32::from(request.target);
     let mut bag = crate::tutorial_flags::inventory(&state, now);
     let a = bag
         .iter()
@@ -868,11 +941,15 @@ fn plan(
         }
     };
     if growth {
-        if phase != "Town"
+        let Some(range) = crate::bag_protection::known_category(if a.1 > 0 { a.1 } else { b.1 })?
+        else {
+            return Ok(Plan::Reject(false));
+        };
+        if !matches!(range, (65, 120) | (121, 176)) || phase != "Town"
             || !gear_positions_known(&state, &[first, second])
-            || ![a, b].into_iter().all(|s| clean_slot(s) && growth_supply(s, &state, now))
+            || ![a, b].into_iter().all(|s| clean_slot(s) && growth_supply(s, &state, now, range))
             // Without a verified stack limit only relocation is allowed.
-            || (request.count > 0 && b.1 > 0 && crate::classic_jar::consumable_cap(a.1).is_none())
+            || (request.count > 0 && b.1 > 0 && growth_stack(a.1).is_none())
         {
             return Ok(Plan::Reject(false));
         }
@@ -1180,6 +1257,12 @@ fn execute_with_authority(
                     13,
                     crate::inventory::main_bag_body(&saved.snapshot, &saved.character, now)?,
                 ));
+                crate::bag_protection::publish_drag_pins(
+                    &mut packets,
+                    row,
+                    &saved.character,
+                    &[request.source, request.target],
+                )?;
                 if merged {
                     let visible =
                         crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?;
@@ -1328,6 +1411,187 @@ mod remy_move_tests {
             target,
             second,
         }
+    }
+
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_materials_and_jar_move_and_withdraw() {
+        use crate::personal_cargo::{PersonalRequest, plan_plain_move, rows};
+        assert!(crate::campaign86::k_profile());
+        let now = 1798300000;
+        for item in [
+            490986800u32,
+            72683718,
+            3330,
+            3341,
+            10099829,
+            10158964,
+            3171,
+            3242,
+            3326,
+            490711015,
+            15,
+        ] {
+            let from = if matches!(item, 490711015 | 15) {
+                65
+            } else {
+                121
+            };
+            let to = from + 1;
+            let mut s = fixture(json!([[from, item, 200]]));
+            let Plan::Changed { character, .. } = plan(
+                &s,
+                &s.characters[0],
+                request(to, 0, from, item, 0),
+                "Town",
+                now,
+            )
+            .unwrap() else {
+                panic!("move {item}")
+            };
+            s.characters[0] = character;
+            let deposit = PersonalRequest {
+                source: 0,
+                source_slot: to,
+                destination: 2,
+                target: u16::MAX,
+                count: 200,
+                item,
+            };
+            let saved = plan_plain_move(&s, &s.characters[0], deposit, now)
+                .unwrap()
+                .unwrap_or_else(|| panic!("deposit {item}"));
+            assert_eq!(
+                rows(&saved.character.state().unwrap(), now).unwrap(),
+                vec![(0, i64::from(item), 200)]
+            );
+            s.characters[0] = saved.character;
+            let withdraw = PersonalRequest {
+                source: 2,
+                source_slot: 0,
+                destination: 0,
+                target: from,
+                ..deposit
+            };
+            let saved = plan_plain_move(&s, &s.characters[0], withdraw, now)
+                .unwrap()
+                .unwrap_or_else(|| panic!("withdraw {item}"));
+            let after = saved.character.state().unwrap();
+            assert!(rows(&after, now).unwrap().is_empty());
+            assert_eq!(
+                crate::tutorial_flags::inventory(&after, now),
+                vec![(i32::from(from), i64::from(item), 200)]
+            );
+        }
+        let s = fixture(json!([[121, 490986800, 1000000], [122, 490986800, 1]]));
+        assert!(matches!(
+            plan(
+                &s,
+                &s.characters[0],
+                request(122, 490986800, 121, 490986800, 1),
+                "Town",
+                now
+            )
+            .unwrap(),
+            Plan::Reject(false)
+        ));
+    }
+
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_manual_pinned_move_then_personal_storage() {
+        use crate::personal_cargo::{
+            PersonalRequest, parse_personal_request, plan_plain_move, rows,
+        };
+        assert!(crate::campaign86::k_profile());
+        let now = 1798300000;
+        let mut s = fixture(json!([[65, 15, 12], [95, 2660671, 13], [123, 3330, 600]]));
+        let mut state = s.characters[0].state().unwrap();
+        state["sort_lock"] = json!({"95":2660671, "123":3330, "65":15});
+        s.characters[0].state_json = state.to_string();
+        for (from, to, item) in [(95, 96, 2660671), (123, 152, 3330)] {
+            let req = request(to, 0, from, item, 0);
+            for lock in ["inventory_locks", "equipment_lock"] {
+                let mut blocked = s.characters[0].clone();
+                let mut raw = blocked.state().unwrap();
+                raw[lock] = json!({(from.to_string()):true});
+                blocked.state_json = raw.to_string();
+                assert!(!matches!(
+                    plan(&s, &blocked, req, "Town", now).unwrap(),
+                    Plan::Changed { .. }
+                ));
+            }
+            let Plan::Changed { character, .. } =
+                plan(&s, &s.characters[0], req, "Town", now).unwrap()
+            else {
+                panic!("pinned drag {item}")
+            };
+            let after = character.state().unwrap();
+            assert!(after["sort_lock"][from.to_string()].is_null());
+            assert_eq!(after["sort_lock"][to.to_string()], item);
+            let mut reply = Vec::new();
+            crate::bag_protection::publish_drag_pins(
+                &mut reply,
+                &s.characters[0],
+                &character,
+                &[from, to],
+            )
+            .unwrap();
+            assert_eq!(reply.len(), 1);
+            assert_eq!(reply[0].opcode, 706);
+            assert_eq!(reply[0].body, crate::bag_protection::reply(from));
+            s.characters[0] = character;
+        }
+        // Captured list 0 -> list 2, personal vault position zero.
+        let req = parse_personal_request(&[
+            0, 65, 0, 15, 0, 0, 0, 12, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255,
+            255, 0, 0,
+        ])
+        .unwrap();
+        let move_one =
+            |s: &NativeAccountSnapshot, r| plan_plain_move(s, &s.characters[0], r, now).unwrap();
+        let partial = move_one(&s, PersonalRequest { count: 3, ..req }).unwrap();
+        let partial_state = partial.character.state().unwrap();
+        assert_eq!(partial_state["sort_lock"]["65"], 15);
+        assert_eq!(rows(&partial_state, now).unwrap(), vec![(0, 15, 3)]);
+        assert!(crate::tutorial_flags::inventory(&partial_state, now).contains(&(65, 15, 9)));
+        s.characters[0] = move_one(&s, req).unwrap().character;
+        let stored = s.characters[0].state().unwrap();
+        assert!(stored["sort_lock"]["65"].is_null());
+        assert_eq!(rows(&stored, now).unwrap(), vec![(0, 15, 12)]);
+        assert!(move_one(&s, req).is_none());
+        let withdraw = PersonalRequest {
+            source: 2,
+            source_slot: 0,
+            destination: 0,
+            target: 65,
+            ..req
+        };
+        assert!(
+            move_one(
+                &s,
+                PersonalRequest {
+                    target: 123,
+                    ..withdraw
+                }
+            )
+            .is_none()
+        );
+        s.characters[0] = move_one(&s, withdraw).unwrap().character;
+        let after = s.characters[0].state().unwrap();
+        assert!(rows(&after, now).unwrap().is_empty());
+        assert!(crate::tutorial_flags::inventory(&after, now).contains(&(65, 15, 12)));
+        assert!(matches!(
+            plan(
+                &s,
+                &s.characters[0],
+                request(93, 0, 96, 2660671, 0),
+                "Town",
+                now
+            )
+            .unwrap(),
+            Plan::Changed { .. }
+        ));
     }
 
     #[test]

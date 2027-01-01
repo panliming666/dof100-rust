@@ -26,6 +26,20 @@ fn load() -> Rules {
     }
     Ok(rows)
 }
+// The growth PVF imported these 15 weapons under new IDs. Resolve only
+// repair metadata, leaving item identity, expiry and craft records intact.
+fn weapon_source(item: u32) -> u32 {
+    const SOURCES: [u32; 15] = [
+        401030066, 401010061, 401020065, 401040059, 402010061, 404040060, 404010060, 406020063,
+        406010054, 408030057, 409000059, 409040077, 414000066, 414030037, 416020028,
+    ];
+    if (498100003..=498100017).contains(&item) && crate::starter86::enabled() {
+        SOURCES[(item - 498100003) as usize]
+    } else {
+        item
+    }
+}
+
 /// Original complete RepairCatalog, including its explicit unknown/nonrepairable zero.
 pub(crate) fn max_durability(item: u32) -> Result<u16, StoreError> {
     // The starter charm is a permanent copy of 400360012. The released
@@ -33,7 +47,7 @@ pub(crate) fn max_durability(item: u32) -> Result<u16, StoreError> {
     let item = if item == 498100002 && crate::starter86::enabled() {
         400360012
     } else {
-        item
+        weapon_source(item)
     };
     let rules = RULES.get_or_init(load).as_ref().map_err(|e| *e)?;
     Ok(rules
@@ -52,6 +66,7 @@ pub(crate) fn repair_price(
     use base64::{Engine, engine::general_purpose::STANDARD};
     type CostRows = Result<Vec<u8>, StoreError>;
     static COSTS: OnceLock<CostRows> = OnceLock::new();
+    let item = weapon_source(item);
     let durability = RULES.get_or_init(load).as_ref().map_err(|e| *e)?;
     let Ok(index) = durability.binary_search_by_key(&item, |&(id, _)| id) else {
         return Ok(None);

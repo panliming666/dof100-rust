@@ -395,9 +395,9 @@ pub(crate) fn reward_start(item: i64) -> Option<i32> {
     i32::try_from(reward_rule(item)?["Start"].as_i64()?).ok()
 }
 
-pub(crate) fn consumable_cap(item: i64) -> Option<i64> {
+pub(crate) fn stack_cap(item: i64) -> Option<i64> {
     let rule = reward_rule(item)?;
-    if rule["Start"] != 65 || rule["Single"] != false {
+    if rule["Single"] != false {
         return None;
     }
     rule["Stack"].as_i64().filter(|cap| *cap > 0)

@@ -254,6 +254,7 @@ fn move_range(item: i64) -> Option<i32> {
     if item == PROTOTYPE_VOUCHER {
         Some(65)
     } else if ordinary_gear(item)
+        || (crate::campaign86::k_profile() && crate::ordinary_gear_wear::staged_instance(item))
         || crate::main_bag_moves::bare_title(item)
         || crate::main_bag_moves::durable_charm(item)
     {
@@ -285,7 +286,9 @@ fn plain_range(item: i64) -> Option<i32> {
         _ if ordinary_custody_stack(item) => Some(65),
         3027 | 3028 | 3030 | 3142 | 3151 | 3156 | 10002610 | 10002617 => Some(121),
         3610 | 3619 => Some(233),
-        _ => crate::plain_material_catalog::lookup(item).map(|entry| entry.start),
+        _ => crate::plain_material_catalog::lookup(item)
+            .map(|entry| entry.start)
+            .or_else(|| crate::main_bag_moves::growth_stack(item).map(|(start, _)| start)),
     }
 }
 fn redirect_material(item: i64) -> bool {
@@ -677,8 +680,11 @@ pub fn plan_plain_move(
     }
     let prototype = item == PROTOTYPE_VOUCHER;
     let count = i64::from(request.count);
+    let growth = crate::main_bag_moves::growth_stack(item);
     let cap = if gear || prototype {
         1
+    } else if let Some((_, cap)) = growth {
+        cap
     } else if matches!(item, 10002610 | 10002617) {
         // Source-pinned finite stacks, with no plain-material redirection.
         1000
@@ -689,7 +695,9 @@ pub fn plan_plain_move(
     if !(1..=cap).contains(&count) {
         return Ok(None);
     }
-    let state = crate::selection_switch::commit_view(snapshot, row)?;
+    let mut state = crate::selection_switch::commit_view(snapshot, row)?;
+    let pinned =
+        deposit && crate::bag_protection::take_drag_pin(&mut state, request.source_slot, item);
     let mut bag = crate::tutorial_flags::inventory(&state, now);
     let mut cargo = rows(&state, now)?;
     let source_slot = i32::from(request.source_slot);
@@ -730,7 +738,7 @@ pub fn plan_plain_move(
     } else {
         131072 + source_slot
     };
-    let recovery = ordinary_custody_stack(item);
+    let recovery = growth.is_some() || ordinary_custody_stack(item);
     let newly_cataloged = recovery
         || (crate::plain_material_catalog::lookup(item).is_some()
             && !matches!(item, 3027 | 3028 | 3030 | 3142 | 3151 | 3156));
@@ -892,6 +900,9 @@ pub fn plan_plain_move(
     source.retain(|r| r.0 != source_slot);
     if from.2 > count {
         source.push((source_slot, item, from.2 - count));
+        if pinned {
+            crate::bag_protection::put_drag_pin(&mut state, request.source_slot, item);
+        }
     }
     let final_count = old.map_or(0, |r| r.2) + count;
     target.retain(|r| r.0 != target_slot);
@@ -944,6 +955,19 @@ pub fn plan_plain_move(
         ) {
             return Ok(None);
         }
+        let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
+        let mut actual_cargo = rows(&next, now)?;
+        bag.sort_unstable();
+        cargo.sort_unstable();
+        actual_bag.sort_unstable();
+        actual_cargo.sort_unstable();
+        if actual_bag != bag || actual_cargo != cargo {
+            return Ok(None);
+        }
+    }
+    if growth.is_some() {
+        // Validate the persisted projections, including any rebucketing of
+        // legacy stacks. Never commit a transfer with lost or duplicated rows.
         let mut actual_bag = crate::tutorial_flags::inventory(&next, now);
         let mut actual_cargo = rows(&next, now)?;
         bag.sort_unstable();
@@ -1036,7 +1060,8 @@ fn execute_with_authority(
         return Ok(Some(reject()));
     }
     if move_range(i64::from(request.item)).is_none() {
-        return Ok(None);
+        // The client waits for one C19 result before accepting another drag.
+        return Ok(crate::campaign86::k_profile().then(reject));
     }
     let selected = selected.expect("checked");
     let snapshot = store.account_snapshot(&selected.account_id)?;
@@ -1138,6 +1163,14 @@ fn execute_with_authority(
             13,
             personal_cargo_body(&prepared.character, now)?,
         ));
+        if request.source == 0 {
+            crate::bag_protection::publish_drag_pins(
+                &mut packets,
+                row,
+                &prepared.character,
+                &[request.source_slot],
+            )?;
+        }
         if redirect_material(i64::from(request.item)) {
             let visible =
                 crate::inventory::runtime_row(&prepared.snapshot, &prepared.character, now)?;

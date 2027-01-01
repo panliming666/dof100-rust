@@ -11,6 +11,7 @@ from build_story86 import decode, field, numbers
 J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
 M_SHA = "c7d70dc238f65c58adc81be84c8bc364d931ee59781aca9664d3a823f58341d3"
 N_SHA = "a6c71a25c1d14866966ccf39cb26fd4f5e987991d71d130c8ba9eafdc2666241"
+O_SHA = "ec30d8b5777dea97227204acb372a3d8a5a826ef71071e542ecb9dd6f3ecaf4a"
 L_SHA = "433c7e0ba26ae009c8ed2cdb7f17453be9a2d0a442478021d6ddf1379ff0106e"
 K_SHA = "c6dca0b2b10e2ca803654bd198ce451fe68c3e667fde4b5ab951e2de40c6e427"
 I_SHA = "e3e50d5e769fc4363c5317002b6ca9535b139543a12a0a186ef7b14114c9fa04"
@@ -192,6 +193,10 @@ def build(proc):
                                   box=kind in ("booster", "booster selection"))
         if material[0]:
             pending.add(material[0])
+        # N and later use premium booster rows for the multi-use dialog.
+        # The contract service owns the credit. Never mint preview items.
+        if item in (30, 31, 43, 44, 2660703, 2660409, 10000391, 10000388):
+            rule["box"] = False
         if not rule["box"]:
             continue
         rule["jobs"] = job_mask(raw)
@@ -234,8 +239,8 @@ def main():
     for key in ("forge", "pvf", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
     args = parser.parse_args()
-    if hashlib.sha256(args.pvf.read_bytes()).hexdigest() not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA):
-        raise ValueError("expected I or J client")
+    if hashlib.sha256(args.pvf.read_bytes()).hexdigest() not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA):
+        raise ValueError("expected a known growth client (I through O)")
     with subprocess.Popen([args.forge, "run", args.pvf, "--jsonl", "--quiet"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:

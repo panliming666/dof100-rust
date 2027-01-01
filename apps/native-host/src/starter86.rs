@@ -547,6 +547,25 @@ mod tests {
     }
     #[test]
     #[ignore = "requires private growth N indexes"]
+    fn starter86_rental_durability_and_repair_prices() {
+        if !enabled() {
+            return;
+        }
+        use crate::repair_catalog::{max_durability, repair_price};
+        for (item, max) in (498100003..=498100017).zip([
+            45u16, 45, 45, 48, 48, 48, 40, 34, 45, 45, 45, 45, 45, 45, 45,
+        ]) {
+            assert_eq!(max_durability(item).unwrap(), max);
+            assert!(repair_price(item, 0, 10, false).unwrap().is_some());
+        }
+        assert_eq!(
+            repair_price(498100003, 20, 10, true).unwrap(),
+            repair_price(401030066, 20, 10, true).unwrap()
+        );
+        assert_eq!(max_durability(498100018).unwrap(), 0);
+    }
+    #[test]
+    #[ignore = "requires private growth N indexes"]
     fn starter86_sword_previews_preserve_rental_grants() {
         if !crate::campaign86::n_profile() {
             return;
@@ -576,7 +595,14 @@ mod tests {
             let (plan, next) = gift(&r, &body, 160, NOW).unwrap().unwrap();
             assert_eq!(plan.rewards.len(), 1);
             let idx = position(&next, grant);
-            let craft = &next.state().unwrap()["equipment_craft"][idx.to_string()];
+            let after = next.state().unwrap();
+            let max = crate::repair_catalog::max_durability(grant as u32).unwrap();
+            assert_eq!(max, crate::repair_catalog::max_durability(preview).unwrap());
+            assert!(max > 0);
+            assert_eq!(after["durability"][idx.to_string()], max);
+            let packet = crate::ordinary3_pickup::item_update(&after, idx, grant, 1, max).unwrap();
+            assert_eq!(packet[14..16], max.to_le_bytes());
+            let craft = &after["equipment_craft"][idx.to_string()];
             assert_eq!(craft["GrowthUntil"], NOW + 30 * 86400);
             assert_eq!(craft["Upgrade"], 10);
             assert_eq!(craft["Forge"], 5);
