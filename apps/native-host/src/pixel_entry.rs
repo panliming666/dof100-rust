@@ -90,7 +90,30 @@ fn panel(book: &Value) -> Result<Vec<u8>, StoreError> {
     if homes.len() != 7 {
         return Err(invalid());
     }
-    put(&mut out, 0xc, 7);
+    // All existing callers of panel supply the fixed canonical initial
+    // book (or its same-day entry fact), including the child renderers
+    // that subsequently apply their own exact source-only row changes.
+    // These four hero rows were already selected by that narrow source
+    // rendering, not inferred from any new unlock or qualification here.
+    let heroes = [10000, 10001, 10002, 10003];
+    let bag = town["Bag"].as_object().ok_or_else(invalid)?;
+    let bag_quantity = bag
+        .get("10")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .ok_or_else(invalid)?;
+    if bag.len() != 1 || bag_quantity != 10 {
+        return Err(invalid());
+    }
+    let visible = dof100_domain::native_pixel_visible_counts::observe_pixel_visible_counts(Some(
+        dof100_domain::native_pixel_visible_counts::ObservedPixelRows {
+            complete_house_rows: homes.len(),
+            filtered_hero_rows: heroes.len(),
+            complete_bag_quantities: &[bag_quantity],
+        },
+    ))
+    .ok_or_else(invalid)?;
+    put(&mut out, 0xc, visible.houses as i32);
     for (i, h) in homes.iter().enumerate() {
         let at = 0x10 + 12 * i;
         let get = |k: &str| {
@@ -111,17 +134,17 @@ fn panel(book: &Value) -> Result<Vec<u8>, StoreError> {
         );
         out[at + 8] = u8::try_from(get("Level")?).map_err(|_| invalid())?;
     }
-    put(&mut out, 0xe20, 4);
-    for i in 0..4 {
+    put(&mut out, 0xe20, visible.heroes as i32);
+    for (i, id) in heroes.into_iter().enumerate() {
         let at = 0xe24 + 80 * i;
-        put(&mut out, at, 10000 + i as i32);
+        put(&mut out, at, id);
         put(&mut out, at + 4, 1);
         put(&mut out, at + 12, 156);
         put(&mut out, at + 32, 1000);
     }
-    put(&mut out, 0x1324, 1);
+    put(&mut out, 0x1324, visible.bag as i32);
     put(&mut out, 0x1328, 10);
-    put(&mut out, 0x132c, 10);
+    put(&mut out, 0x132c, bag_quantity);
     if book["Pixel"]["Revision"] == 1 {
         put(&mut out, 0x343c, 1);
         for i in 0..3 {
@@ -309,6 +332,87 @@ mod tests {
         assert!(projection(&max_document, owner, day)?.is_some());
         assert!(checked_book(&max_document, "different-owner", day)?.is_none());
         assert!(checked_book(&max_document, owner, day + 1)?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn existing_initial_pixel_read_keeps_complete_source_panel_bytes() -> Result<(), StoreError> {
+        // Synthetic exact canonical shape, not a real owner, unlock,
+        // purchase, entry, asset or persisted activity.
+        let owner = "fixture";
+        let day = 1000;
+        let expected_panel = |entered: bool| {
+            let mut body = vec![0u8; 0x34ec];
+            let write = |out: &mut [u8], at: usize, n: i32| {
+                out[at..at + 4].copy_from_slice(&n.to_le_bytes());
+            };
+            body[0] = 1;
+            write(&mut body, 8, 500);
+            write(&mut body, 0xc, 7);
+            for (i, (id, x, y)) in [
+                (29000, 18i16, 4i16),
+                (29001, 16, 9),
+                (29002, 10, 24),
+                (29003, 26, 24),
+                (29004, 40, 10),
+                (29005, 22, 8),
+                (29006, 27, 8),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let at = 0x10 + 12 * i;
+                write(&mut body, at, id);
+                body[at + 4..at + 6].copy_from_slice(&x.to_le_bytes());
+                body[at + 6..at + 8].copy_from_slice(&y.to_le_bytes());
+                body[at + 8] = 1;
+            }
+            write(&mut body, 0xe20, 4);
+            for (i, id) in [10000, 10001, 10002, 10003].into_iter().enumerate() {
+                let at = 0xe24 + 80 * i;
+                write(&mut body, at, id);
+                write(&mut body, at + 4, 1);
+                write(&mut body, at + 12, 156);
+                write(&mut body, at + 32, 1000);
+            }
+            write(&mut body, 0x1324, 1);
+            write(&mut body, 0x1328, 10);
+            write(&mut body, 0x132c, 10);
+            if entered {
+                write(&mut body, 0x343c, 1);
+                for i in 0..3 {
+                    write(&mut body, 0x345c + 8 * i, 1);
+                }
+            }
+            body
+        };
+        let absent = JourneyDocument {
+            revision: 0,
+            document: None,
+        };
+        assert_eq!(
+            projection(&absent, owner, day)?,
+            Some(expected_panel(false))
+        );
+        for version in [1, 3] {
+            let saved = JourneyDocument {
+                revision: version,
+                document: Some(with_book(
+                    mailbox::default_document(),
+                    owner,
+                    canonical_book(day, version)?,
+                )?),
+            };
+            let before = saved.clone();
+            assert_eq!(projection(&saved, owner, day)?, Some(expected_panel(true)));
+            assert_eq!(saved, before);
+            let mut malformed = saved.clone();
+            malformed.document.as_mut().ok_or_else(invalid)?["Festivals"][owner]["Town601"]["Bag"]
+                ["10"] = json!(9);
+            // The existing whole-image admission still rejects different
+            // observed bags; the count helper never broadens it.
+            assert!(projection(&malformed, owner, day)?.is_none());
+        }
         Ok(())
     }
 }

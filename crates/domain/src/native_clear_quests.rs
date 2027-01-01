@@ -29,8 +29,15 @@ impl ClearDefinition {
     }
 
     pub fn remaining(self, saved_count: i32) -> u16 {
-        self.count - saved_count.clamp(0, i32::from(self.count)) as u16
+        source_clear_remaining(u32::from(self.count), saved_count) as u16
     }
+}
+
+/// Original nonnegative clear objective count minus the clamped observed
+/// signed count (fd72 QuestObjectives.cs, ClearRemaining). Callers must
+/// retain their own typed reads and source-definition validation.
+pub fn source_clear_remaining(goal: u32, saved_count: i32) -> u32 {
+    goal - (saved_count.max(0) as u32).min(goal)
 }
 
 pub fn definitions() -> &'static [ClearDefinition] {
@@ -221,4 +228,38 @@ pub fn plan_active_clears(
         .filter(|quest| seen.insert(*quest) && definition(*quest).is_some())
         .map(|quest| (quest, plan_clear(snapshot, settlement, quest)))
         .collect()
+}
+
+#[cfg(test)]
+mod source_remaining_tests {
+    use super::*;
+
+    #[test]
+    fn original_clear_remaining_signed_counts_and_max_goal() {
+        for goal in [0, 1, 3, i32::from(u16::MAX), i32::MAX] {
+            for saved in [
+                i32::MIN,
+                -1,
+                0,
+                1,
+                goal.saturating_sub(1),
+                goal,
+                goal.saturating_add(1),
+                i32::MAX,
+            ] {
+                assert_eq!(
+                    source_clear_remaining(goal as u32, saved),
+                    (goal - saved.clamp(0, goal)) as u32
+                );
+            }
+        }
+        for definition in definitions() {
+            for saved in [i32::MIN, -1, 0, 1, i32::MAX] {
+                assert_eq!(
+                    definition.remaining(saved),
+                    definition.count - saved.clamp(0, i32::from(definition.count)) as u16
+                );
+            }
+        }
+    }
 }

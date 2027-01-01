@@ -224,11 +224,15 @@ fn scene_from_template(
     } else {
         body[577..582].fill(0);
     }
-    let mood = state
-        .get("mood_id")
-        .and_then(Value::as_u64)
-        .filter(|&v| v <= 9)
-        .unwrap_or(0) as u16;
+    let mood = dof100_domain::native_basic_mood_display::observe_basic_mood_display(
+        state
+            .get("mood_id")
+            .and_then(Value::as_u64)
+            .and_then(|raw| i32::try_from(raw).ok()),
+    )
+    // The original current actor reader explicitly falls back to zero;
+    // unknown raw data must not become a nonzero visual mood.
+    .map_or(0, |observed| observed.display_id);
     body[617..619].copy_from_slice(&mood.to_le_bytes());
     // Original scene tag is written before any variable appearance row.
     if body.len() == 637 && body[160] == 14 {
@@ -666,6 +670,74 @@ mod existing_name_tag_display_tests {
             row.state_json = state.to_string();
             assert!(!valid_name_tag_archive(&state));
             assert_eq!(render(&row, 100), baseline);
+        }
+    }
+}
+
+#[cfg(test)]
+mod existing_basic_mood_reader_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_scene_reader_reuses_basic_mood_and_retains_original_zero_fallback() {
+        // Detached local display fixture only; no session, real character,
+        // stored selection, mood grant, request, or network operation.
+        let context = ActorContext {
+            region: 0,
+            channel: 0,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: false,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "mood-display-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "View".into(),
+            level: 1,
+            job: 0,
+            state_json: json!({"equipment": [], "skills": []}).to_string(),
+            other: BTreeMap::new(),
+        };
+        let render = |row: &CharacterRecord| {
+            [
+                scene_actor(row, &context, 100).unwrap(),
+                dungeon_scene_actor(row, &context, 100).unwrap(),
+            ]
+        };
+        let baseline = render(&row);
+        let mut cases: Vec<_> = (0u16..=9).map(|id| (json!(id), id)).collect();
+        cases.extend([
+            (json!(null), 0),
+            (json!(-1), 0),
+            (json!(10), 0),
+            (json!(u64::MAX), 0),
+            (json!("5"), 0),
+            (json!(1.5), 0),
+            (json!({}), 0),
+        ]);
+        for (raw, mood) in cases {
+            let mut state = row.state().unwrap();
+            state["mood_id"] = raw;
+            row.state_json = state.to_string();
+            let unchanged = row.state_json.clone();
+            let actual = render(&row);
+            let mut expected = baseline.clone();
+            // Both existing 637 templates place mood twenty bytes before
+            // the end, after all variable appearance/name fields.
+            for display in &mut expected {
+                let at = display.len() - 20;
+                display[at..at + 2].copy_from_slice(&mood.to_le_bytes());
+            }
+            assert_eq!(actual, expected);
+            assert_eq!(row.state_json, unchanged);
         }
     }
 }
