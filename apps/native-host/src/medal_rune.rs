@@ -350,3 +350,133 @@ pub fn migrate_medals(row: &CharacterRecord, now: i64) -> Result<CharacterRecord
     after.state_json = next.to_string();
     Ok(after)
 }
+
+/// Fixed fd72 GrowthDungeons.WornFame.cs f7730e5e L83–94 numeric
+/// contribution for an independently observed ordinary gem-field branch.
+/// No role or inventory is read here. No state, compatibility decision or
+/// admission result is returned. This deliberately covers only the existing
+/// complete 52 ordinary source gems, not restricted or modded gems.
+/// An absent observation is different from an observed empty string.
+pub fn observe_ordinary_medal_gem_fame_field(
+    observed_field: Option<&str>,
+    initial_missing: bool,
+) -> Result<Option<dof100_domain::native_medal_metadata::ObservedMedalGemFameSubtotal>, StoreError>
+{
+    use dof100_domain::native_medal_metadata::{
+        ObservedMedalGem, ObservedMedalGemFameSubtotal, PreclassifiedMedalAttributes,
+        observed_medal_gem_fame_subtotal,
+    };
+    let Some(field) = observed_field else {
+        return Ok(None);
+    };
+    let result = |missing| {
+        Some(ObservedMedalGemFameSubtotal {
+            subtotal: 0,
+            missing,
+        })
+    };
+    if field.is_empty() {
+        return Ok(result(initial_missing));
+    }
+    // The original Uri.IsHexDigit check is ASCII-only. Do not broaden the
+    // existing transaction decoder or accept a plus sign as a hex digit.
+    if !field.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(result(true));
+    }
+    let Some(bytes) = hex8(field) else {
+        return Ok(result(true));
+    };
+    let markers: Vec<_> = bytes
+        .chunks_exact(2)
+        .map(|pair| i32::from(i16::from_le_bytes([pair[0], pair[1]])))
+        .collect();
+    let attributes = markers
+        .iter()
+        .map(|&marker| {
+            if marker <= 0 {
+                return Ok(None);
+            }
+            Ok(
+                crate::medal_gem_ordinary::observed_ordinary_gem_attributes(89999 + marker as u32)?
+                    .map(|attributes| attributes.iter().map(String::as_str).collect::<Vec<_>>()),
+            )
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let observations: Vec<_> = markers
+        .iter()
+        .zip(&attributes)
+        .map(|(&occupancy_marker, attributes)| ObservedMedalGem {
+            occupancy_marker,
+            attributes: match attributes {
+                Some(values) => PreclassifiedMedalAttributes::Compatible(values),
+                None => PreclassifiedMedalAttributes::Unknown,
+            },
+        })
+        .collect();
+    Ok(observed_medal_gem_fame_subtotal(
+        &observations,
+        initial_missing,
+    ))
+}
+
+#[cfg(test)]
+mod ordinary_medal_gem_fame_field_tests {
+    use super::observe_ordinary_medal_gem_fame_field;
+    use dof100_domain::native_medal_metadata::ObservedMedalGemFameSubtotal;
+
+    fn expected(subtotal: u32, missing: bool) -> Option<ObservedMedalGemFameSubtotal> {
+        Some(ObservedMedalGemFameSubtotal { subtotal, missing })
+    }
+
+    #[test]
+    fn observed_signed_little_endian_markers_keep_original_subtotal_order() {
+        // 90000 and 90001 share physical defense; 90010 magical defense.
+        // These are detached public source code vectors, not installed items.
+        for (field, subtotal, missing) in [
+            ("01000B0015001F00", 80, false),
+            ("010002000B000080", 40, true),
+            ("0100020003000400", 20, true),
+            ("0000FFFF00800000", 0, false),
+            ("C9000100FF7F0000", 20, true),
+        ] {
+            assert_eq!(
+                observe_ordinary_medal_gem_fame_field(Some(field), false).unwrap(),
+                expected(subtotal, missing)
+            );
+            assert_eq!(
+                observe_ordinary_medal_gem_fame_field(Some(field), true).unwrap(),
+                expected(subtotal, true)
+            );
+        }
+        assert_eq!(
+            observe_ordinary_medal_gem_fame_field(Some("01000b0015001f00"), false).unwrap(),
+            expected(80, false)
+        );
+    }
+
+    #[test]
+    fn observed_empty_absent_and_malformed_hex_are_distinct() {
+        for missing in [false, true] {
+            assert_eq!(
+                observe_ordinary_medal_gem_fame_field(None, missing).unwrap(),
+                None
+            );
+            assert_eq!(
+                observe_ordinary_medal_gem_fame_field(Some(""), missing).unwrap(),
+                expected(0, missing)
+            );
+            for malformed in [
+                "0",
+                "000000000000000000",
+                "+100000000000000",
+                "zz00000000000000",
+                "ａｂ0000000000",
+            ] {
+                assert_eq!(
+                    observe_ordinary_medal_gem_fame_field(Some(malformed), missing).unwrap(),
+                    expected(0, true)
+                );
+            }
+        }
+    }
+}

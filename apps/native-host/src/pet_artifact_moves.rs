@@ -252,16 +252,18 @@ pub fn observe_existing_ordinary_artifact_fame(
     current_owner: Option<bool>,
 ) -> Result<Option<ExistingOrdinaryPetArtifactFame>, StoreError> {
     observe_existing_ordinary_pet_fame_components(snapshot, row, current_owner)
-        .map(|observed| observed.map(|(artifact, _pet_basis)| artifact))
+        .map(|observed| observed.map(|(artifact, _, _)| artifact))
 }
 
 type ExistingOrdinaryPetFameComponents = (
     ExistingOrdinaryPetArtifactFame,
     Option<dof100_domain::native_pet_basis_fame::ObservedPetBasisFame>,
+    dof100_domain::native_enchant_fame_observation::EnchantFameComponent,
 );
 
 /// The same existing guarded observation, now reusing the complete fixed
-/// pet basis lookup after every original artifact check has succeeded.
+/// pet basis and pet enchant lookups after every original artifact check
+/// has succeeded.
 /// The public artifact result remains unchanged; no separate lookup or
 /// eligibility path is introduced.
 fn observe_existing_ordinary_pet_fame_components(
@@ -288,9 +290,12 @@ fn observe_existing_ordinary_pet_fame_components(
     let Some(rows) = state.get("pet_inventory").and_then(Value::as_array) else {
         return Ok(None);
     };
-    if !valid(rows) || crate::pet_inventory::read_pets(row).is_err() {
+    if !valid(rows) {
         return Ok(None);
     }
+    let Ok(pets) = crate::pet_inventory::read_pets(row) else {
+        return Ok(None);
+    };
     let Some(main) = raw_at(rows, 1000) else {
         return Ok(None);
     };
@@ -336,7 +341,28 @@ fn observe_existing_ordinary_pet_fame_components(
     let pet_basis = dof100_domain::native_pet_basis_fame::observe_pet_basis_fame(
         dof100_domain::native_pet_basis_fame::ObservedEquippedPetTemplate::KnownObserved(template),
     );
-    Ok(Some((result, pet_basis)))
+    use dof100_domain::{
+        native_avatar_enchant_fame_source_lookup::observe_card_source_rule,
+        native_enchant_fame_observation::{
+            EnchantFameComponent, ObservedEnchantFame, ObservedEnchantLocation,
+            ObservedModCardFame, observe_enchant_fame,
+        },
+    };
+    // Same typed read that was already required above. Only the observed
+    // ordinary main pet contributes; no additional read or authority.
+    let mut main_pets = pets.iter().filter(|pet| pet.slot == 1000);
+    let pet_enchant = match (main_pets.next(), main_pets.next()) {
+        (Some(pet), None) if pet.item == template => observe_enchant_fame(ObservedEnchantFame {
+            location: ObservedEnchantLocation::Pet,
+            card: pet.enchant_card,
+            stage: pet.enchant_stage,
+            original_rule: observe_card_source_rule(Some(pet.enchant_card)),
+            mod_fallback: ObservedModCardFame::Unknown,
+            shown_equipment_card: None,
+        }),
+        _ => EnchantFameComponent::Unobserved,
+    };
+    Ok(Some((result, pet_basis, pet_enchant)))
 }
 struct Plan {
     row: CharacterRecord,
@@ -953,8 +979,15 @@ mod tests {
                 observe_existing_ordinary_artifact_fame(&snapshot, &row, Some(true)).unwrap();
             let combined =
                 observe_existing_ordinary_pet_fame_components(&snapshot, &row, Some(true)).unwrap();
-            assert_eq!(combined.map(|(artifact, _)| artifact), result);
-            if let Some((_, basis)) = combined {
+            assert_eq!(combined.map(|(artifact, _, _)| artifact), result);
+            if let Some((_, basis, enchant)) = combined {
+                assert_eq!(
+                    enchant,
+                    dof100_domain::native_enchant_fame_observation::EnchantFameComponent::Known {
+                        fame: 0,
+                        missing_source: Some(false)
+                    }
+                );
                 assert_eq!(
                     basis,
                     Some(dof100_domain::native_pet_basis_fame::ObservedPetBasisFame {
@@ -1132,8 +1165,56 @@ mod tests {
                         fame_only: 315,
                         missing_source: false,
                     }),
+                    dof100_domain::native_enchant_fame_observation::EnchantFameComponent::Known {
+                        fame: 0,
+                        missing_source: Some(true)
+                    },
                 ))
             );
+            assert_eq!(row, physical);
+            assert_eq!(snapshot.characters, vec![physical]);
+        }
+    }
+
+    #[test]
+    fn existing_ordinary_pet_enchant_fame_source_stage_and_defaults() {
+        use dof100_domain::native_enchant_fame_observation::EnchantFameComponent;
+        // Detached numeric variants of the existing observation fixture,
+        // never real enchant operations, game state changes or authority.
+        for (card, stage, fame, missing) in [
+            (10006119u32, 0u8, 139, false),
+            (10006119, 1, 0, true),
+            (0, 0, 0, false),
+            (3697, 0, 0, true), // source title rule cannot contribute to pet
+        ] {
+            let mut row = existing_worn(&[63501]);
+            let mut state = row.state().unwrap();
+            let main = &mut state["pet_inventory"][0];
+            main["EnchantCard"] = json!(card);
+            main["EnchantStage"] = json!(stage);
+            if card == 0 {
+                main.as_object_mut().unwrap().shift_remove("EnchantCard");
+                main.as_object_mut().unwrap().shift_remove("EnchantStage");
+            }
+            row.state_json = state.to_string();
+            let snapshot = fame_snapshot(&row);
+            let physical = row.clone();
+            let observed =
+                observe_existing_ordinary_pet_fame_components(&snapshot, &row, Some(true))
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(
+                observed.2,
+                EnchantFameComponent::Known {
+                    fame,
+                    missing_source: Some(missing),
+                }
+            );
+            assert_eq!(
+                observe_existing_ordinary_artifact_fame(&snapshot, &row, Some(true)).unwrap(),
+                Some(observed.0)
+            );
+            assert_eq!(observed.0.fame, 21);
             assert_eq!(row, physical);
             assert_eq!(snapshot.characters, vec![physical]);
         }

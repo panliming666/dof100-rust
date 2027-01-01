@@ -1,0 +1,38 @@
+name: P0 existing ordinary fame readers focused tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.head_ref == 'feat/p0-existing-pet-and-medal-fame-read'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Focused exact tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pet_artifact_moves::tests::existing_ordinary_artifact_fame_observation_uses_original_rules' -- --exact 2>&1 | tee /tmp/p0-reader-1.log
+          grep -F '1 passed; 0 failed;' /tmp/p0-reader-1.log
+          echo 'P0_READER_PASS_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pet_artifact_moves::tests::existing_ordinary_pet_enchant_fame_source_stage_and_defaults' -- --exact 2>&1 | tee /tmp/p0-reader-2.log
+          grep -F '1 passed; 0 failed;' /tmp/p0-reader-2.log
+          echo 'P0_READER_PASS_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'pet_artifact_moves::tests::existing_artifact_fame_rejects_unverified_owner_and_records' -- --exact 2>&1 | tee /tmp/p0-reader-3.log
+          grep -F '1 passed; 0 failed;' /tmp/p0-reader-3.log
+          echo 'P0_READER_PASS_3'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'medal_rune::ordinary_medal_gem_fame_field_tests::observed_signed_little_endian_markers_keep_original_subtotal_order' -- --exact 2>&1 | tee /tmp/p0-reader-4.log
+          grep -F '1 passed; 0 failed;' /tmp/p0-reader-4.log
+          echo 'P0_READER_PASS_4'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'medal_rune::ordinary_medal_gem_fame_field_tests::observed_empty_absent_and_malformed_hex_are_distinct' -- --exact 2>&1 | tee /tmp/p0-reader-5.log
+          grep -F '1 passed; 0 failed;' /tmp/p0-reader-5.log
+          echo 'P0_READER_PASS_5'
+          echo 'P0_READER_ALL_PASS_5'
