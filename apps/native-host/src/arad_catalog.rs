@@ -217,6 +217,27 @@ mod capsule_boundary_observation_tests {
             }
             for exp in samples {
                 let level = table.partition_point(|&threshold| threshold <= exp.max(0)) as i32 + 1;
+                // Use the existing renderer's numeric descriptor, not a
+                // live roster/member, and require the independently pinned
+                // C# level matrix to agree with the actual lookup.
+                for base_power in [-1, 321] {
+                    let observed = AradUnit {
+                        grade,
+                        exp,
+                        base_power,
+                        ..AradUnit::default()
+                    };
+                    assert_eq!(catalog.unit_level(&observed), level);
+                    let source_base = match grade {
+                        1 => 5363,
+                        2 => 5750,
+                        3 => 6157,
+                        4 => 6550,
+                        5 => base_power.max(0),
+                        _ => 0,
+                    };
+                    assert_eq!(catalog.unit_power(&observed), source_base + 5 * (level - 1));
+                }
                 let boundary = observe_capsule_boundary(grade, exp);
                 let (distance, steps) = boundary.map_or((-1, -1), |v| {
                     (

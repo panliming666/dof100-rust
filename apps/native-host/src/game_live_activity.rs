@@ -907,10 +907,16 @@ mod tests {
             assert_eq!(assault_gift_body(Some(&document), "owner", day), Some([0]));
             assert_eq!(document, original);
         }
-        for receipt in [day, day + 1] {
+        for receipt in [day, day + 1, i32::MAX] {
             let document = json!({"AssaultGiftDays":{"owner":receipt}});
+            let original = document.clone();
             assert_eq!(assault_gift_body(Some(&document), "owner", day), Some([1]));
+            assert_eq!(document, original);
         }
+        let minimum = json!({"AssaultGiftDays":{"owner":i32::MIN}});
+        let original = minimum.clone();
+        assert_eq!(assault_gift_body(Some(&minimum), "owner", day), Some([0]));
+        assert_eq!(minimum, original);
         for document in [
             json!([]),
             json!({"AssaultGiftDays":null}),
@@ -918,6 +924,7 @@ mod tests {
             json!({"AssaultGiftDays":{"owner":"740000"}}),
             json!({"AssaultGiftDays":{"owner":null}}),
             json!({"AssaultGiftDays":{"owner":2147483648_i64}}),
+            json!({"AssaultGiftDays":{"owner":i64::from(i32::MIN) - 1}}),
         ] {
             assert_eq!(assault_gift_body(Some(&document), "owner", day), None);
         }

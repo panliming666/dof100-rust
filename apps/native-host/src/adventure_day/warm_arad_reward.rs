@@ -206,6 +206,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn original_login_remaining_read_only_clamp_and_date_boundaries() {
+        // Detached observed counter values; no credit, plan, account
+        // lookup, or save operation is performed.
+        for (connect_day, partial_day, observed_paid, expected) in [
+            (-1, -1, 0, 100),
+            (-1, 999, 99, 100),
+            (-1, 1000, -1, 100),
+            (-1, 1000, 0, 100),
+            (-1, 1000, 1, 99),
+            (-1, 1000, 99, 1),
+            (-1, 1000, 100, 0),
+            (-1, 1000, 101, 0),
+            (-1, 1001, 0, 0),
+            (1000, -1, 0, 0),
+            (1001, 999, 99, 0),
+        ] {
+            let observed = AradAccountState {
+                connect_day,
+                roster: crate::arad_state::AradRosterState {
+                    login_partial_day: partial_day,
+                    login_paid: observed_paid,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let before = observed.clone();
+            assert_eq!(login_due(&observed, 1000), expected);
+            assert_eq!(observed, before);
+        }
+    }
+
+    #[test]
     fn original_daily_receipt_conserves_capacity_and_future_markers() {
         let mut state = AradAccountState::default();
         assert_eq!(credit_login(&mut state, 1000, 40), 40);
