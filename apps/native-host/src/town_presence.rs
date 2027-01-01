@@ -128,16 +128,34 @@ fn expert_stall_endpoint_identity_is_not_reusable() {
 }
 
 fn ordinary_party_create(body: &[u8], growth: bool) -> bool {
-    // The growth client's Esc menu sends the default four-player template
-    // with both selectors set to 5. Admit just that observed variant.
-    const ESC_DEFAULT: [u8; 15] = [0, 5, 4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 7];
-    (growth && body == ESC_DEFAULT)
-        || (body.len() == 15
-            && body[0] <= 1
-            && body[1] == 1
-            && body[2] == 4
-            && body[3..14] == [0; 11]
-            && body[14] <= 7)
+    // LocalPartyCreatePackets.Read: a preset title omits the length block.
+    // For ordinary town parties the selected title and default difficulty
+    // vary independently. The client can retain a mode after clearing the
+    // semi-raid type. Never use these selectors as a dungeon admission.
+    let [
+        kind,
+        title,
+        4,
+        0,
+        0,
+        0,
+        0,
+        difficulty,
+        0,
+        0,
+        0,
+        0,
+        mode,
+        0,
+        options,
+    ] = body
+    else {
+        return false;
+    };
+    *kind <= 1
+        && *options <= 7
+        && ((*title == 1 && *difficulty == 0 && *mode == 0)
+            || (growth && (1..=5).contains(title) && *difficulty <= 5 && *mode <= 2))
 }
 
 #[derive(Default)]
@@ -1359,15 +1377,27 @@ mod owner_cleanup_tests {
     }
 
     #[test]
-    fn esc_create_only_accepts_the_growth_default_or_legacy_party() {
+    fn starter86_esc_create_parses_ordinary_presets_without_admitting_raid_types() {
         let esc = [0, 5, 4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 7];
         assert!(ordinary_party_create(&esc, true));
         assert!(!ordinary_party_create(&esc, false));
         for i in 0..esc.len() {
             let mut changed = esc;
             changed[i] ^= 1;
-            assert!(!ordinary_party_create(&changed, true));
+            if ![0, 1, 7, 12, 14].contains(&i) {
+                assert!(!ordinary_party_create(&changed, true));
+            }
             assert!(!ordinary_party_create(&esc[..i], true));
+        }
+        for mode in [0, 2] {
+            let captured = [0, 3, 4, 0, 0, 0, 0, 5, 0, 0, 0, 0, mode, 0, 7];
+            assert!(ordinary_party_create(&captured, true));
+            assert!(!ordinary_party_create(&captured, false));
+        }
+        for (i, bad) in [(0, 2), (1, 0), (1, 6), (7, 6), (12, 3), (14, 8)] {
+            let mut changed = esc;
+            changed[i] = bad;
+            assert!(!ordinary_party_create(&changed, true));
         }
         let mut legacy = [0; 15];
         legacy[1] = 1;

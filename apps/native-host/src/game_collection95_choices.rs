@@ -146,6 +146,36 @@ fn avatar_option(
     }
 }
 
+// A paid box must be usable by this character for *every* possible
+// fixed/random avatar result. Do not drop bad rows or redraw a lottery.
+pub(super) fn sale_compatible(rule: &Rule, row: &CharacterRecord, rules: &Catalog) -> bool {
+    if !rule.opens() || !rule.permits(row) {
+        return false;
+    }
+    rule.pools.iter().enumerate().all(|(g, group)| {
+        group.iter().enumerate().all(|(i, &[id, _, _])| {
+            if id == 0 {
+                return true;
+            }
+            let Some(target) = rules.get(&id) else {
+                return false;
+            };
+            let Some(avatar) = &target.avatar else {
+                return true;
+            };
+            let option = if rule.abilities.is_empty() {
+                None
+            } else {
+                let Some(&a) = rule.abilities.get(g).and_then(|v| v.get(i)) else {
+                    return false;
+                };
+                Some(a)
+            };
+            avatar_option(row, id, avatar, option).is_ok()
+        })
+    })
+}
+
 fn append_avatar(
     state: &mut Value,
     id: u32,
@@ -216,27 +246,40 @@ pub(super) fn open_box(
     let mut added = Vec::new();
     for _ in 0..count {
         let mut grants = selected.clone();
-        for group in
-            rule.pools
-                .iter()
-                .chain(rule.conditional.iter().filter_map(|(job, lo, hi, g)| {
-                    (*job == row.job && (*lo..=*hi).contains(&u16::from(row.level))).then_some(g)
-                }))
+        for (group_index, group) in rule
+            .pools
+            .iter()
+            .chain(rule.conditional.iter().filter_map(|(job, lo, hi, g)| {
+                (*job == row.job && (*lo..=*hi).contains(&u16::from(row.level))).then_some(g)
+            }))
+            .enumerate()
         {
             let total = group.iter().map(|v| i64::from(v[1])).sum::<i64>();
             let mut roll = random.draw(DrawKind::NextMax, 0, total)?;
             if !(0..total).contains(&roll) {
                 return Err(BAD);
             }
-            let &[id, _, qty] = group
+            let (index, &[id, _, qty]) = group
                 .iter()
-                .find(|v| {
+                .enumerate()
+                .find(|(_, v)| {
                     roll -= i64::from(v[1]);
                     roll < 0
                 })
                 .ok_or(BAD)?;
             if id != 0 {
-                grants.push((id, qty, 3, None));
+                let option = if rule.abilities.is_empty() {
+                    None
+                } else {
+                    Some(
+                        *rule
+                            .abilities
+                            .get(group_index)
+                            .and_then(|g| g.get(index))
+                            .ok_or(BAD)?,
+                    )
+                };
+                grants.push((id, qty, 3, option));
             }
         }
         if grants.is_empty() || grants.len() + rewards.len() > 4096 {

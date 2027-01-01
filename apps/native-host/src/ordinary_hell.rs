@@ -527,13 +527,143 @@ pub(crate) mod tests {
                 runtime: &RoomRuntime {
                     phase: "Town".to_owned(),
                     town,
-                    area: 2,
+                    area: if town == 40 { 7 } else { 2 },
                     ..Default::default()
                 },
                 actor: &actor,
             },
         )
         .unwrap()
+    }
+    #[test]
+    fn starter86_anton_ordinary_hunts_pay_once_and_reach_each_boss() {
+        for dungeon in [9595, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606] {
+            let mut body = request(dungeon);
+            body[4] = 2;
+            body[7] = 0;
+            if !crate::campaign86::k_profile() {
+                assert!(!crate::ordinary_catalog::native_ordinary(dungeon));
+                continue;
+            }
+            let mut snap = fixture(json!([[121, 3341, 7]]));
+            let mut state = snap.characters[0].state().unwrap();
+            state["completed_quests"] = json!([3757]);
+            snap.characters[0].state_json = state.to_string();
+            let short = enter(&snap, 20, &body);
+            assert!(!short.admitted);
+            assert_eq!(short.character, snap.characters[0]);
+            state["inventory"] = json!([[121, 3341, 5], [122, 3341, 4]]);
+            snap.characters[0].state_json = state.to_string();
+            let entered = enter(&snap, 20, &body);
+            assert!(entered.admitted, "{dungeon}");
+            let paid = entered.character.state().unwrap();
+            assert_eq!(paid["fatigue"], 96);
+            assert_eq!(paid["inventory"], json!([[122, 3341, 1]]));
+            assert_eq!(entered.runtime.dungeon_difficulty, 2);
+            snap.characters[0] = entered.character;
+            let mut rt = loaded(&snap, &entered.runtime);
+            let layout = crate::ordinary_catalog::hunt_layout(dungeon).unwrap();
+            let data: Value = serde_json::from_slice(
+                crate::ordinary_catalog::additional(dungeon)
+                    .unwrap()
+                    .1
+                    .metadata,
+            )
+            .unwrap();
+            for (index, room) in layout.rooms.iter().enumerate() {
+                if index > 0 {
+                    let moved = travel(&snap, &rt, [room.x, room.y]);
+                    rt = loaded(&snap, &moved.runtime);
+                }
+                assert_eq!(rt.map_id, room.map, "{dungeon}/{index}");
+                assert!(
+                    crate::ordinary3_combat::combat_supported(&snap, &snap.characters[0], &rt)
+                        .unwrap()
+                );
+                for actor in data["Maps"][index]["Actors"].as_array().unwrap() {
+                    let packets = hit(&mut snap, &mut rt, actor["Id"].as_u64().unwrap() as u16);
+                    assert!(packets.iter().any(|p| p.opcode == 38), "{dungeon}/{index}");
+                }
+            }
+            assert!(rt.settlement_started, "{dungeon}");
+            assert_eq!(snap.characters[0].state().unwrap()["fatigue"], 96);
+        }
+    }
+    #[test]
+    fn starter86_sky_castle_base_towers_preserve_story_gate_and_first_combat() {
+        if !crate::campaign86::k_profile() {
+            assert!(!crate::ordinary_catalog::native_ordinary(10));
+            return;
+        }
+        assert!(!crate::ordinary_catalog::native_ordinary(11));
+        for dungeon in [10, 12, 13, 14, 15, 17] {
+            let mut body = request(dungeon);
+            body[7] = 0;
+            let mut s = fixture(json!([]));
+            assert!(!enter(&s, 40, &body).admitted);
+            let mut state = s.characters[0].state().unwrap();
+            state["completed_quests"] = json!([3161, 3167]);
+            s.characters[0].state_json = state.to_string();
+            assert!(!enter(&s, 38, &body).admitted);
+            body[4] = 2;
+            assert!(!enter(&s, 40, &body).admitted);
+            for difficulty in [0, 1] {
+                let mut snap = s.clone();
+                body[4] = difficulty;
+                let entered = enter(&snap, 40, &body);
+                assert!(entered.admitted, "{dungeon} / {difficulty}");
+                assert_eq!(entered.runtime.dungeon_difficulty, difficulty);
+                snap.characters[0] = entered.character;
+                let mut rt = loaded(&snap, &entered.runtime);
+                assert!(
+                    crate::ordinary3_combat::combat_supported(&snap, &snap.characters[0], &rt)
+                        .unwrap()
+                );
+                let packets = hit(&mut snap, &mut rt, 402);
+                assert!(packets.iter().any(|p| p.opcode == 38), "{dungeon}");
+            }
+        }
+    }
+    #[test]
+    fn starter86_saved_switch_survives_first_room_and_repeated_loading() {
+        let mut row = fixture(json!([])).characters.remove(0);
+        // In non-growth mode the C16 transaction has already normalized
+        // fatigue_day before the generic C37 selection projection.
+        let mut state =
+            crate::daily_fatigue::normalize_fatigue(&row.state().unwrap(), NOW).unwrap();
+        state["skill_switch_cn"] = json!({"Skill":38,"Parts":[]});
+        row.state_json = state.to_string();
+        let original = row.clone();
+        let ctx = RoomLoadingContext {
+            current_owner: true,
+            now: NOW,
+            has_room: true,
+            room_type: Some(128),
+            skill_contract: false,
+            privilege_enabled: false,
+            privilege_until: 0,
+        };
+        for dungeon in [7, 103] {
+            let mut rt = RoomRuntime {
+                phase: "DungeonSelect".into(),
+                dungeon_id: dungeon,
+                map_id: 58553,
+                ..Default::default()
+            };
+            for first in [true, false] {
+                let plan =
+                    crate::room_loading::plan_loading_with_switch(Some(&row), &rt, &ctx, false)
+                        .unwrap();
+                assert!(plan.accepted);
+                assert_eq!(plan.first_load, first);
+                assert_eq!(plan.packets[0].opcode, 37);
+                assert_eq!(plan.packets[0].body, [1]);
+                assert_eq!(plan.packets[1].opcode, 30);
+                assert!(plan.packets.iter().any(|p| p.opcode == 1361));
+                assert!(row == original);
+                rt = plan.runtime;
+            }
+        }
     }
     fn loaded(s: &NativeAccountSnapshot, rt: &RoomRuntime) -> RoomRuntime {
         let loaded = plan_loading(

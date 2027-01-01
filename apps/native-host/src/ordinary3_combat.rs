@@ -259,8 +259,13 @@ fn loot_catalog(dungeon: u32, level: i32) -> Result<&'static Catalog, StoreError
     DATA[index]
         .get_or_init(|| {
             let data: Catalog = serde_json::from_slice(route.metadata).map_err(|_| invalid())?;
+            let source = if crate::ordinary_catalog::sky_castle(dungeon) {
+                crate::ordinary_catalog::SKY_SOURCE_COMMIT
+            } else {
+                crate::ordinary_catalog::SOURCE_COMMIT
+            };
             if data.schema != 1
-                || data.source_commit != crate::ordinary_catalog::SOURCE_COMMIT
+                || data.source_commit != source
                 || data.dungeon != route.dungeon
                 || data.level != i32::from(route.monster_level)
                 || !data.story_drop_without_accepted
@@ -1042,6 +1047,14 @@ pub fn roll_loot(
     if context.equipment_percent < 0 || context.world_percent < 0 {
         return Err(invalid());
     }
+    // These ordinary Anton placements have no C# independent rows and
+    // do not use the story drop table. Do not substitute a raid reward.
+    if crate::ordinary_catalog::hunt_layout(context.dungeon).is_some() {
+        if context.difficulty != 2 || context.level != 115 || !source_placement(context)? {
+            return Err(invalid());
+        }
+        return Ok(Vec::new());
+    }
     if context.dungeon == 10 && !map10_source_placement(context)? {
         return Err(invalid());
     }
@@ -1058,18 +1071,23 @@ pub fn roll_loot(
     }
     Ok(loot)
 }
-// The only map10 source provider currently verified is the fixed ordinary
-// normal-difficulty solo base route. Never use another map or actor code
-// with this metadata. This is content validation, not an active-run proof.
+// The growth pack has both difficulties and uses the same base placements.
+// Quest 3163/3164 belongs to the separate tower, never to this provider.
 fn map10_source_placement(context: &LootContext) -> Result<bool, StoreError> {
     if context.dungeon != 10
         || context.level != 20
-        || context.difficulty != 0
-        || context.members != 1
+        || if crate::campaign86::k_profile() {
+            !(0..=1).contains(&context.difficulty) || !(1..=4).contains(&context.members)
+        } else {
+            context.difficulty != 0 || context.members != 1
+        }
     {
         return Ok(false);
     }
-    Ok(maps(10)?
+    source_placement(context)
+}
+fn source_placement(context: &LootContext) -> Result<bool, StoreError> {
+    Ok(maps(context.dungeon)?
         .maps
         .iter()
         .find(|map| map.map == context.map)
@@ -1428,6 +1446,7 @@ pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// objectives. Story mazes and quest reward callbacks own separate plans.
 pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
     quests.is_empty()
+        || (crate::campaign86::k_profile() && quests.iter().all(|id| matches!(*id, 13050 | 13053)))
         || crate::ordinary_catalog::district(dungeon)
             .is_some_and(|district| quests.iter().all(|id| *id == district.auto_quest))
 }
@@ -1851,19 +1870,30 @@ fn plan39_core(
     out.packets.push(entry_packet(
         0,
         38,
-        ground_death(
-            match route {
-                CombatRoute::Story3145 => story3145_loot_catalog(monster.level)?,
-                CombatRoute::Story3146 => story3146_loot_catalog(monster.level)?,
-                CombatRoute::Story3147 => story3147_loot_catalog(monster.level)?,
-                CombatRoute::Story3148 => story3148_loot_catalog(monster.level)?,
-                CombatRoute::Story3149 => story3149_loot_catalog(monster.level)?,
-                CombatRoute::Story3150OneEvent => story3150_actor_catalog(runtime.map_id, monster)?,
-                CombatRoute::Base => loot_catalog(runtime.dungeon_id, i32::from(monster.level))?,
-            },
-            actor as u16,
-            &ground,
-        )?,
+        if !story && crate::ordinary_catalog::anton_hunt(runtime.dungeon_id) {
+            if !ground.is_empty() {
+                return Err(invalid());
+            }
+            encode_ground_death(actor as u16, &[], |_| None)?
+        } else {
+            ground_death(
+                match route {
+                    CombatRoute::Story3145 => story3145_loot_catalog(monster.level)?,
+                    CombatRoute::Story3146 => story3146_loot_catalog(monster.level)?,
+                    CombatRoute::Story3147 => story3147_loot_catalog(monster.level)?,
+                    CombatRoute::Story3148 => story3148_loot_catalog(monster.level)?,
+                    CombatRoute::Story3149 => story3149_loot_catalog(monster.level)?,
+                    CombatRoute::Story3150OneEvent => {
+                        story3150_actor_catalog(runtime.map_id, monster)?
+                    }
+                    CombatRoute::Base => {
+                        loot_catalog(runtime.dungeon_id, i32::from(monster.level))?
+                    }
+                },
+                actor as u16,
+                &ground,
+            )?
+        },
     ));
     let premium = crate::premium_state::PremiumView::read(&snapshot.globals, &row.account_id)?;
     if story && premium.active(84, context.now) {
@@ -2406,7 +2436,10 @@ mod sky_castle_base_combat_content_tests {
                 };
                 assert!(map10_source_placement(&context).unwrap());
                 context.difficulty = 1;
-                assert!(!map10_source_placement(&context).unwrap());
+                assert_eq!(
+                    map10_source_placement(&context).unwrap(),
+                    crate::campaign86::k_profile()
+                );
                 context.difficulty = 0;
                 context.actor = 0;
                 assert!(!map10_source_placement(&context).unwrap());
@@ -2414,6 +2447,9 @@ mod sky_castle_base_combat_content_tests {
             }
         }
         assert_eq!(actors, 78);
-        assert!(!crate::ordinary_catalog::native_ordinary(10));
+        assert_eq!(
+            crate::ordinary_catalog::native_ordinary(10),
+            crate::campaign86::k_profile()
+        );
     }
 }

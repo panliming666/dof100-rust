@@ -520,6 +520,8 @@ pub fn plan(
     if runtime.settlement_started
         || runtime.player_dead
         || target.is_none()
+        || (crate::ordinary_catalog::anton_hunt(runtime.dungeon_id)
+            && target.is_some_and(|(index, _)| (index as i32).abs_diff(runtime.room) != 1))
         || !cleared
         || runtime.hell86.as_ref().is_some_and(|r| r.pending(runtime))
         || !adjacent
@@ -855,6 +857,9 @@ mod sky_castle_base_content_tests {
         assert!(filtered(10, 58600, None).is_err());
         assert!(filtered(10, 57879, None).is_err());
         // Content lookup is not a registration in the existing live gate.
-        assert!(!crate::ordinary_catalog::native_ordinary(10));
+        assert_eq!(
+            crate::ordinary_catalog::native_ordinary(10),
+            crate::campaign86::k_profile()
+        );
     }
 }

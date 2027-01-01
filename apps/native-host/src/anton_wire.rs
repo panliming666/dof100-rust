@@ -224,6 +224,7 @@ impl Member {
 #[derive(Clone, Debug)]
 pub struct Raid {
     pub luke: bool,
+    anton_revival: bool,
     pub id: u32,
     pub state: u8,
     pub phase: u8,
@@ -243,12 +244,21 @@ impl Raid {
         Some(Self {
             id,
             luke: false,
+            anton_revival: false,
             state: 0,
             phase: 0,
             title,
             filter,
             members: vec![leader],
         })
+    }
+
+    /// CN100's ordinary-line Anton NPC sends CREATE_RAID type 8. Like
+    /// FreshRoot, retain it for the UI on every listing/refresh. The server
+    /// lobby remains authoritative; a Luke NPC may also submit type zero.
+    pub fn bind_lobby(&mut self, luke: bool, requested: u8) {
+        self.luke = luke;
+        self.anton_revival = !luke && requested == 8;
     }
 
     pub fn rename(&mut self, title: Vec<u8>) -> Option<()> {
@@ -303,7 +313,12 @@ impl Raid {
         put_text(body, &self.title);
         // Bind the type to the admitted lobby, never to the requested title.
         let phase = if self.state == 0 { u8::MAX } else { self.phase };
-        body.extend([u8::from(self.luke), self.state, phase]);
+        let kind = if self.anton_revival {
+            8
+        } else {
+            u8::from(self.luke)
+        };
+        body.extend([kind, self.state, phase]);
         body.extend([0; 4]);
         let mut flags = [0; 12];
         flags[8] = self.filter;
@@ -610,6 +625,20 @@ mod tests {
         assert!(parse(656, &[0, 1, 0, 0, 0, b' ']).is_none());
         assert!(Member::new(0, "Zero", 0, 0).is_none());
         assert!(Member::new(1, &"安".repeat(16), 0, 0).is_none());
+    }
+
+    #[test]
+    fn starter86_recruiting_and_refresh_retain_anton_revival_kind() {
+        for (luke, requested, expected) in
+            [(false, 8, 8), (false, 0, 0), (true, 0, 1), (true, 8, 1)]
+        {
+            let mut r = raid();
+            r.bind_lobby(luke, requested);
+            let frames = r.created();
+            assert_eq!(frames[0].body[16], expected);
+            assert_eq!(frames[1].body[20], expected);
+            assert_eq!(r.modify(false).body[20], expected);
+        }
     }
 
     #[test]

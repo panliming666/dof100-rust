@@ -69,6 +69,8 @@ struct Entry {
     #[serde(default)]
     origin_area: Option<u32>,
     #[serde(default)]
+    cost: Option<[i64; 2]>,
+    #[serde(default)]
     difficulty_bodies: Vec<DifficultyBody>,
     first_map: u32,
     rooms: Vec<u32>,
@@ -119,6 +121,69 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
     DATA[index]
         .get_or_init(|| {
             let value: Entry = serde_json::from_slice(route.metadata).map_err(|_| invalid())?;
+            if let Some(layout) = crate::ordinary_catalog::hunt_layout(dungeon) {
+                let door = value.door.as_ref().ok_or_else(invalid)?;
+                let gate = value.gate.as_ref().ok_or_else(invalid)?;
+                if value.dungeon != dungeon
+                    || value.first_map != layout.first_map
+                    || !value
+                        .rooms
+                        .iter()
+                        .copied()
+                        .eq(layout.rooms.iter().map(|r| r.map))
+                    || !value
+                        .maps
+                        .iter()
+                        .map(|r| r.map)
+                        .eq(value.rooms.iter().copied())
+                    || value.origin_town != Some(20)
+                    || value.origin_area != Some(2)
+                    || value.cost != Some([3341, 8])
+                    || gate["Id"] != 28
+                    || gate["Finished"] != 3757
+                    || door["Gate"] != 28
+                    || door["StartCost"] != 4
+                    || door["Level"] != 85
+                    || door["Party"] != 0
+                    || door["DifficultyMask"] != 31
+                    || door["FixedDifficulty"] != 2
+                {
+                    return Err(invalid());
+                }
+                return Ok(value);
+            }
+            // West Coast has two towers. Only 10 is the permanent one,
+            // 11 remains available solely through the live quest route.
+            if crate::ordinary_catalog::sky_castle(dungeon) {
+                let door = value.door.as_ref().ok_or_else(invalid)?;
+                let gate = value.gate.as_ref().ok_or_else(invalid)?;
+                if value.dungeon != dungeon
+                    || value.entry_rule.is_some()
+                    || !value.on_entry_candidates.is_empty()
+                    || value.rooms.first() != Some(&value.first_map)
+                    || value.origin_town != Some(40)
+                    || value.origin_area != Some(7)
+                    || gate["Id"] != 185
+                    || gate["Level"] != 17
+                    || gate["Finished"] != 3161
+                    || door["Gate"] != 185
+                    || door["StartCost"] != 1
+                    || door["Party"] != 0
+                    || door["Fatigue"] != 0
+                    || door["DifficultyMask"] != 3
+                    || door["FixedDifficulty"] != -1
+                    || door["Active"] != json!([])
+                    || door["Finished"] != json!([3167])
+                    || door["LockQuest"] != 0
+                    || value.difficulty_bodies.len() != 2
+                    || value.difficulty_bodies[0].difficulty != 0
+                    || value.difficulty_bodies[1].difficulty != 1
+                    || value.difficulty_bodies[0].body28 != value.body28
+                {
+                    return Err(invalid());
+                }
+                return Ok(value);
+            }
             if value.dungeon != dungeon
                 || value.entry_rule.is_some()
                 || !value.on_entry_candidates.is_empty()
@@ -371,7 +436,10 @@ fn selected_difficulty(dungeon: u32, requested: u8) -> Result<u8, StoreError> {
     if requested > 4 {
         return Err(invalid());
     }
-    if crate::ordinary_catalog::district(dungeon).is_some() {
+    if crate::ordinary_catalog::hunt_layout(dungeon).is_some() {
+        return Ok(2);
+    }
+    if !entry(dungeon)?.difficulty_bodies.is_empty() {
         let mask = entry(dungeon)?
             .door
             .as_ref()
@@ -410,6 +478,23 @@ fn admission_feedback(
     if selected_difficulty(dungeon, requested).is_err() {
         return Ok(Some("入场 · 请按当前剧情可选的难度重新选图。".to_owned()));
     }
+    if crate::ordinary_catalog::anton_hunt(dungeon)
+        && !crate::quests::NativeQuestCatalog::pinned()?
+            .effective_completed(row)?
+            .contains(&3757)
+    {
+        return Ok(Some(
+            "安徒恩 · 请先完成通往苍穹贵族号的主线任务。".to_owned(),
+        ));
+    }
+    if crate::ordinary_catalog::sky_castle(dungeon) {
+        let done = crate::quests::NativeQuestCatalog::pinned()?.effective_completed(row)?;
+        if !done.contains(&3161) || !done.contains(&3167) {
+            return Ok(Some(
+                "天空之城 · 请先完成进入天空之城的主线任务。".to_owned(),
+            ));
+        }
+    }
     if let Some(district) = crate::ordinary_catalog::district(dungeon)
         && !crate::quests::NativeQuestCatalog::pinned()?
             .effective_completed(row)?
@@ -421,6 +506,46 @@ fn admission_feedback(
         )));
     }
     Ok(None)
+}
+
+/// Stage the entrance debit on the candidate character so an admission
+/// failure (including partial payment across stacks) leaves both ledgers intact.
+fn hunt_payment(
+    state: &Value,
+    now: i64,
+    [item, mut needed]: [i64; 2],
+) -> Result<Option<Value>, StoreError> {
+    let mut inventory = crate::period_inventory::effective_inventory(state, now);
+    inventory.sort_by_key(|stack| stack.0);
+    if inventory.windows(2).any(|w| w[0].0 == w[1].0) {
+        return Ok(None);
+    }
+    let mut next = state.clone();
+    for (slot, id, count) in &mut inventory {
+        if *id != item
+            || *count <= 0
+            || !crate::terranium_sale::material_slot(state, *slot)
+            || crate::terranium_sale::locked_for_craft(state, *slot)
+        {
+            continue;
+        }
+        let taken = needed.min(*count);
+        *count -= taken;
+        needed -= taken;
+        if *count == 0
+            && !crate::tutorial_flags::clear_position(&mut next, state, *slot, false, now)
+        {
+            return Ok(None);
+        }
+        if needed == 0 {
+            break;
+        }
+    }
+    if needed != 0 {
+        return Ok(None);
+    }
+    inventory.retain(|stack| stack.2 != 0);
+    crate::period_inventory::write_remaining_inventory(&next, &inventory, now).map(Some)
 }
 
 fn base_quest_scope(
@@ -683,7 +808,17 @@ pub fn plan(
     }
     let limit = raw_limit.clamp(0, 65535);
     let current = number(state.get("fatigue"), limit).clamp(0, limit);
-    let remaining = if tournament {
+    let hunt = !story && crate::ordinary_catalog::anton_hunt(dungeon);
+    let remaining = if hunt {
+        let cost = entry(dungeon)?.cost.ok_or_else(invalid)?;
+        let Some(next) = hunt_payment(&state, context.now, cost)? else {
+            packets.push(packet(1, 16, vec![0, 20, 0]));
+            feedback(&mut packets, "安徒恩 · 入场需要 8 个魔刹石。")?;
+            return Ok(finish(row.clone(), context.runtime.clone(), packets, false));
+        };
+        state = next;
+        current.saturating_sub(4).max(0)
+    } else if tournament {
         current
     } else {
         current.saturating_sub(1).max(0)
@@ -841,7 +976,7 @@ pub fn plan(
             0,
         ],
     ));
-    if runtime.hell86.is_some() {
+    if hunt || runtime.hell86.is_some() {
         packets.extend(crate::wisdom_pillar::entry::inventory_changes(
             row,
             &character,
@@ -945,7 +1080,7 @@ fn ordinary_bodies(
     let story3149 = runtime.siroco_chain_quest == 3149;
     let story3150 = runtime.siroco_chain_quest == 3150;
     let story3151 = runtime.siroco_chain_quest == 3151;
-    let raw_info = if crate::ordinary_catalog::district(dungeon).is_some() {
+    let raw_info = if !entry.difficulty_bodies.is_empty() {
         &entry
             .difficulty_bodies
             .get(usize::from(runtime.dungeon_difficulty))
@@ -960,6 +1095,15 @@ fn ordinary_bodies(
     }
     if let Some(run) = &runtime.hell86 {
         run.info(&mut info)?;
+    }
+    if let Some(layout) = crate::ordinary_catalog::hunt_layout(dungeon) {
+        let boss = layout
+            .rooms
+            .iter()
+            .find(|r| r.map == layout.boss_map)
+            .ok_or_else(invalid)?;
+        info[8] = boss.x;
+        info[9] = boss.y;
     }
     if let Some(route) = route {
         info[7] = if route.maze != 255 {
@@ -1117,7 +1261,10 @@ mod gate19_admission {
             row.state_json =
                 json!({"completed_quests":[3779],"accepted_quests":[13050]}).to_string();
             runtime.accepted_quests = vec![13050];
-            assert!(!remember_admitted(&row, &runtime, dungeon, 0).unwrap());
+            assert_eq!(
+                remember_admitted(&row, &runtime, dungeon, 0).unwrap(),
+                crate::campaign86::k_profile()
+            );
             row.state_json =
                 json!({"completed_quests":[3779],"accepted_quests":[13053]}).to_string();
             runtime.accepted_quests = vec![13053];

@@ -266,10 +266,11 @@ pub fn execute(
     ack.extend(request.count.to_le_bytes());
     ack.push(2);
     ack.extend(request.target.to_le_bytes());
-    let packets = vec![
+    let mut packets = vec![
         packet(1, 19, ack),
         packet(0, 13, personal_cargo_body(&logical, now)?),
     ];
+    packets.extend(crate::bag_protection::cargo_pins(&logical, now)?);
     Ok(PersonalMoveResult {
         prepared: Some(prepared),
         packets,

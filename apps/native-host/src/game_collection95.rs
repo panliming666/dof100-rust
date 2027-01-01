@@ -46,6 +46,14 @@ struct Rule {
     pet: bool,
     #[serde(skip)]
     hope_equipment: bool,
+    gear: bool,
+    package: bool,
+    emblem: bool,
+    fee: i64,
+    abilities: Vec<Vec<u8>>,
+    lottery: Vec<[u32; 3]>,
+    offers: BTreeMap<u32, [u32; 3]>,
+    custody: BTreeMap<String, BTreeSet<u32>>,
 }
 pub(crate) fn validate() -> Result<(), StoreError> {
     if crate::campaign86::j_profile() {
@@ -58,7 +66,9 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = std::env::var_os("DNF100_STORY86_DIR")?;
-        let hash = if crate::campaign86::o_profile() {
+        let hash = if crate::campaign86::p_profile() {
+            "db8159a57301691c109e0a3230fff0c0e1515a6c1f67338ee4b1c653f06a5798"
+        } else if crate::campaign86::o_profile() {
             O_HASH
         } else {
             HASH
@@ -67,6 +77,35 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     })
     .as_ref()
     .ok_or(BAD)
+}
+
+#[path = "game_growth_items.rs"]
+pub(super) mod growth;
+
+pub(crate) fn custody_contains(group: &str, item: u32) -> bool {
+    crate::campaign86::p_profile()
+        && catalog()
+            .ok()
+            .and_then(|c| c.get(&0))
+            .and_then(|r| r.custody.get(group))
+            .is_some_and(|items| items.contains(&item))
+}
+pub(crate) fn story86_category(item: u32) -> Option<(i32, i32)> {
+    if !crate::campaign86::p_profile() {
+        return None;
+    }
+    let rule = catalog().ok()?.get(&item)?;
+    if rule.emblem {
+        Some((289, 344))
+    } else if rule.gear {
+        Some((9, 64))
+    } else if rule.material {
+        Some((121, 176))
+    } else if rule.limit > 0 && item > 1 {
+        Some((65, 120))
+    } else {
+        None
+    }
 }
 
 const HOPE_BEFORE: u32 = 100000000;
@@ -151,7 +190,13 @@ fn shop_rules(item: u32) -> Result<&'static Catalog, StoreError> {
     }
 }
 fn durability(item: i64) -> Option<u16> {
-    if crate::campaign86::j_profile() && crate::hope_gear::is_gear(item) {
+    if crate::campaign86::j_profile() && crate::hope_gear::is_gear(item)
+        || crate::campaign86::p_profile()
+            && catalog()
+                .ok()?
+                .get(&u32::try_from(item).ok()?)
+                .is_some_and(|r| r.gear)
+    {
         crate::repair_catalog::max_durability(item.try_into().ok()?).ok()
     } else {
         Some(0)
@@ -281,7 +326,9 @@ impl Stock<'_> {
             r.2 += count;
             return Ok((r.0, r.2));
         }
-        let slot = (if rule.hope_equipment {
+        let slot = (if rule.emblem {
+            289..=344
+        } else if rule.hope_equipment || rule.gear {
             9..=64
         } else {
             65..=176
@@ -293,7 +340,9 @@ impl Stock<'_> {
     }
 }
 fn position(state: &Value, rule: &Rule, slot: i32) -> bool {
-    if rule.hope_equipment {
+    if rule.emblem {
+        (289..=344).contains(&slot)
+    } else if rule.hope_equipment || rule.gear {
         (9..=40 + crate::tutorial_flags::expansion(state)).contains(&slot)
     } else if rule.material {
         crate::terranium_sale::material_slot(state, slot)
@@ -481,7 +530,44 @@ fn publish_gift(
     gift: GiftPlan,
     now: i64,
 ) -> io::Result<()> {
-    send(w, 1, 160, &crate::dark_remodel::opened(&gift))?;
+    if catalog()
+        .ok()
+        .and_then(|c| c.get(&(gift.source as u32)))
+        .is_some_and(|r| r.package)
+    {
+        let [lo, hi] = gift.slot.to_le_bytes();
+        send(w, 1, 510, &[1, lo, hi])?;
+    } else {
+        send(w, 1, 160, &crate::dark_remodel::opened(&gift))?;
+    }
+    publish_inventory(w, saved, before, now)?;
+    for packet in choices::new_avatars(&saved.character, &gift, now).map_err(db)? {
+        send(w, 0, 916, &packet)?;
+    }
+    if gift.rewards.iter().any(|r| r.kind == "creature") {
+        let pets = crate::pet_inventory::read_pets(&saved.character).map_err(db)?;
+        send(
+            w,
+            0,
+            105,
+            &crate::pet_inventory::pet_details_body(&pets).map_err(db)?,
+        )?;
+        send(
+            w,
+            0,
+            13,
+            &crate::pet_inventory::pet_bag_body(&pets).map_err(db)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn publish_inventory(
+    w: &mut SharedWriter,
+    saved: &PreparedSessionCommand,
+    before: Value,
+    now: i64,
+) -> io::Result<()> {
     let after = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)
         .map_err(db)?
         .state()
@@ -509,27 +595,8 @@ fn publish_gift(
             send(w, 0, 14, &body)?;
         }
     }
-    for packet in choices::new_avatars(&saved.character, &gift, now).map_err(db)? {
-        send(w, 0, 916, &packet)?;
-    }
-    if gift.rewards.iter().any(|r| r.kind == "creature") {
-        let pets = crate::pet_inventory::read_pets(&saved.character).map_err(db)?;
-        send(
-            w,
-            0,
-            105,
-            &crate::pet_inventory::pet_details_body(&pets).map_err(db)?,
-        )?;
-        send(
-            w,
-            0,
-            13,
-            &crate::pet_inventory::pet_bag_body(&pets).map_err(db)?,
-        )?;
-    }
     Ok(())
 }
-
 pub(super) fn apply(
     w: &mut SharedWriter,
     s: &mut Session,
@@ -538,7 +605,7 @@ pub(super) fn apply(
     body: &[u8],
     millis: i64,
 ) -> io::Result<bool> {
-    if !matches!(opcode, 21 | 160) || !crate::campaign86::single_awakening() {
+    if !matches!(opcode, 21 | 160 | 510) || !crate::campaign86::single_awakening() {
         return Ok(false);
     }
     let now = millis.div_euclid(1000);
@@ -568,7 +635,22 @@ pub(super) fn apply(
         if !shop_rules(item).is_ok_and(|c| c.get(&item).is_some_and(|r| r.opens())) {
             return Ok(false);
         }
-        opening(body, item)
+        if shop_rules(item).is_ok_and(|c| c[&item].package) {
+            if opcode == 510 && body.len() == 3 && body[2] == 0 {
+                Ok(Action::Open {
+                    item,
+                    slot: slot as u16,
+                    count: 1,
+                    selection: vec![],
+                })
+            } else {
+                Err(BAD)
+            }
+        } else if opcode == 510 {
+            return Ok(false);
+        } else {
+            opening(body, item)
+        }
     };
     let result = if current_town_owner(s, svc)?
         && s.room_runtime.phase == "Town"
@@ -974,7 +1056,11 @@ mod tests {
                 }
             }
         }
-        assert_eq!(count, (165, 107, 3811));
+        if crate::campaign86::p_profile() {
+            assert!(count.0 > 1300 && count.1 >= 107 && count.2 > 3811);
+        } else {
+            assert_eq!(count, (165, 107, 3811));
+        }
     }
     #[test]
     #[ignore = "private I exchange catalog"]

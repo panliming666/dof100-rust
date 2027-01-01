@@ -126,6 +126,9 @@ pub(crate) mod pixel_entry_delivery;
 pub(crate) use pixel_entry_delivery::TripWrite;
 #[path = "game_collection95.rs"]
 pub(crate) mod collection95;
+pub(crate) mod item_categories {
+    pub(crate) use super::collection95::{custody_contains, story86_category};
+}
 #[path = "game_private_chat.rs"]
 mod private_chat_delivery;
 #[path = "game_random_gift.rs"]
@@ -1358,6 +1361,16 @@ fn publish_town_login_switch(
         return Err(error);
     }
     replay.map_err(db)?;
+    for pin in crate::bag_protection::cargo_pins(row, now).map_err(db)? {
+        writer.write_c1_packet(
+            MessageKey {
+                class: pin.class,
+                opcode: pin.opcode,
+            },
+            &pin.body,
+            pin.compressed,
+        )?;
+    }
     session.room_runtime.town_avatar_refresh_pending = false;
     session.town_login_ready_since = Some(services.clock.monotonic_millis()?);
     Ok(())
@@ -7147,7 +7160,21 @@ fn connection(
                 send(&mut writer, 1, 21, &[0, 4, 0])?;
                 continue;
             }
-            if matches!(packet.key.opcode, 21 | 160)
+            if crate::campaign86::p_profile()
+                && matches!(packet.key.opcode, 27 | 64 | 237)
+                && collection95::growth::handle(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?
+            {
+                continue;
+            }
+            if (matches!(packet.key.opcode, 21 | 160)
+                || packet.key.opcode == 510 && crate::campaign86::p_profile())
                 && crate::campaign86::single_awakening()
                 && collection95::apply(
                     &mut writer,
@@ -8049,6 +8076,36 @@ fn connection(
                                     p.compressed,
                                 )?;
                             }
+                            continue;
+                        }
+                    }
+                    // The strict warm path needs a fully unchanged account for writes.
+                    // The owner's overview is still readable on an earned milestone.
+                    if crate::campaign86::p_profile() {
+                        if session.room_runtime.phase == "Town"
+                            && session.room_runtime.backpack_init_sent
+                            && session.room_runtime.dungeon_id == 0
+                            && current_town_owner(&session, services)?
+                            && let Some(row) = session.selected.as_ref()
+                            && let Ok(snapshot) = services.store.account_snapshot(&row.account_id)
+                            && let Ok(packets) = crate::adventure_day::growth_owner_overview(
+                                &snapshot,
+                                row,
+                                (now / 1000) as i64,
+                            )
+                        {
+                            for p in packets {
+                                writer.write_packet(
+                                    MessageKey {
+                                        class: p.class,
+                                        opcode: p.opcode,
+                                    },
+                                    &p.body,
+                                    p.compressed,
+                                )?;
+                            }
+                        } else {
+                            send(&mut writer, 1, 1395, &[0, 1, 0])?;
                         }
                     }
                 }
@@ -9666,6 +9723,10 @@ fn connection(
                                 response.compressed,
                             )?;
                         }
+                    } else if crate::campaign86::p_profile()
+                        && current_town_owner(&session, services)?
+                    {
+                        collection95::growth::reject_purchase(&mut writer, &session, &packet.body)?;
                     }
                 }
                 19 => {
@@ -15923,7 +15984,8 @@ fn connection(
                         current: story3147_current_town_owner(&session, services)?,
                         // C81 is a town action in the independent campaign.
                         original_town: session.room_runtime.phase == "Town"
-                            && ((session.room_runtime.town == 38 && session.room_runtime.area == 1)
+                            && ((session.room_runtime.town == 38
+                                && session.room_runtime.area == 1)
                                 || crate::campaign86::configured().map_err(db)?.is_some())
                             && session.room_runtime.backpack_init_sent
                             && !session.entry_quest_pending

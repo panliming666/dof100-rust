@@ -41,7 +41,20 @@ fn plain_range(item: i64) -> Option<i32> {
 // Source-confirmed ordinary armor only. Specialized/unknown equipment
 // remains outside this position and instance-attribute path.
 pub(crate) fn ordinary_gear(item: i64) -> bool {
-    crate::ordinary_armor_catalog::lookup(item).is_some()
+    crate::ordinary_armor_catalog::lookup(item).is_some() || growth_gear(item)
+}
+// Cross-check both the free-binding C# catalog and the Rust equipment slot.
+// Special, bound and time-limited items keep their independent routes.
+pub(crate) fn growth_gear(item: i64) -> bool {
+    crate::campaign86::k_profile()
+        && u32::try_from(item)
+            .is_ok_and(|id| crate::game::item_categories::custody_contains("gear", id))
+        && matches!(
+            crate::skill_switch_projection::SkillSwitchCatalog::pinned()
+                .ok()
+                .and_then(|c| c.known_equipment_rule(item)),
+            Some([11..=16 | 21..=23, _, 9, 64, 0])
+        )
 }
 // Only the original individually held, nonrepairable title is admitted
 // to the two ordinary custody paths. Keep the worn and shared catalogs intact.
@@ -108,7 +121,16 @@ fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     }
     found == 1
 }
+// A quantity, cooldown or quest counter equal to a slot number is not a
+// reference to that slot. Growth positions use explicit indexed maps. Keep
+// rejecting opaque slot/bag metadata and malformed or aliased positions.
+pub(crate) fn growth_slot_evidence(state: &Value, key: i32) -> bool {
+    has_slot_evidence(state, key, true)
+}
 fn slot_evidence(state: &Value, key: i32) -> bool {
+    has_slot_evidence(state, key, crate::campaign86::k_profile())
+}
+fn has_slot_evidence(state: &Value, key: i32, growth: bool) -> bool {
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
             && text.bytes().all(|b| b.is_ascii_digit())
@@ -126,6 +148,56 @@ fn slot_evidence(state: &Value, key: i32) -> bool {
     }
     state.as_object().is_none_or(|root| {
         root.iter().any(|(name, value)| {
+            if growth && !value.is_null() {
+                match name.as_str() {
+                    "unsealed"
+                    | "durability"
+                    | "equipment_craft"
+                    | "change_ability"
+                    | "adventure_item_expiry"
+                    | "equipment_lock"
+                    | "sort_lock"
+                    | "inventory_locks" => {
+                        return value.as_object().is_none_or(|map| {
+                            map.keys().any(|k| {
+                                k.parse::<i32>()
+                                    .ok()
+                                    .is_none_or(|n| n < 0 || n.to_string() != *k || n == key)
+                            })
+                        });
+                    }
+                    "quest_clear_counts" | "epic_hunt_counts"
+                        if value.as_object().is_some_and(|m| {
+                            m.iter()
+                                .all(|(k, v)| k.parse::<u32>().is_ok() && v.is_u64())
+                        }) =>
+                    {
+                        return false;
+                    }
+                    "watched_cutscenes"
+                        if value
+                            .as_array()
+                            .is_some_and(|a| a.iter().all(Value::is_u64)) =>
+                    {
+                        return false;
+                    }
+                    "ex_equip_slot_stat"
+                    | "pet_inventory_locks"
+                    | "pet_locks"
+                    | "medal_inventory"
+                    | "worn_talisman"
+                    | "jade_inventory"
+                    | "avatar_dyes"
+                    | "skill_commands" => return false,
+                    _ if name.contains("unknown_slot")
+                        || name.ends_with("_slot_metadata")
+                        || name.ends_with("_slot_attributes") =>
+                    {
+                        return true;
+                    }
+                    _ => (),
+                }
+            }
             // Worn avatars use their own positions. The third field of a
             // newcomer avatar is 15 days, not a link to the pants slot.
             // Keep opaque or extended records subject to the normal guard.
@@ -325,7 +397,16 @@ pub(crate) fn growth_stack(item: i64) -> Option<(i32, i64)> {
         490986800 => Some((121, 1_000_000)),
         72683718 | 3330 | 10007367 | 10158964 | 3171 | 3326 => Some((121, i64::from(i32::MAX))),
         crate::classic_jar::JAR => Some((65, i64::from(i32::MAX))),
-        51 => Some((65, 1)),
+        51 | 1143..=1147 | 1198 => Some((65, 1)),
+        2681762 => Some((121, 1_000_000_000)),
+        5050520 | 10007850 | 897 | 490025786 | 490710318 | 490025682 => {
+            Some((65, i64::from(i32::MAX)))
+        }
+        _ if u32::try_from(item)
+            .is_ok_and(|id| crate::game::item_categories::custody_contains("supplies", id)) =>
+        {
+            Some((65, i64::from(i32::MAX)))
+        }
         _ => Some((
             crate::classic_jar::reward_start(item)?,
             crate::classic_jar::stack_cap(item)?,
@@ -945,11 +1026,11 @@ fn plan_positions(
         else {
             return Ok(Plan::Reject(false));
         };
-        if !matches!(range, (65, 120) | (121, 176)) || phase != "Town"
+        if !matches!(range, (65, 120) | (121, 176) | (289,344)) || phase != "Town"
             || !gear_positions_known(&state, &[first, second])
             || ![a, b].into_iter().all(|s| clean_slot(s) && growth_supply(s, &state, now, range))
             // Without a verified stack limit only relocation is allowed.
-            || (request.count > 0 && b.1 > 0 && growth_stack(a.1).is_none())
+            || (request.count > 0 && (b.1 > 0 || i64::from(request.count) != a.2) && growth_stack(a.1).is_none())
         {
             return Ok(Plan::Reject(false));
         }
@@ -1413,6 +1494,87 @@ mod remy_move_tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_reversed_empty_drag_recovers_after_rejection() {
+        let now = 1798300000;
+        let mut s = fixture(json!([
+            [67, 1085, 56],
+            [68, 1198, 1],
+            [69, 2600014, 200000],
+            [121, 2681762, 30000],
+            [289, 490718786, 3]
+        ]));
+        let mut state = s.characters[0].state().unwrap();
+        state["quest_clear_counts"] = json!({"5":68,"6":67,"10":69});
+        state["durability"] = json!({"10":5});
+        s.characters[0].state_json = state.to_string();
+        for (name, value) in [
+            ("other_links", json!({"source":68})),
+            ("other_links", json!({"target":6})),
+            ("inventory_locks", json!({"68":true})),
+            ("equipment_lock", json!({"6":1198})),
+            ("sort_lock", json!({"68":1085})),
+            ("sort_lock", json!({"68":1198})),
+        ] {
+            let mut blocked = state.clone();
+            blocked[name] = value;
+            if name == "sort_lock" && blocked[name]["68"] == 1198 {
+                blocked["equipment_lock"] = json!({"68":1198});
+            }
+            let mut temporary = s.clone();
+            temporary.characters[0].state_json = blocked.to_string();
+            assert!(
+                matches!(
+                    plan(
+                        &temporary,
+                        &temporary.characters[0],
+                        request(6, 0, 68, 1198, 0),
+                        "Town",
+                        now
+                    )
+                    .unwrap(),
+                    Plan::Reject(_)
+                ),
+                "{name}"
+            );
+        }
+        for (from, item, to, count) in [
+            (68, 1198, 6, 1),
+            (67, 1085, 5, 56),
+            (69, 2600014, 4, 200000),
+            (289, 490718786, 323, 3),
+        ] {
+            assert!(matches!(
+                plan(
+                    &s,
+                    &s.characters[0],
+                    request(to, 0, 121, 2681762, 0),
+                    "Town",
+                    now
+                )
+                .unwrap(),
+                Plan::Reject(_)
+            ));
+            let Plan::Changed { character, .. } = plan(
+                &s,
+                &s.characters[0],
+                request(to, 0, from, item, 0),
+                "Town",
+                now,
+            )
+            .unwrap() else {
+                panic!("empty first C19")
+            };
+            assert!(
+                character.state().unwrap()["inventory"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!([to, item, count]))
+            );
+            s.characters[0] = character;
+        }
+    }
     #[test]
     #[ignore = "requires private growth profile"]
     fn starter86_materials_and_jar_move_and_withdraw() {

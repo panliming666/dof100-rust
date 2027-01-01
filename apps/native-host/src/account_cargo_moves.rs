@@ -117,15 +117,38 @@ pub fn confirmed_box_plan(
         .map(|value| value.map(|value| (value.character, value.globals, value.target)))
 }
 fn ordinary_gear(item: i64) -> bool {
-    crate::ordinary_armor_catalog::lookup(item).is_some()
+    crate::main_bag_moves::ordinary_gear(item)
 }
 // Source account policy explicitly lists these ordinary recovery stacks
 // as free. The tutorial recovery template 8474 is trade-bound.
 fn shared_recovery(item: i64) -> bool {
     matches!(item, 1107 | 1113)
 }
+fn growth_shared_stack(item: i64) -> Option<(i32, i64)> {
+    let row = crate::main_bag_moves::growth_stack(item)?;
+    (matches!(row.0, 65 | 121)
+        && crate::game::item_categories::custody_contains("shared", u32::try_from(item).ok()?))
+    .then_some(row)
+}
+// List 12 uses a virtual list 2 to move equipment attributes. Personal
+// sort pins belong to the character's actual list 2, not to the shared one.
+fn virtual_transfer(
+    owner: &CharacterRecord,
+    account: &Value,
+) -> Result<CharacterRecord, StoreError> {
+    let mut row = account_cargo::virtual_row(owner, account)?;
+    if crate::campaign86::k_profile() && row.state_json.contains("sort_lock") {
+        let mut state = row.state()?;
+        if let Some(map) = state["sort_lock"].as_object_mut() {
+            map.retain(|k, _| !cargo_key(k));
+            row.state_json = state.to_string();
+        }
+    }
+    Ok(row)
+}
 fn deposit_binding(item: i64) -> bool {
     ordinary_gear(item)
+        || growth_shared_stack(item).is_some()
         || shared_recovery(item)
         || confirmed_box(item).is_some_and(|row| {
             confirmed_box_policy(item, row.binding.as_deref(), false)
@@ -141,6 +164,9 @@ fn deposit_binding(item: i64) -> bool {
 fn plain_range(item: i64) -> Option<i32> {
     if let Some(row) = confirmed_box(item) {
         return Some(row.start);
+    }
+    if let Some((start, _)) = growth_shared_stack(item) {
+        return Some(start);
     }
     if ordinary_gear(item) {
         return Some(9);
@@ -193,6 +219,9 @@ fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     found == 1
 }
 fn slot_evidence(state: &Value, key: i32) -> bool {
+    if crate::campaign86::k_profile() {
+        return crate::main_bag_moves::growth_slot_evidence(state, key);
+    }
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
             && text.bytes().all(|b| b.is_ascii_digit())
@@ -551,7 +580,7 @@ fn reposition(
     else {
         return Ok(None);
     };
-    let virtual_row = account_cargo::virtual_row(row, &account)?;
+    let virtual_row = virtual_transfer(row, &account)?;
     // Do not discard expired or noncanonical rows during a drag.
     let visible = rows(&virtual_row.state()?, now)?;
     if account["Items"] != json!(visible)
@@ -613,6 +642,8 @@ fn plan(
         1
     } else if let Some(row) = confirmed_box(item) {
         row.capacity
+    } else if let Some((_, cap)) = growth_shared_stack(item) {
+        cap
     } else if matches!(item, 10002610 | 10002617) {
         // Trade-bound source materials may be withdrawn from a legacy account
         // warehouse, but deposit_binding remains false for these templates.
@@ -634,7 +665,7 @@ fn plan(
     };
     let cargo_end = capacity - 1;
     let physical = row.state()?;
-    let virtual_row = account_cargo::virtual_row(row, &before)?;
+    let virtual_row = virtual_transfer(row, &before)?;
     let state = crate::selection_switch::commit_view(snapshot, &virtual_row)?;
     let mut bag = crate::tutorial_flags::inventory(&state, now);
     let mut cargo = rows(&state, now)?;
@@ -649,17 +680,15 @@ fn plan(
     {
         return Ok(None);
     }
-    let from = source
-        .iter()
-        .find(|r| r.0 == source_slot)
-        .copied()
-        .ok_or_else(invalid)?;
+    let Some(from) = source.iter().find(|r| r.0 == source_slot).copied() else {
+        return Ok(None);
+    };
     let from_key = if deposit {
         source_slot
     } else {
         131072 + source_slot
     };
-    let recovery = shared_recovery(item);
+    let recovery = shared_recovery(item) || growth_shared_stack(item).is_some();
     let newly_cataloged = recovery
         || confirmed_box(item).is_some()
         || (crate::plain_material_catalog::lookup(item).is_some()
@@ -826,6 +855,11 @@ fn plan(
     temp.state_json = next.to_string();
     let restored = account_cargo::virtual_row(&temp, &original_snapshot)?;
     let mut restored = restored.state()?;
+    if crate::campaign86::k_profile()
+        && let Some(pins) = physical.get("sort_lock")
+    {
+        restored["sort_lock"] = pins.clone();
+    }
     if physical
         .get("personal_cargo_items")
         .is_none_or(Value::is_null)
@@ -1241,6 +1275,84 @@ fn execute_with_authority(
 #[cfg(test)]
 mod ordinary_shared_gear_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_capacity_and_account_transfer_preserve_personal_pins() {
+        let mut s = crate::ordinary_hell::tests::fixture(json!([
+            [10, 101030473, 1],
+            [11, 400080187, 1],
+            [66, 899, 2],
+            [68, 1198, 1]
+        ]));
+        let mut state = s.characters[0].state().unwrap();
+        state["personal_cargo_items"] = json!([[0, 3341, 1999999000]]);
+        state["sort_lock"] = json!({"131072":3341});
+        state["durability"] = json!({"10":31,"11":25});
+        state["quest_clear_counts"] = json!({"110":10,"12":11,"43":66});
+        s.characters[0].state_json = state.to_string();
+        let account = s.characters[0].account_id.clone();
+        s.globals["AccountCargoCapacity"][&account] = json!(16);
+        let now = 1798300000;
+        for (slot, item, count) in [(10, 101030473, 1), (11, 400080187, 1), (66, 899, 2)] {
+            let request = PersonalRequest {
+                source: 0,
+                destination: 12,
+                source_slot: slot,
+                target: 0,
+                item,
+                count,
+            };
+            assert!(
+                plan(
+                    &s,
+                    &s.characters[0],
+                    PersonalRequest {
+                        source_slot: 68,
+                        item: 1198,
+                        count: 1,
+                        ..request
+                    },
+                    now
+                )
+                .unwrap()
+                .is_none()
+            );
+            let p = plan(&s, &s.characters[0], request, now).unwrap().unwrap();
+            s.globals = p.globals;
+            s.characters[0] = p.character;
+            let wire = account_cargo::account_cargo_body(&s, &s.characters[0], now).unwrap();
+            assert_eq!(&wire[..9], &[12, 16, 0, 0, 0, 0, 0, 1, 0]);
+            assert_eq!(
+                s.characters[0].state().unwrap()["sort_lock"],
+                state["sort_lock"]
+            );
+            let p = plan(
+                &s,
+                &s.characters[0],
+                PersonalRequest {
+                    source: 12,
+                    destination: 0,
+                    source_slot: 0,
+                    target: slot,
+                    ..request
+                },
+                now,
+            )
+            .unwrap()
+            .unwrap();
+            s.globals = p.globals;
+            s.characters[0] = p.character;
+            let after = s.characters[0].state().unwrap();
+            for field in [
+                "inventory",
+                "sort_lock",
+                "durability",
+                "personal_cargo_items",
+            ] {
+                assert_eq!(after[field], state[field]);
+            }
+        }
+    }
     #[test]
     fn expedition_account_cargo_roundtrip() {
         use crate::campaign86::expedition::{CAP, ITEM};

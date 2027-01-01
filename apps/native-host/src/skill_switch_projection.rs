@@ -234,6 +234,15 @@ impl SkillSwitchCatalog {
         target: u8,
         ability: i32,
     ) -> bool {
+        if crate::campaign86::p_profile()
+            && let Some((part, jobs, options)) = crate::game::collection95::extra_avatar(item)
+            && !options.is_empty()
+        {
+            return *part == target
+                && row.job < 16
+                && jobs & (1 << row.job) != 0
+                && u8::try_from(ability).is_ok_and(|v| options.contains(&v));
+        }
         if !self.avatars.contains_key(&item) {
             return crate::game::collection95::extra_avatar(item).is_some_and(
                 |(part, jobs, options)| {

@@ -245,7 +245,7 @@ pub fn personal_cargo_body(row: &CharacterRecord, now: i64) -> Result<Vec<u8>, S
 // catalog shared with the ordinary armor/accessory/weapon inventory paths.
 // Read-only cargo views still preserve and display all original rows.
 fn ordinary_gear(item: i64) -> bool {
-    crate::ordinary_armor_catalog::lookup(item).is_some()
+    crate::main_bag_moves::ordinary_gear(item)
 }
 
 const PROTOTYPE_VOUCHER: i64 = 10302653;
@@ -335,6 +335,9 @@ fn exact_triple(state: &Value, cargo: bool, stack: ItemStack) -> bool {
     found == 1
 }
 fn slot_evidence(state: &Value, key: i32) -> bool {
+    if crate::campaign86::k_profile() {
+        return crate::main_bag_moves::growth_slot_evidence(state, key);
+    }
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
             && text.bytes().all(|b| b.is_ascii_digit())
@@ -527,8 +530,7 @@ pub(crate) fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64)
     }
     if let Some(craft) = state["equipment_craft"].get(&from).filter(|v| !v.is_null()) {
         if craft["Item"].as_i64() != Some(item)
-            || !craft["Fusion"].is_null()
-            || !craft["Myth"].is_null()
+            || crate::ordinary_gear_wear::unsupported_options(craft)
             || craft
                 .get("GrowthUntil")
                 .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0))
@@ -540,8 +542,7 @@ pub(crate) fn gear_positions_known(state: &Value, from: i32, to: i32, item: i64)
     // cell; do not clear an unidentified or complex record.
     if let Some(craft) = state["equipment_craft"].get(&to).filter(|v| !v.is_null()) {
         if craft["Item"].as_i64() != Some(item)
-            || !craft["Fusion"].is_null()
-            || !craft["Myth"].is_null()
+            || crate::ordinary_gear_wear::unsupported_options(craft)
             || craft
                 .get("GrowthUntil")
                 .is_some_and(|v| !v.is_null() && v.as_i64().is_none_or(|n| n > 0))
@@ -1163,6 +1164,7 @@ fn execute_with_authority(
             13,
             personal_cargo_body(&prepared.character, now)?,
         ));
+        packets.extend(crate::bag_protection::cargo_pins(&prepared.character, now)?);
         if request.source == 0 {
             crate::bag_protection::publish_drag_pins(
                 &mut packets,

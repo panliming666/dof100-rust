@@ -69,6 +69,11 @@ pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
     // Prefer the category that actually issued the reward in the growth
     // profile. The older protection catalog predates the starter package.
     if crate::campaign86::k_profile() {
+        if let Ok(id) = u32::try_from(item)
+            && let Some(range) = crate::game::item_categories::story86_category(id)
+        {
+            return Ok(Some(range));
+        }
         if let Some((start, _)) = crate::main_bag_moves::growth_stack(item) {
             return Ok(Some((start, start + 55)));
         }
@@ -280,11 +285,14 @@ fn unmapped(opcode: u16, item: i64) -> Execution {
     }
 }
 fn success(
+    list: u8,
     request: Request,
     after: CharacterRecord,
     saved: Option<PreparedSessionCommand>,
 ) -> Execution {
-    let mut packets = vec![packet(1, request.opcode, reply(request.slot))];
+    let mut ack = reply(request.slot);
+    ack[1] = list;
+    let mut packets = vec![packet(1, request.opcode, ack)];
     if matches!(request.opcode, 267 | 268) {
         packets.push(packet(
             0,
@@ -331,6 +339,86 @@ fn fixed_token<'a>(
     }
     Ok((revision != 0 || counts.iter().any(|value| value.as_i64() != Some(0))).then_some(value))
 }
+// C705/706 distinguishes list 2 from the main bag by the leading byte.
+// Reuse the same canonical cargo keys as sort, swap and equipment metadata.
+fn protection_request(opcode: u16, body: &[u8]) -> Option<(u8, Request)> {
+    if matches!(opcode, 705 | 706) && body.first() == Some(&2) && crate::campaign86::k_profile() {
+        if !matches!(body.len(), 3 | 8) || body[3..].iter().any(|&b| b != 0) {
+            return None;
+        }
+        return Some((
+            2,
+            Request {
+                opcode,
+                slot: u16::from_le_bytes([body[1], body[2]]),
+            },
+        ));
+    }
+    request(opcode, body).map(|r| (0, r))
+}
+fn personal_pin(row: &CharacterRecord, r: Request, now: i64) -> Result<Plan, StoreError> {
+    let mut state = row.state()?;
+    if r.slot >= crate::personal_cargo::cargo_capacity(&state)
+        || !(state[POSITION].is_null() || state[POSITION].is_object())
+    {
+        return Ok(Plan::Reject);
+    }
+    let key = (131072 + i32::from(r.slot)).to_string();
+    if r.opcode == 705 {
+        let rows = crate::personal_cargo::rows(&state, now)?;
+        let mut source = rows.iter().filter(|s| s.0 == i32::from(r.slot));
+        let Some(&stack) = source.next() else {
+            return Ok(Plan::Reject);
+        };
+        if source.next().is_some()
+            || stack.1 <= 0
+            || stack.2 <= 0
+            || !crate::personal_cargo_sort::exact_triple(&state, true, stack)
+        {
+            return Ok(Plan::Reject);
+        }
+        if !state[POSITION][&key].is_null() {
+            return Ok(if state[POSITION][&key] == stack.1 {
+                Plan::Keep
+            } else {
+                Plan::Reject
+            });
+        }
+        state[POSITION][key] = serde_json::json!(stack.1);
+    } else {
+        let Some(map) = state[POSITION].as_object_mut() else {
+            return Ok(Plan::Keep);
+        };
+        if map.shift_remove(&key).is_none() {
+            return Ok(Plan::Keep);
+        }
+        if map.is_empty() {
+            state
+                .as_object_mut()
+                .ok_or(StoreError::InvalidRecord)?
+                .shift_remove(POSITION);
+        }
+    }
+    let mut next = row.clone();
+    next.state_json = state.to_string();
+    Ok(Plan::Save(next))
+}
+pub(crate) fn cargo_pins(row: &CharacterRecord, now: i64) -> Result<Vec<EntryPacket>, StoreError> {
+    if !crate::campaign86::k_profile() || !row.state_json.contains(POSITION) {
+        return Ok(vec![]);
+    }
+    let state = row.state()?;
+    let capacity = i32::from(crate::personal_cargo::cargo_capacity(&state));
+    let mut packets = Vec::new();
+    for (slot, item, _) in crate::personal_cargo::rows(&state, now)? {
+        if (0..capacity).contains(&slot) && state[POSITION][(131072 + slot).to_string()] == item {
+            let mut ack = reply(slot as u16);
+            ack[1] = 2;
+            packets.push(packet(1, 705, ack));
+        }
+    }
+    Ok(packets)
+}
 pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, StoreError> {
     use crate::selection_switch::{
         commit_projection, source_selected_physical, source_selected_runtime,
@@ -342,7 +430,7 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
     }) else {
         return Ok(reject(scope.opcode));
     };
-    let Some(request) = request(scope.opcode, scope.body) else {
+    let Some((list, request)) = protection_request(scope.opcode, scope.body) else {
         return Ok(reject(scope.opcode));
     };
     let logical = if let Some(cached) = scope
@@ -353,11 +441,16 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
     } else {
         row.clone()
     };
-    let next = match plan(&logical, request, scope.now, known_category)? {
+    let planned = if list == 2 {
+        personal_pin(&logical, request, scope.now)
+    } else {
+        plan(&logical, request, scope.now, known_category)
+    };
+    let next = match planned? {
         Plan::Reject => return Ok(reject(scope.opcode)),
         Plan::Unmapped(item) => return Ok(unmapped(scope.opcode, item)),
         // Source SetProtection returns before without consulting durable CAS.
-        Plan::Keep => return Ok(success(request, logical, None)),
+        Plan::Keep => return Ok(success(list, request, logical, None)),
         Plan::Save(next) => next,
     };
     let attempt = (|| {
@@ -389,7 +482,7 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
         Ok((after, saved))
     })();
     match attempt {
-        Ok((after, saved)) => Ok(success(request, after, Some(saved))),
+        Ok((after, saved)) => Ok(success(list, request, after, Some(saved))),
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             Ok(reject(scope.opcode))
         }
@@ -483,6 +576,47 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_personal_sort_pin_round_trip() {
+        let mut s = crate::ordinary_hell::tests::fixture(json!([[65, 899, 2]]));
+        let mut state = s.characters[0].state().unwrap();
+        state["personal_cargo_expansion_stage"] = json!(16);
+        state["personal_cargo_items"] = json!([
+            [0, 490986800, 95000],
+            [1, 72683718, 1999999000],
+            [2, 3171, 1999999700],
+            [3, 3242, 1999999000],
+            [54, 10099829, 1999999000],
+            [59, 3341, 1999999000]
+        ]);
+        s.characters[0].state_json = state.to_string();
+        let now = 1798300000;
+        let (list, req) = protection_request(705, &[2, 54, 0]).unwrap();
+        assert!(protection_request(267, &[2, 54, 0]).is_none());
+        let Plan::Save(pinned) = personal_pin(&s.characters[0], req, now).unwrap() else {
+            panic!("pin")
+        };
+        assert_eq!(
+            success(list, req, pinned.clone(), None).packets[0].body,
+            [1, 2, 54, 0, 0, 0, 0, 0]
+        );
+        s.characters[0] = pinned;
+        let crate::personal_cargo_sort::Plan::Save(sorted) =
+            crate::personal_cargo_sort::plan(&s, &s.characters[0], 0, now).unwrap()
+        else {
+            panic!("sort")
+        };
+        assert_eq!(
+            cargo_pins(&sorted, now).unwrap()[0].body,
+            [1, 2, 54, 0, 0, 0, 0, 0]
+        );
+        let (_, unlock) = protection_request(706, &[2, 54, 0]).unwrap();
+        let Plan::Save(unpinned) = personal_pin(&sorted, unlock, now).unwrap() else {
+            panic!("unpin")
+        };
+        assert!(cargo_pins(&unpinned, now).unwrap().is_empty());
+    }
     #[test]
     #[ignore = "requires stage K or later"]
     fn starter86_c705_material_pin_replay_and_unpin() {
