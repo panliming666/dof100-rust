@@ -144,7 +144,10 @@ fn clear_remaining_from_state(state: &Value, id: u32, goal: i32) -> Result<u32, 
     if goal < 0 {
         return Err(invalid());
     }
-    Ok((goal - count.clamp(0, goal)) as u32)
+    Ok(dof100_domain::native_clear_quests::source_clear_remaining(
+        goal as u32,
+        count,
+    ))
 }
 
 fn flag(state: &Value, key: &str, id: u32) -> bool {
