@@ -181,15 +181,20 @@ impl Attempt {
         a
     }
 }
-fn tool(item: i64) -> Option<u8> {
+// PortableReinforcement + CharStore.PortableAmplifier. The two permanent
+// Danjin tools use the K/L jar switch at both C44 and C80, independently
+// of the NPC and dated shop supplies. Only the held item decides the method.
+fn tool(item: i64, classic_enabled: bool) -> Option<u8> {
     match item {
+        490711026 if classic_enabled && crate::campaign86::k_profile() => Some(0),
+        490711027 if classic_enabled && crate::campaign86::k_profile() => Some(1),
         490021325 | 490710149 | 490710161 | 490710876 => Some(0),
         490021326 | 490023466 | 490710152 | 490710162 | 490710877 => Some(1),
         _ => None,
     }
 }
-pub(crate) fn portable(item: i64) -> bool {
-    tool(item).is_some()
+pub(crate) fn portable(item: i64, classic_enabled: bool) -> bool {
+    tool(item, classic_enabled).is_some()
 }
 fn current_tool(state: &Value, id: i64, now: i64) -> bool {
     let calendar = crate::period_inventory::calendar(now);
@@ -255,6 +260,7 @@ struct Inputs<'a> {
     position: Position,
     now: i64,
     now_ms: i64,
+    classic_enabled: bool,
 }
 fn vendor(
     row: &CharacterRecord,
@@ -359,7 +365,8 @@ fn charge(
         }
         state["gold"] = json!(gold - cost);
     } else {
-        if tool(id) != Some(r.method)
+        if tool(id, input.classic_enabled) != Some(r.method)
+            || (matches!(id, 490711026 | 490711027) && !(1..=100).contains(&meta.3))
             || !bag_slot(state, slot, false)
             || !current_tool(state, id, input.now)
             || (id == 490023466 && from > 6)
@@ -629,6 +636,7 @@ pub(crate) fn execute(
     c: Context<'_>,
     position: Position,
     now_ms: i64,
+    classic_enabled: bool,
 ) -> Result<Outcome, StoreError> {
     let reject = || Outcome {
         prepared: None,
@@ -664,6 +672,7 @@ pub(crate) fn execute(
                 position,
                 now: c.now,
                 now_ms,
+                classic_enabled,
             },
             physical,
             r,
@@ -735,6 +744,7 @@ mod tests {
             },
             now: 1790000000,
             now_ms: 1790000000000,
+            classic_enabled: false,
         };
         attempt(&input, &row, r, &mut Roll(roll))
     }
@@ -833,6 +843,119 @@ mod tests {
         assert!(changed["equipment_craft"]["9"].is_null());
         assert!(crate::tutorial_flags::inventory(&changed, 1790000000).contains(&(123, 3244, 1)));
     }
+
+    #[test]
+    #[ignore = "requires K/L classic jar profile"]
+    fn danjin_portable_picker_and_confirm_use_one_held_tool() {
+        assert!(crate::campaign86::k_profile());
+        let now = 1790000000;
+        let input = Inputs {
+            globals: &Value::Null,
+            position: (38, 0, 0, 0),
+            now,
+            now_ms: now * 1000,
+            classic_enabled: true,
+        };
+        for (method, id, source) in [(0, 490711026u32, 3u8), (1, 490711027, 89)] {
+            let mut state = fixture(method, 4);
+            state["gold"] = json!(0);
+            state["completed_quests"] = json!([]);
+            state["inventory"] = json!([[9, 27769, 1], [source, id, 2]]);
+            let mut row = crate::ordinary_hell::tests::fixture(json!([]))
+                .characters
+                .remove(0);
+            row.state_json = state.to_string();
+            let mut click = [0; 15];
+            click[0] = source;
+            click[7..11].copy_from_slice(&id.to_le_bytes());
+            let open = |row: &CharacterRecord, town, visible| {
+                crate::forge_zero::open_tool(Some(row), &click, town, now, None, visible)
+                    .unwrap()
+                    .unwrap()
+            };
+            let ack = open(&row, true, true);
+            assert_eq!((ack[0].opcode, ack[0].body[0], ack[1].opcode), (44, 1, 14));
+            assert_eq!(&ack[0].body[8..12], &id.to_le_bytes());
+            assert_eq!(row.state().unwrap(), state);
+            assert_eq!(open(&row, false, true)[0].body, [0, 20, 0]);
+            assert_eq!(open(&row, true, false)[0].body, [0, 20, 0]);
+
+            let mut body = [0; 20];
+            body[0] = method;
+            body[2] = 9;
+            body[4..8].copy_from_slice(&27769u32.to_le_bytes());
+            body[8] = source;
+            body[10..12].fill(255);
+            assert!(!super::super::handles(Some(&row), &body, now).unwrap());
+            let request = Attempt::parse(&body).unwrap();
+            // These limits are EQU levels, not the role level. Keep all
+            // other eligibility checks in the ordinary C80 attempt.
+            let minimum = if method == 1 { 55 } else { 1 };
+            for level in [minimum - 1, minimum, 100, 101] {
+                let mut meta = gear(request.item).unwrap();
+                meta.3 = level;
+                let mut stock = crate::tutorial_flags::inventory(&state, now);
+                assert_eq!(
+                    charge(
+                        &input,
+                        &row,
+                        &mut state.clone(),
+                        &mut stock,
+                        request,
+                        meta,
+                        4
+                    )
+                    .is_ok(),
+                    (minimum..=100).contains(&level)
+                );
+            }
+            // Switching off the event between open and confirm cannot spend or draw.
+            let closed = Inputs {
+                classic_enabled: false,
+                ..input
+            };
+            assert!(attempt(&closed, &row, request, &mut Roll(-1)).is_err());
+            let mut locked = row.clone();
+            let mut prior = state.clone();
+            prior["inventory_locks"] = json!({(source.to_string()):1});
+            locked.state_json = prior.to_string();
+            assert_eq!(open(&locked, true, true)[0].body, [0, 20, 0]);
+            assert!(attempt(&input, &locked, request, &mut Roll(-1)).is_err());
+            let mut wrong = row.clone();
+            prior = state.clone();
+            prior["inventory"][1][1] = json!(if method == 0 { 490711027 } else { 490711026 });
+            wrong.state_json = prior.to_string();
+            assert!(attempt(&input, &wrong, request, &mut Roll(-1)).is_err());
+
+            for (roll, result, rank) in [(20000, 0, 5), (19999, method + 1, 4 - method)] {
+                let plan = attempt(&input, &row, request, &mut Roll(roll)).unwrap();
+                assert_eq!(&plan.ack[11..14], &[4, result, rank]);
+                assert_eq!(plan.spent_fixed, 0);
+                let after = plan.row.state().unwrap();
+                assert_eq!(after["gold"], 0);
+                assert_eq!(after["equipment_craft"]["9"]["Upgrade"], rank);
+                assert_eq!(after["inventory"].as_array().unwrap().len(), 2);
+                assert!(crate::tutorial_flags::inventory(&after, now).contains(&(
+                    source.into(),
+                    id.into(),
+                    1
+                )));
+                assert!(attempt(&input, &plan.row, request, &mut Roll(-1)).is_err());
+                let later = Inputs {
+                    now: now + 1,
+                    now_ms: now * 1000 + 1000,
+                    ..input
+                };
+                let last = attempt(&later, &plan.row, request, &mut Roll(99999)).unwrap();
+                assert_eq!(
+                    last.row.state().unwrap()["inventory"],
+                    json!([[9, 27769, 1]])
+                );
+                assert!(attempt(&later, &last.row, request, &mut Roll(-1)).is_err());
+            }
+        }
+    }
+
     #[test]
     fn portable_paths_separate_authority_cooldown_and_worn_destruction() {
         for (method, id) in [(0, 490710876), (1, 490710877)] {

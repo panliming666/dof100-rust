@@ -99,6 +99,8 @@ mod honey_first_delivery;
 mod jar_contract_delivery;
 #[path = "game_jar_free_wood.rs"]
 mod jar_free_wood_delivery;
+#[path = "game_jar_gifts.rs"]
+mod jar_gifts_delivery;
 #[path = "game_jar_quote_refusal.rs"]
 mod jar_quote_delivery;
 #[path = "game_jewel_refusal.rs"]
@@ -7377,6 +7379,15 @@ fn connection(
             )? {
                 continue;
             }
+            if jar_gifts_delivery::apply(
+                &mut writer,
+                &mut session,
+                services,
+                packet.key.opcode,
+                &packet.body,
+            )? {
+                continue;
+            }
             if random_gift_delivery::apply(
                 &mut writer,
                 &mut session,
@@ -13717,6 +13728,22 @@ fn connection(
                         }
                     }
                 }
+                507 if crate::starter86::enabled()
+                    && golden_capsule_delivery::starter_action(&packet.body) =>
+                {
+                    golden_capsule_delivery::apply_action(
+                        &mut writer,
+                        &mut session,
+                        services,
+                        &packet.body,
+                    )?;
+                }
+                // Unhandled item actions must release the native inventory UI.
+                // Known packages, selections and actions run before this fallback.
+                160 | 507 if crate::campaign86::k_profile() => {
+                    let reason = if packet.key.opcode == 160 { 4 } else { 19 };
+                    send(&mut writer, 1, packet.key.opcode, &[0, reason, 0])?;
+                }
                 1565 => {
                     if current_town_owner(&session, services)?
                         && let Some(row) = session.selected.as_ref()
@@ -15396,6 +15423,8 @@ fn connection(
                                 && crafting_in_town(&session),
                             (now / 1000) as i64,
                             services.activity_file.as_deref(),
+                            services.journey_schedule.current().classic_enabled
+                                && session.hope86.is_none(),
                         )
                         .map_err(db)?
                     {
@@ -15713,6 +15742,13 @@ fn connection(
                                 for reply in replies {
                                     send(&mut writer, reply.class, reply.opcode, &reply.body)?;
                                 }
+                            } else if crate::campaign86::k_profile() {
+                                send(
+                                    &mut writer,
+                                    1,
+                                    44,
+                                    &crate::pet_rename::item_use_rejection(&packet.body),
+                                )?;
                             }
                         }
                     }
@@ -16731,6 +16767,8 @@ fn connection(
                             context,
                             (rt.town, rt.area, rt.x, rt.y),
                             now as i64,
+                            services.journey_schedule.current().classic_enabled
+                                && session.hope86.is_none(),
                         )
                     } else {
                         crate::reinforce_fixed::execute(

@@ -778,6 +778,65 @@ mod hero_suffix_scope_tests {
 
     #[test]
     #[ignore = "requires private 86 I indices"]
+    fn starter86_title_with_second_notice_ids() {
+        assert!(crate::starter86::enabled());
+        let now = 1798300000;
+        // Native C19: bag 16 to empty displayed slot 13 (internal 17).
+        // Cell 17 in the bag is a different, durable charm.
+        let request = parse(&[
+            0, 16, 0, 0x21, 0x67, 0xb0, 0x1d, 1, 0, 0, 0, 3, 13, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255,
+            255, 255, 255, 0, 0,
+        ])
+        .unwrap();
+        let mut owner = row(json!([]));
+        owner.level = 4;
+        let original = json!({
+            "job":0,"level":4,"grow_type":1,"skills":[[38,1,1]],
+            "equipment":[[11,101030782],[12,400180181],[13,400080184],[14,400230179],[15,400130181],[16,400280186]],
+            "inventory":[[16,498100001,1],[17,498100002,1],[65,51,1]],
+            "durability":{"17":100},"inform_notice_2nd":[16,17]
+        });
+        owner.state_json = original.to_string();
+        let Plan::Changed {
+            row: updated,
+            result,
+        } = plan(&snapshot(&owner), &owner, request, now).unwrap()
+        else {
+            panic!("read notices blocked a valid title")
+        };
+        assert_eq!(result.destination, 13);
+        let next = updated.state().unwrap();
+        assert_eq!(next["inform_notice_2nd"], original["inform_notice_2nd"]);
+        assert_eq!(next["durability"], original["durability"]);
+        assert_eq!(next["inventory"], json!([[17, 498100002, 1], [65, 51, 1]]));
+        assert_eq!(next["equipment"][6], json!([17, 498100001]));
+        let restored = crate::worn_inventory::ordinary_worn13(&updated, now).unwrap();
+        assert!(
+            restored[3..]
+                .chunks_exact(153)
+                .any(|r| r[..2] == 13u16.to_le_bytes() && r[2..6] == 498100001u32.to_le_bytes())
+        );
+        assert!(matches!(
+            plan(&snapshot(&updated), &updated, request, now).unwrap(),
+            Plan::Reject(true)
+        ));
+        for (key, record) in [
+            ("inventory_locks", json!({"16":true})),
+            ("equipment_lock", json!({"65553":true})),
+            ("other_links", json!({"source":17})),
+        ] {
+            let mut state = original.clone();
+            state[key] = record;
+            owner.state_json = state.to_string();
+            assert!(matches!(
+                plan(&snapshot(&owner), &owner, request, now).unwrap(),
+                Plan::Reject(true)
+            ));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private 86 I indices"]
     fn starter_wear_i() {
         if !crate::starter86::enabled() {
             return;

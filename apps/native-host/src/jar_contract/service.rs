@@ -32,7 +32,7 @@ fn rejected(body: &[u8], feedback: bool) -> Outcome {
     }
 }
 
-/// Only the four held/identified jar contracts are owned by this branch.
+/// Only the held/identified jar contracts are owned by this branch.
 /// Source generic/compact rejection precedes the dedicated Town feedback.
 pub fn execute(
     store: &NativeMysqlStore,

@@ -364,6 +364,33 @@ pub fn place_reward(
     count: i32,
     now: i64,
 ) -> Result<Option<CharacterRecord>, StoreError> {
+    place_with_policy(row, item, count, now, !crate::campaign86::k_profile())
+}
+
+/// A journal letter holds exactly one roll, never a user-specified stack.
+pub(crate) fn mail_reward(item: i64, count: i64) -> bool {
+    let Ok(table) = catalog() else { return false };
+    let classic = &table["Classic"];
+    let contains = |pool: &Value| {
+        pool.as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|r| r["Item"].as_i64() == Some(item) && r["Count"].as_i64() == Some(count))
+        })
+    };
+    count > 0
+        && (contains(&classic["Goods"])
+            || classic["Grades"]
+                .as_array()
+                .is_some_and(|grades| grades.iter().any(|g| contains(&g["Items"]))))
+}
+
+fn place_with_policy(
+    row: &CharacterRecord,
+    item: i64,
+    count: i32,
+    now: i64,
+    allocate_quick_slot: bool,
+) -> Result<Option<CharacterRecord>, StoreError> {
     let catalog = catalog()?;
     let Some(rule) = catalog["Classic"]["Rewards"]
         .as_array()
@@ -421,7 +448,7 @@ pub fn place_reward(
             }
         }
         let slot = (start..=end).find(|slot| !used.contains(slot)).or_else(|| {
-            (start == 65)
+            (allocate_quick_slot && start == 65)
                 .then(|| (3..=8).find(|slot| !used.contains(slot)))
                 .flatten()
         });
@@ -435,4 +462,44 @@ pub fn place_reward(
             .find(|r| r["Item"].as_i64() == Some(template))?;
         crate::repair_catalog::max_durability(u32::try_from(template).ok()?).ok()
     })
+}
+
+#[cfg(test)]
+mod overflow_tests {
+    use super::*;
+
+    #[test]
+    fn growth_full_bag_mails_even_with_free_shortcuts_but_keeps_merges() {
+        let mut bag: Vec<_> = (65..=96).map(|slot| (slot, 51, 1)).collect();
+        let row = |bag: &[(i32, i64, i64)]| CharacterRecord {
+            id: 1,
+            account_id: "test".into(),
+            name: "test".into(),
+            level: 4,
+            job: 0,
+            slot: 0,
+            favorite_slot: 0,
+            state_json: serde_json::json!({"inventory":bag}).to_string(),
+            other: Default::default(),
+        };
+        let gift = 490711018;
+        assert!(
+            place_with_policy(&row(&bag), gift, 1, 1, false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            place_with_policy(&row(&bag), gift, 1, 1, true)
+                .unwrap()
+                .is_some()
+        );
+        bag.push((5, gift, 2));
+        let saved = place_with_policy(&row(&bag), gift, 1, 1, false)
+            .unwrap()
+            .unwrap();
+        assert!(
+            period_inventory::effective_inventory(&saved.state().unwrap(), 1)
+                .contains(&(5, gift, 3))
+        );
+    }
 }

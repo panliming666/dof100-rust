@@ -119,7 +119,18 @@ enum UseRule {
     SeriaPlain,
     LevelGoldPlain,
 }
+pub(crate) fn jar_recovery(item: u32) -> bool {
+    matches!(item, 490703929 | 2660672) && crate::campaign86::k_profile()
+}
 fn use_rule(item: u32) -> Option<UseRule> {
+    // The jar's blessing uses its own 30s timer, the toy shares Remy's
+    // 10s timer. Native PVF applies healing/status effects after the ACK.
+    if jar_recovery(item) {
+        return Some(UseRule::Timed {
+            minimum_level: 1,
+            group: if item == 490703929 { 60 } else { 2 },
+        });
+    }
     if let Some((minimum_level, group)) = rule(item) {
         return Some(UseRule::Timed {
             minimum_level,
@@ -442,7 +453,7 @@ fn next_ordinary_deadline(ready: &BTreeMap<i64, i64>, group: i64, tick: i64) -> 
     if ready.get(&group).is_some_and(|until| *until > tick) {
         return None;
     }
-    tick.checked_add(10000)
+    tick.checked_add(if group == 60 { 30000 } else { 10000 })
 }
 
 fn commit_with_ordinary_deadline<T>(
@@ -724,6 +735,36 @@ mod tests {
         );
     }
 
+    #[test]
+    #[ignore = "requires private K/L profile"]
+    fn starter86_blessing_and_toy_use_separate_pvf_timers() {
+        let blessing = use_rule(490703929).unwrap();
+        let toy = use_rule(2660672).unwrap();
+        assert_eq!(toy, use_rule(2660671).unwrap());
+        let timers = BTreeMap::from([(2, 20000)]);
+        assert_eq!(use_deadline(toy, &timers, 10000), None);
+        assert_eq!(
+            use_deadline(blessing, &timers, 10000),
+            Some(UseDeadline::Timed {
+                group: 60,
+                until: 40000
+            })
+        );
+        for item in [490703929, 2660672] {
+            let held = row(4, json!({"inventory":[[65,item,2]]}));
+            let req = Request {
+                slot: 65,
+                instance: 0,
+                item,
+            };
+            assert_eq!(plan(&held, req, 1).unwrap().unwrap().1, 1);
+            assert!(
+                plan(&held, Request { slot: 66, ..req }, 1)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
     #[test]
     fn ordinary_recovery_scope_and_groups() {
         assert_eq!(rule(8474), Some((1, 0)));
