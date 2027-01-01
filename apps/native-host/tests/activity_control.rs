@@ -334,3 +334,59 @@ fn authorized_local_cli_reads_and_updates_file_without_starting_services() {
         .unwrap();
     assert!(!without_path.status.success());
 }
+
+#[test]
+fn original_read_only_anchor_compares_equal_instants_at_tick_precision() {
+    // Detached local configuration description only. Do not read or
+    // update an operator file, enable any activity, or change a clock.
+    let raw = json!({
+        "Revision": 9,
+        "MasterEnabled": false,
+        "Events": [
+            {"Id": 2208, "Name": "observed-A", "Enabled": false,
+             "StartUtc": "2020-01-01T08:00:00.0000001+08:00"},
+            {"Id": 2347, "Name": "observed-B", "Enabled": false,
+             "StartUtc": "2020-01-01T00:00:00.0000001Z"},
+            {"Id": 2370, "Name": "observed-C", "Enabled": false}
+        ]
+    });
+    let observed = ActivitySnapshot::parse(&raw.to_string()).unwrap();
+    let before = observed.clone();
+    let exact = (1_577_836_800, 1);
+    for id in [2208, 2347] {
+        assert_eq!(observed.anchor(id, (exact.0, 0)).unwrap(), (0, 0));
+        assert_eq!(observed.anchor(id, exact).unwrap(), exact);
+        assert_eq!(observed.anchor(id, (exact.0, 2)).unwrap(), exact);
+    }
+    assert_eq!(observed.anchor(2370, exact).unwrap(), (0, 0));
+    assert_eq!(observed.anchor(0, exact).unwrap(), (0, 0));
+    assert_eq!(observed, before);
+}
+
+#[test]
+fn original_read_only_config_numeric_and_utf16_bounds() {
+    // All descriptions remain dormant. No operator file, configuration
+    // update, event activation, or actual service is involved.
+    let name_at_limit = "😀".repeat(40); // 80 UTF-16 code units.
+    let name_over_limit = format!("{name_at_limit}A");
+    let doc = |revision: i64, entries: Vec<serde_json::Value>| {
+        json!({"Revision":revision,"MasterEnabled":false,"Events":entries}).to_string()
+    };
+    let row = |id: i64, name: &str| json!({"Id":id,"Name":name,"Enabled":false});
+    let known = ActivitySnapshot::parse(&doc(i64::MAX, vec![row(65535, &name_at_limit)])).unwrap();
+    assert_eq!(known.revision, i64::MAX);
+    assert_eq!(known.events[0].id, u16::MAX);
+    assert_eq!(known.events[0].name, name_at_limit);
+    assert!(ActivitySnapshot::parse(&doc(0, vec![row(65536, "x")])).is_err());
+    assert!(ActivitySnapshot::parse(&doc(0, vec![row(-1, "x")])).is_err());
+    assert!(ActivitySnapshot::parse(&doc(0, vec![row(1, &name_over_limit)])).is_err());
+    let entries = |count: i64| (1..=count).map(|id| row(id, "x")).collect();
+    assert_eq!(
+        ActivitySnapshot::parse(&doc(0, entries(256)))
+            .unwrap()
+            .events
+            .len(),
+        256
+    );
+    assert!(ActivitySnapshot::parse(&doc(0, entries(257))).is_err());
+}

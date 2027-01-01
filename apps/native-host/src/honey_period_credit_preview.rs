@@ -371,3 +371,135 @@ mod status_label_tests {
         }
     }
 }
+
+/// Numeric labels of the source HoneyTime same-day display-change text.
+/// This is not an actual notification, timer, event or reward eligibility.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct HoneyObservedHintLabels {
+    pub(crate) daily_minutes: i64,
+    pub(crate) cumulative_days: Option<i32>,
+}
+
+/// Compare two independently observed same-owner display samples. The
+/// previous pair is the observed service day and displayed tier count,
+/// never reconstructed from a clock. The current book is an already
+/// observed day-projected value. The initial/ready/full-day display is
+/// separate; this function only describes the source same-day branch.
+pub(crate) fn observed_same_day_hint_labels(
+    previous: Option<(i32, i64)>,
+    observed: &HoneyCounters,
+    ready_view: bool,
+) -> Result<Option<HoneyObservedHintLabels>, StoreError> {
+    observed.validate()?;
+    if observed.day < 0 {
+        return Err(invalid());
+    }
+    let Some((prior_day, prior_tiers)) = previous else {
+        return Ok(None);
+    };
+    if prior_day < 0 || !(0..=4).contains(&prior_tiers) {
+        return Err(invalid());
+    }
+    let tiers = observed.elapsed / STEP;
+    if ready_view
+        || prior_day != observed.day
+        || tiers <= prior_tiers
+        || observed.daily_taken & (1 << (tiers - 1)) != 0
+    {
+        return Ok(None);
+    }
+    let cumulative_days = (tiers == 4
+        && observed.days > 0
+        && observed.days % 5 == 0
+        && observed.period_taken & (1 << (observed.days / 5 - 1)) == 0)
+        .then_some(observed.days);
+    Ok(Some(HoneyObservedHintLabels {
+        daily_minutes: tiers * 30,
+        cumulative_days,
+    }))
+}
+
+#[cfg(test)]
+mod observed_hint_label_tests {
+    use super::*;
+
+    // Synthetic comparisons, never elapsed-time or notification events.
+    fn sample(elapsed: i64, daily_taken: i32, days: i32, period_taken: i32) -> HoneyCounters {
+        HoneyCounters {
+            day: 11,
+            elapsed,
+            daily_taken,
+            days,
+            period_taken,
+            ..HoneyCounters::default()
+        }
+    }
+
+    #[test]
+    fn source_only_latest_tier_and_exact_cumulative_multiple() {
+        for (elapsed, taken, days, period, prior, expected) in [
+            (STEP, 0, 0, 0, 0, (30, None)),
+            (3 * STEP, 0, 5, 0, 0, (90, None)),
+            (FULL, 7, 1, 0, 3, (120, None)),
+            (FULL, 7, 5, 0, 3, (120, Some(5))),
+            (FULL, 7, 6, 0, 2, (120, None)),
+            (FULL, 7, 10, 1, 1, (120, Some(10))),
+            (FULL, 7, 15, 4, 3, (120, None)),
+            (FULL, 7, 20, 7, 3, (120, Some(20))),
+        ] {
+            let observed = sample(elapsed, taken, days, period);
+            let before = observed.clone();
+            assert_eq!(
+                observed_same_day_hint_labels(Some((11, prior)), &observed, false).unwrap(),
+                Some(HoneyObservedHintLabels {
+                    daily_minutes: expected.0,
+                    cumulative_days: expected.1,
+                })
+            );
+            assert_eq!(observed, before);
+        }
+    }
+
+    #[test]
+    fn repeated_cross_day_ready_unknown_and_marked_tier_are_not_hints() {
+        let observed = sample(2 * STEP, 0, 0, 0);
+        for (previous, ready) in [
+            (Some((11, 2)), false),
+            (Some((11, 3)), false),
+            (Some((10, 1)), false),
+            (Some((12, 1)), false),
+            (Some((11, 1)), true),
+            (None, false),
+        ] {
+            assert!(
+                observed_same_day_hint_labels(previous, &observed, ready)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let marked = sample(2 * STEP, 2, 0, 0);
+        assert!(
+            observed_same_day_hint_labels(Some((11, 1)), &marked, false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            observed_same_day_hint_labels(Some((11, 0)), &sample(0, 0, 0, 0), false)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn invalid_observed_tiers_or_book_rejected() {
+        let observed = sample(STEP, 0, 0, 0);
+        for prior in [(-1, 0), (11, -1), (11, 5)] {
+            assert!(observed_same_day_hint_labels(Some(prior), &observed, false).is_err());
+        }
+        assert!(observed_same_day_hint_labels(None, &HoneyCounters::default(), false).is_err());
+        assert!(
+            observed_same_day_hint_labels(Some((11, 0)), &sample(FULL + 1, 0, 1, 0), false)
+                .is_err()
+        );
+    }
+}

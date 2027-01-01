@@ -304,3 +304,37 @@ pub(crate) fn feedback(message: &str, short: bool) -> Result<Vec<EntryPacket>, S
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod read_only_name_boundary_tests {
+    use super::valid_name;
+
+    #[test]
+    fn fixed_source_guild_name_text_length_and_byte_limits() {
+        // GuildCN.ValidName: 2..=16 UTF-16 code units, every code unit
+        // a letter or decimal digit, and at most 16 GB18030 bytes.
+        // Detached display strings only, never create or query a guild.
+        for (text, expected) in [
+            ("A", false),
+            ("A1", true),
+            ("abcdefghijklmnop", true),
+            ("abcdefghijklmnopq", false),
+            ("汉", false),
+            ("汉字", true),
+            ("甲乙丙丁戊己庚辛", true),
+            ("甲乙丙丁戊己庚辛壬", false),
+            ("abcdefghijklmn汉", true),
+            ("abcdefghijklmno汉", false),
+            ("Ａ１", true),
+            ("甲1", true),
+            ("A B", false),
+            ("AB-", false),
+            ("AB\0", false),
+            ("A\tB", false),
+            ("AⅣ", false),
+            ("𠀀甲", false),
+        ] {
+            assert_eq!(valid_name(text).unwrap(), expected);
+        }
+    }
+}
