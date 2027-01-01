@@ -525,3 +525,11 @@ mod tests {
         assert_eq!(row, fixture());
     }
 }
+
+/// Static already-pinned ordinary source attribute lookup for detached
+/// numerical observation only. No current item, slot or eligibility check.
+pub(crate) fn observed_ordinary_gem_attributes(
+    item: u32,
+) -> Result<Option<&'static [String]>, StoreError> {
+    Ok(catalog()?.gems.get(&item).map(Vec::as_slice))
+}
