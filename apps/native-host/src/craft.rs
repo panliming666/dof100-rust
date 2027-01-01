@@ -319,8 +319,30 @@ impl NativeCraftView {
                 row[13..17].copy_from_slice(&c.enchant_card.to_le_bytes());
                 row[17] = c.enchant_stage;
             }
-            if c.quality > 0 {
-                row[5..9].copy_from_slice(&c.quality.to_le_bytes());
+            use dof100_domain::native_worn_quality_display::{
+                ObservedCraftQuality, ObservedWornQuality, observe_worn_quality_display,
+            };
+            let template_quality = u32::from_le_bytes(row[5..9].try_into().map_err(|_| invalid())?);
+            let displayed_quality = observe_worn_quality_display(ObservedWornQuality {
+                item_template: Some(item),
+                template_quality: Some(template_quality),
+                craft: Some(ObservedCraftQuality::Recorded {
+                    item_template: c.item,
+                    quality: c.quality,
+                }),
+            })
+            .map_or_else(
+                |_| {
+                    if c.quality > 0 {
+                        c.quality
+                    } else {
+                        template_quality
+                    }
+                },
+                |observed| observed.displayed_quality,
+            );
+            if displayed_quality != template_quality {
+                row[5..9].copy_from_slice(&displayed_quality.to_le_bytes());
             }
             if c.myth.encode_utf16().count() == 10 {
                 row[74..79].copy_from_slice(&hex(&c.myth)?);
@@ -439,5 +461,51 @@ fn internal_slot(actor: i32) -> i32 {
         11 => 24,
         24 => 25,
         _ => actor,
+    }
+}
+
+#[cfg(test)]
+mod worn_quality_reader_tests {
+    use super::*;
+
+    #[test]
+    fn existing_actor_quality_reader_preserves_matching_and_fallback_display() {
+        let item = 100050017u32;
+        let key = 65548;
+        let template_quality = 44u32;
+        // Detached display rows only; no character, inventory, transaction,
+        // equipment ownership, or actual actor is created by these values.
+        for (shown_item, recorded_item, recorded_quality, expected) in [
+            (item, i64::from(item), 0, 44),
+            (item, i64::from(item), 44, 44),
+            (item, i64::from(item), 73, 73),
+            (item, i64::from(item) + 1, 73, 44),
+            (0, 0, 73, 73), // outside the typed helper; legacy display fallback
+        ] {
+            let state = serde_json::json!({
+                "equipment_craft": {
+                    "65548": CraftState {
+                        item: recorded_item,
+                        quality: recorded_quality,
+                        ..Default::default()
+                    }
+                }
+            });
+            let before_state = state.clone();
+            let view = NativeCraftView::read(&state).unwrap();
+            let mut row = [0u8; 115];
+            row[5..9].copy_from_slice(&template_quality.to_le_bytes());
+            let mut expected_row = row;
+            expected_row[5..9].copy_from_slice(&u32::to_le_bytes(expected));
+            view.apply_actor(&mut row, key, shown_item).unwrap();
+            assert_eq!(row, expected_row);
+            assert_eq!(state, before_state);
+        }
+        let absent = NativeCraftView::read(&serde_json::json!({})).unwrap();
+        let mut row = [0u8; 115];
+        row[5..9].copy_from_slice(&template_quality.to_le_bytes());
+        let original = row;
+        absent.apply_actor(&mut row, key, item).unwrap();
+        assert_eq!(row, original);
     }
 }

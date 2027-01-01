@@ -2,6 +2,28 @@
 use crate::store::{CharacterRecord, NativeAccountSnapshot, NativeMysqlStore, StoreError};
 use base64::{Engine, engine::general_purpose::STANDARD};
 
+/// The source applies the same main-quality validation when displaying and
+/// handling an existing ordinary native-options profile.
+pub(crate) fn valid_main_values(data: &[u8]) -> bool {
+    data.len() == 394
+        && matches!(u16::from_le_bytes([data[82], data[83]]), 0..=2 | 0x7fff)
+        && matches!(u16::from_le_bytes([data[6], data[7]]), 0..=3 | 0x7fff)
+}
+
+/// Canonicalize the original five fixed-length phrase slots. Every slot
+/// must contain a NUL; bytes after its first NUL are zero in the projection.
+pub(crate) fn normalized_phrase_page(data: &[u8]) -> Option<Vec<u8>> {
+    if data.len() != 300 {
+        return None;
+    }
+    let mut page = vec![0; 300];
+    for (source, dest) in data.chunks_exact(60).zip(page.chunks_exact_mut(60)) {
+        let end = source.iter().position(|&b| b == 0)?;
+        dest[..end].copy_from_slice(&source[..end]);
+    }
+    Some(page)
+}
+
 fn profile_object(
     value: Option<&serde_json::Value>,
 ) -> Result<Option<&serde_json::Map<String, serde_json::Value>>, StoreError> {
@@ -198,20 +220,11 @@ impl SettingsEdit {
             return Ok(None);
         };
         Ok(match opcode {
-            197 if block.len() == 394
-                && matches!(u16::from_le_bytes([block[82], block[83]]), 0..=2 | 0x7fff)
-                && matches!(u16::from_le_bytes([block[6], block[7]]), 0..=3 | 0x7fff) =>
-            {
-                Some(Self::Main(block.to_vec()))
-            }
+            197 if valid_main_values(block) => Some(Self::Main(block.to_vec())),
             368 if body[0] <= 1 && block.len() == 300 => {
-                let mut page = vec![0; 300];
-                for (source, dest) in block.chunks_exact(60).zip(page.chunks_exact_mut(60)) {
-                    let Some(end) = source.iter().position(|&b| b == 0) else {
-                        return Ok(None);
-                    };
-                    dest[..end].copy_from_slice(&source[..end]);
-                }
+                let Some(page) = normalized_phrase_page(block) else {
+                    return Ok(None);
+                };
                 Some(Self::Phrase {
                     second: body[0] == 1,
                     page,
@@ -412,6 +425,84 @@ mod tests {
     fn edit(opcode: u16, data: &[u8]) -> SettingsEdit {
         SettingsEdit::parse(opcode, data).unwrap().unwrap()
     }
+    #[test]
+    fn shared_source_preference_math_keeps_sentinel_and_nul_boundaries() {
+        let mut main = vec![0; 394];
+        for (texture, effects, valid) in [
+            (2u16, 3u16, true),
+            (0x7fff, 0x7fff, true),
+            (3, 3, false),
+            (2, 4, false),
+            (u16::MAX, 0, false),
+        ] {
+            main[82..84].copy_from_slice(&texture.to_le_bytes());
+            main[6..8].copy_from_slice(&effects.to_le_bytes());
+            assert_eq!(valid_main_values(&main), valid);
+        }
+        assert!(!valid_main_values(&main[..393]));
+        let mut page = vec![7; 300];
+        for (slot, first_nul) in page.chunks_exact_mut(60).zip([0, 1, 29, 58, 59]) {
+            slot[first_nul] = 0;
+        }
+        let normalized = normalized_phrase_page(&page).unwrap();
+        for (slot, first_nul) in normalized.chunks_exact(60).zip([0, 1, 29, 58, 59]) {
+            assert!(slot[..first_nul].iter().all(|&b| b == 7));
+            assert!(slot[first_nul..].iter().all(|&b| b == 0));
+        }
+        assert_eq!(normalized_phrase_page(&normalized), Some(normalized));
+        page[299] = 7;
+        assert!(normalized_phrase_page(&page).is_none());
+        assert!(normalized_phrase_page(&page[..299]).is_none());
+    }
+
+    #[test]
+    fn account_options_existing_reader_keeps_source_render_and_fallback() {
+        let mut main = vec![7u8; 394];
+        main[82..84].copy_from_slice(&2u16.to_le_bytes());
+        main[6..8].copy_from_slice(&0x7fffu16.to_le_bytes());
+        let mut phrase = vec![9u8; 300];
+        for (index, slot) in phrase.chunks_exact_mut(60).enumerate() {
+            slot[..3].copy_from_slice(&[b'a' + u8::try_from(index).unwrap(), b'!', 0]);
+        }
+        let saved = json!({
+            "Main": STANDARD.encode(&main),
+            "FirstPage": STANDARD.encode(&phrase),
+            "SecondPage": STANDARD.encode(vec![0u8; 300]),
+            "Flags": 0x10003u32
+        });
+        // Exact source output, independent of the two shared helpers.
+        let mut expected = vec![0u8; 1010];
+        expected[..4].copy_from_slice(&394u32.to_le_bytes());
+        expected[4..398].copy_from_slice(&main);
+        expected[398..402].copy_from_slice(&300u32.to_le_bytes());
+        for (index, slot) in expected[402..702].chunks_exact_mut(60).enumerate() {
+            slot[..2].copy_from_slice(&[b'a' + u8::try_from(index).unwrap(), b'!']);
+        }
+        expected[702..706].copy_from_slice(&300u32.to_le_bytes());
+        expected[1006..].copy_from_slice(&0x10003u32.to_le_bytes());
+        assert_eq!(
+            crate::game::account_options(Some(&saved)).unwrap(),
+            expected
+        );
+
+        let mut no_nul = phrase.clone();
+        no_nul[2] = 9;
+        let invalid = json!({
+            "Main": STANDARD.encode(&main[..393]),
+            "FirstPage": STANDARD.encode(&phrase[..299]),
+            "SecondPage": STANDARD.encode(no_nul),
+            "Flags": 0x10003u32
+        });
+        expected[4..398].copy_from_slice(&[255, 127].repeat(197));
+        expected[402..702].fill(0);
+        assert_eq!(
+            crate::game::account_options(Some(&invalid)).unwrap(),
+            expected
+        );
+        expected[1006..].fill(0);
+        assert_eq!(crate::game::account_options(None).unwrap(), expected);
+    }
+
     #[test]
     fn settings_main_and_flags_are_account_only() {
         let globals = json!({"Untouched":{"x":9},"NativeOptions":{"other":{"Flags":3}}});

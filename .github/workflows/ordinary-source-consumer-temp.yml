@@ -1,0 +1,56 @@
+name: Existing ordinary production consumer scoped tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.head_ref == 'feat/source-rules-existing-production-consumers'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Focused existing consumer tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'growth_roster_designation::tests::' 2>&1 | tee /tmp/ordinary-consumer-1.log
+          grep -F '5 passed; 0 failed;' /tmp/ordinary-consumer-1.log
+          echo 'CONSUMER_PASS_1_5'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'growth_welcome_first::tests::' 2>&1 | tee /tmp/ordinary-consumer-2.log
+          grep -F '5 passed; 0 failed;' /tmp/ordinary-consumer-2.log
+          echo 'CONSUMER_PASS_2_5'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'avatar_inventory::tests::' 2>&1 | tee /tmp/ordinary-consumer-3.log
+          grep -F '3 passed; 0 failed;' /tmp/ordinary-consumer-3.log
+          echo 'CONSUMER_PASS_3_3'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'stage_fame_observation::tests::' 2>&1 | tee /tmp/ordinary-consumer-4.log
+          grep -F '2 passed; 0 failed;' /tmp/ordinary-consumer-4.log
+          echo 'CONSUMER_PASS_4_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'character_options::tests::' 2>&1 | tee /tmp/ordinary-consumer-5.log
+          grep -F '5 passed; 0 failed;' /tmp/ordinary-consumer-5.log
+          echo 'CONSUMER_PASS_5_5'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'character_options::c1_tests::' 2>&1 | tee /tmp/ordinary-consumer-6.log
+          grep -F '2 passed; 0 failed;' /tmp/ordinary-consumer-6.log
+          echo 'CONSUMER_PASS_6_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'ordinary3_settlement::ordinary_source_clear_matrix_tests::existing_ordinary_base_clear_values_match_fixed_source_matrix' -- --exact 2>&1 | tee /tmp/ordinary-consumer-7.log
+          grep -F '1 passed; 0 failed;' /tmp/ordinary-consumer-7.log
+          echo 'CONSUMER_PASS_7_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'ordinary3_settlement::sky_castle_base_clear_content_tests::current_source_map10_shared_clear_inputs_match_every_original_vector' -- --exact 2>&1 | tee /tmp/ordinary-consumer-8.log
+          grep -F '1 passed; 0 failed;' /tmp/ordinary-consumer-8.log
+          echo 'CONSUMER_PASS_8_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'ordinary3_settlement::synthetic_card_viewer_state_test::initial_and_repeated_publication_only_prepare_viewer_buckets' -- --exact 2>&1 | tee /tmp/ordinary-consumer-9.log
+          grep -F '1 passed; 0 failed;' /tmp/ordinary-consumer-9.log
+          echo 'CONSUMER_PASS_9_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'festival::grave_roster_source_projection_tests::existing_grave_read_renders_observed_source_best_fields_only' -- --exact 2>&1 | tee /tmp/ordinary-consumer-10.log
+          grep -F '1 passed; 0 failed;' /tmp/ordinary-consumer-10.log
+          echo 'CONSUMER_PASS_10_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'craft::worn_quality_reader_tests::existing_actor_quality_reader_preserves_matching_and_fallback_display' -- --exact 2>&1 | tee /tmp/ordinary-consumer-11.log
+          grep -F '1 passed; 0 failed;' /tmp/ordinary-consumer-11.log
+          echo 'CONSUMER_PASS_11_1'
+          echo 'CONSUMER_ALL_PASS_27'

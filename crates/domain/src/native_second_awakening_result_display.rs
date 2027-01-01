@@ -52,7 +52,9 @@ pub enum ResultDisplayError {
     UnsupportedScene,
 }
 
-fn displayed_elapsed(entered: Option<i64>, observed: i64) -> u32 {
+/// Source ordinary play-result time only; absent/zero entry displays zero.
+/// Both timestamp inputs are existing observations, not authorization.
+pub fn source_ordinary_result_elapsed_ms(entered: Option<i64>, observed: i64) -> u32 {
     entered.filter(|ticks| *ticks != 0).map_or(0, |ticks| {
         observed
             .saturating_sub(ticks)
@@ -71,7 +73,10 @@ pub fn second_awakening_result_display(
     }
     Ok([
         ResultSection::Play {
-            elapsed_ms: displayed_elapsed(values.entered_at_ticks, values.observed_at_ticks),
+            elapsed_ms: source_ordinary_result_elapsed_ms(
+                values.entered_at_ticks,
+                values.observed_at_ticks,
+            ),
             rank: values.rank,
         },
         ResultSection::ExistingExperience {
@@ -138,12 +143,42 @@ mod tests {
 
     #[test]
     fn observed_elapsed_preserves_source_clamping_and_truncation() {
-        assert_eq!(displayed_elapsed(None, 100_000), 0);
-        assert_eq!(displayed_elapsed(Some(0), 100_000), 0);
-        assert_eq!(displayed_elapsed(Some(100_000), 99_999), 0);
-        assert_eq!(displayed_elapsed(Some(10_000), 19_999), 0);
-        assert_eq!(displayed_elapsed(Some(10_000), 20_000), 1);
-        assert_eq!(displayed_elapsed(Some(1), i64::MAX), i32::MAX as u32);
+        assert_eq!(source_ordinary_result_elapsed_ms(None, 100_000), 0);
+        assert_eq!(source_ordinary_result_elapsed_ms(Some(0), 100_000), 0);
+        assert_eq!(source_ordinary_result_elapsed_ms(Some(100_000), 99_999), 0);
+        assert_eq!(source_ordinary_result_elapsed_ms(Some(10_000), 19_999), 0);
+        assert_eq!(source_ordinary_result_elapsed_ms(Some(10_000), 20_000), 1);
+        assert_eq!(
+            source_ordinary_result_elapsed_ms(Some(1), i64::MAX),
+            i32::MAX as u32
+        );
+        let exact_cap = 1 + 10_000 * i64::from(i32::MAX);
+        assert_eq!(
+            source_ordinary_result_elapsed_ms(Some(1), exact_cap - 1),
+            i32::MAX as u32 - 1
+        );
+        for observed in [exact_cap, exact_cap + 9_999, exact_cap + 10_000] {
+            assert_eq!(
+                source_ordinary_result_elapsed_ms(Some(1), observed),
+                i32::MAX as u32
+            );
+        }
+        for entered in [i64::MIN, -10_000, -1, 0, 1, 10_000, i64::MAX] {
+            for observed in [i64::MIN, -10_000, -1, 0, 1, 10_000, i64::MAX] {
+                let previous_host_value = if entered == 0 {
+                    0
+                } else {
+                    observed
+                        .saturating_sub(entered)
+                        .div_euclid(10_000)
+                        .clamp(0, i64::from(i32::MAX)) as u32
+                };
+                assert_eq!(
+                    source_ordinary_result_elapsed_ms(Some(entered), observed),
+                    previous_host_value
+                );
+            }
+        }
     }
 
     #[test]

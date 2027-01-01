@@ -17430,27 +17430,14 @@ pub(crate) fn account_options(saved: Option<&Value>) -> io::Result<Vec<u8>> {
             .transpose()
     };
     let mut main = bytes("Main")?
-        .filter(|v| {
-            v.len() == 394
-                && matches!(u16::from_le_bytes([v[82], v[83]]), 0..=2 | 0x7fff)
-                && matches!(u16::from_le_bytes([v[6], v[7]]), 0..=3 | 0x7fff)
-        })
+        .filter(|v| crate::character_options::valid_main_values(v))
         .unwrap_or_else(|| [255, 127].repeat(197));
     let mut body = 394u32.to_le_bytes().to_vec();
     body.append(&mut main);
     for page in ["FirstPage", "SecondPage"] {
-        let mut output = vec![0; 300];
-        if let Some(page) =
-            bytes(page)?.filter(|p| p.len() == 300 && p.chunks_exact(60).all(|s| s.contains(&0)))
-        {
-            for (destination, source) in output.chunks_exact_mut(60).zip(page.chunks_exact(60)) {
-                let end = source
-                    .iter()
-                    .position(|&b| b == 0)
-                    .expect("validated terminator");
-                destination[..end].copy_from_slice(&source[..end]);
-            }
-        }
+        let output = bytes(page)?
+            .and_then(|page| crate::character_options::normalized_phrase_page(&page))
+            .unwrap_or_else(|| vec![0; 300]);
         body.extend(300u32.to_le_bytes());
         body.extend(output);
     }

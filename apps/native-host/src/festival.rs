@@ -257,29 +257,53 @@ pub fn grave_body(
     let members = book["Members"].as_object().ok_or_else(invalid)?;
     let mut out = vec![0; 243];
     let key = row.id.to_string();
+    use dof100_domain::native_grave_roster_best_display::{
+        ObservedPreviousBest, PreviousBestDisplay, describe_grave_roster_bests,
+    };
     if saved == week {
+        let mut observed_bests = Vec::with_capacity(6);
         for (index, member) in members.values().take(6).enumerate() {
             let text = prefix(name(member)?, 30).as_bytes();
             let offset = index * 40;
             out[offset..offset + text.len()].copy_from_slice(text);
-            out[offset + 37] = int(member, "Best")?.clamp(0, 100) as u8;
+            observed_bests.push(int(member, "Best")?);
         }
         out[240..242].copy_from_slice(&(int(book, "Total")? as u16).to_le_bytes());
-        if !members.contains_key(&key) {
-            out[242] = book["Previous"]
-                .get(&key)
-                .map_or(Ok(0), |v| {
+        let selected_member = members.contains_key(&key);
+        // Preserve the existing read restriction: current members never
+        // inspect the prior member's field, including malformed old values.
+        let observed_previous = if selected_member {
+            ObservedPreviousBest::Unknown
+        } else {
+            match book["Previous"].get(&key) {
+                None => ObservedPreviousBest::Absent,
+                Some(v) => ObservedPreviousBest::Present(
                     v.as_i64()
                         .and_then(|n| i32::try_from(n).ok())
-                        .ok_or_else(invalid)
-                })?
-                .clamp(0, 100) as u8;
+                        .ok_or_else(invalid)?,
+                ),
+            }
+        };
+        let display =
+            describe_grave_roster_bests(&observed_bests, Some(selected_member), observed_previous);
+        for (index, best) in display.member_bests.into_iter().enumerate() {
+            out[index * 40 + 37] = best;
+        }
+        match display.previous_best {
+            PreviousBestDisplay::HiddenCurrentMember => {}
+            PreviousBestDisplay::Displayed(value) => out[242] = value,
+            PreviousBestDisplay::Unknown => return Err(invalid()),
         }
     } else if saved == week - 1 {
-        out[242] = members
-            .get(&key)
-            .map_or(Ok(0), |v| int(v, "Best"))?
-            .clamp(0, 100) as u8;
+        let observed_previous = match members.get(&key) {
+            Some(v) => ObservedPreviousBest::Present(int(v, "Best")?),
+            None => ObservedPreviousBest::Absent,
+        };
+        let display = describe_grave_roster_bests(&[], Some(false), observed_previous);
+        let PreviousBestDisplay::Displayed(value) = display.previous_best else {
+            return Err(invalid());
+        };
+        out[242] = value;
     }
     Ok(Some(out))
 }
@@ -335,4 +359,61 @@ pub fn roster_packets(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod grave_roster_source_projection_tests {
+    use super::*;
+
+    #[test]
+    fn existing_grave_read_renders_observed_source_best_fields_only() -> Result<(), StoreError> {
+        // Synthetic input for the existing pure renderer, not a real
+        // player, qualification, event, state write or observed run.
+        let now = 1_700_000_000;
+        let week = (day(now)? - 3) / 7;
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 100,
+            job: 2,
+            state_json: "{}".into(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let mut account = json!({"Grave": {
+            "Week": week, "Total": 13,
+            "Members": {
+                "1":{"Name":"a","Best":-1}, "2":{"Name":"b","Best":101},
+                "3":{"Name":"c","Best":35}, "4":{"Name":"d","Best":60},
+                "5":{"Name":"e","Best":100}, "6":{"Name":"f","Best":0},
+                "7":{"Name":"ignored","Best":"ignored beyond source cap"}
+            },
+            "Previous": {"1":"not observed for current member","8":123}
+        }});
+        let before = account.clone();
+        let body = grave_body(&account, &row, now)?.ok_or_else(invalid)?;
+        assert_eq!(body.len(), 243);
+        let bests = std::array::from_fn::<_, 6, _>(|i| body[i * 40 + 37]);
+        assert_eq!(bests, [0, 100, 35, 60, 100, 0]);
+        assert_eq!(&body[240..243], &[13, 0, 0]);
+        assert_eq!(account, before);
+
+        row.id = 8;
+        assert_eq!(grave_body(&account, &row, now)?.unwrap()[242], 100);
+        row.id = 9;
+        assert_eq!(grave_body(&account, &row, now)?.unwrap()[242], 0);
+        row.id = 3;
+        account["Grave"]["Week"] = json!(week - 1);
+        let body = grave_body(&account, &row, now)?.unwrap();
+        assert!(body[..242].iter().all(|&b| b == 0));
+        assert_eq!(body[242], 35);
+        account["Grave"]["Week"] = json!(week + 1);
+        assert!(grave_body(&account, &row, now)?.is_none());
+        account["Grave"]["Week"] = json!(week);
+        row.level = 99;
+        assert!(grave_body(&account, &row, now)?.is_none());
+        Ok(())
+    }
 }
