@@ -649,14 +649,14 @@ impl<'a> NativeQuestProgressView<'a> {
         {
             return Err(invalid());
         }
-        Ok(hunt
+        let goals: Vec<u16> = hunt
             .targets
             .iter()
-            .zip(&counts)
-            .enumerate()
-            .fold(0u32, |result, (i, (goal, have))| {
-                result | ((goal.count - *have).max(0) as u32) << (9 * i)
-            }))
+            .map(|target| target.count as u16)
+            .collect();
+        dof100_domain::native_hunts::project_remaining(&goals, &counts)
+            .map(|projection| projection.packed_remaining)
+            .map_err(|_| invalid())
     }
     pub fn remaining(&self, id: u32) -> Result<u32, StoreError> {
         if id == 12476 && (self.row.level < 100 || !self.requires(id)) {

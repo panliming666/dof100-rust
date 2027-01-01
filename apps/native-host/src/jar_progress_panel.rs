@@ -112,11 +112,30 @@ pub(crate) fn default_owner_body(
     }
     // At(service_day) is transient for the proven pulse and leaves every
     // progress/cap/claim field at source default zero. Never persist it.
+    use dof100_domain::native_jar_numeric_display::{
+        ObservedJarDisplayCounts, observed_jar_numeric_rows,
+    };
+    let observed = |key| {
+        jar.get(key)?
+            .as_i64()
+            .and_then(|value| i32::try_from(value).ok())
+    };
+    let rows = observed_jar_numeric_rows(ObservedJarDisplayCounts {
+        today: observed("Today"),
+        this_week: observed("ThisWeek"),
+        fatigue: observed("Fatigue"),
+        total: observed("Total"),
+        fatigue_week: observed("FatigueWeek"),
+    })?;
     let mut data = [0; 41];
     data[0] = 4;
-    for id in 1..=4 {
-        let offset = 1 + (id - 1) * 10;
-        data[offset] = id as u8;
+    for (index, row) in rows.into_iter().enumerate() {
+        let offset = 1 + index * 10;
+        data[offset] = row.id;
+        data[offset + 1..offset + 5].copy_from_slice(&row.progress.to_le_bytes());
+        // The existing exact default guard still fixes the original
+        // marker to zero: do not interpret domain counts as a claim fact.
+        data[offset + 6..offset + 10].copy_from_slice(&row.weekly_count.to_le_bytes());
     }
     Some(data)
 }
@@ -326,5 +345,34 @@ mod tests {
                 assert!(pulse.body.is_none());
             }
         }
+    }
+
+    #[test]
+    fn source_numeric_projection_keeps_default_reader_and_nondefault_refusal() {
+        use dof100_domain::native_jar_numeric_display::{
+            ObservedJarDisplayCounts, observed_jar_numeric_rows,
+        };
+        let period =
+            DefaultJarPeriod::observe(&profile(true, true, false).to_string(), NOW_MS).unwrap();
+        let actual = default_owner_body(None, "owner", 1, period).unwrap();
+        assert_eq!(actual, expected());
+        // A source numeric observation does not widen the actual reader.
+        // Synthetic independent values only; no event or state update.
+        let observed = observed_jar_numeric_rows(ObservedJarDisplayCounts {
+            today: Some(2),
+            this_week: Some(8),
+            fatigue: Some(600),
+            total: Some(21),
+            fatigue_week: Some(500),
+        })
+        .unwrap();
+        assert_eq!(observed.map(|row| row.progress), [2, 8, 600, 21]);
+        assert_eq!(observed.map(|row| row.weekly_count), [0, 0, 500, 0]);
+        let nondefault = json!({"Festivals":{"owner":{"Jar03":{
+            "Today":2,"ThisWeek":8,"Fatigue":600,"Total":21,"FatigueWeek":500
+        }}}});
+        let before = nondefault.clone();
+        assert!(default_owner_body(Some(&nondefault), "owner", 1, period).is_none());
+        assert_eq!(nondefault, before);
     }
 }

@@ -71,7 +71,7 @@ fn integer(value: &Value) -> Result<Option<i32>, ()> {
         .map(Some)
         .ok_or(())
 }
-fn bytes(record: &Value, name: &str, count: usize) -> Result<Option<Vec<u8>>, ()> {
+fn seal_values(record: &Value, name: &str, count: usize) -> Result<Option<Vec<i32>>, ()> {
     let Some(values) = record.get(name).and_then(Value::as_array) else {
         return Ok(None);
     };
@@ -80,13 +80,13 @@ fn bytes(record: &Value, name: &str, count: usize) -> Result<Option<Vec<u8>>, ()
         let Some(value) = integer(value)? else {
             return Ok(None);
         };
-        out.push(value as u8);
+        out.push(value);
     }
     Ok((out.len() == count).then_some(out))
 }
 struct Seal {
     count: u8,
-    fields: [Vec<u8>; 3],
+    fields: [Vec<i32>; 3],
 }
 fn seal_at(state: &Value, key: i32) -> Option<Seal> {
     let map = state.get("unsealed")?.as_object()?;
@@ -108,7 +108,7 @@ fn seal_at(state: &Value, key: i32) -> Option<Seal> {
         let mut fields = [Vec::new(), Vec::new(), Vec::new()];
         let mut valid = true;
         for (at, name) in ["ids", "w1", "w2"].into_iter().enumerate() {
-            match bytes(record, name, count as usize) {
+            match seal_values(record, name, count as usize) {
                 Ok(Some(value)) => fields[at] = value,
                 Ok(None) => valid = false,
                 Err(()) => return found,
@@ -145,10 +145,38 @@ pub(crate) fn apply_slot_seal(attributes: &mut [u8; 143], state: &Value, key: i3
     let Some(seal) = seal_at(state, key) else {
         return false;
     };
+    use dof100_domain::native_seal_display::{ObservedSealRecord, observe_seal_display};
     attributes[61] = seal.count;
     attributes[72] = 255;
-    for (field, values) in seal.fields.iter().enumerate() {
-        attributes[62 + field * 3..62 + field * 3 + values.len()].copy_from_slice(values);
+    let mut put = |index: usize, id: u8, first: u8, second: u8| {
+        attributes[62 + index] = id;
+        attributes[65 + index] = first;
+        attributes[68 + index] = second;
+    };
+    match observe_seal_display(Some(ObservedSealRecord::Recorded {
+        count: i32::from(seal.count),
+        ids: &seal.fields[0],
+        first_weights: &seal.fields[1],
+        second_weights: &seal.fields[2],
+    })) {
+        Ok(Some(display)) => {
+            for (index, row) in display.attributes().iter().enumerate() {
+                put(index, row.id, row.first_weight, row.second_weight);
+            }
+        }
+        _ => {
+            // Source GetUnsealed retains its unchecked Int32-to-byte cast.
+            // Typed normal display coverage excludes out-of-byte values,
+            // so preserve that original projection without changing state.
+            for index in 0..usize::from(seal.count) {
+                put(
+                    index,
+                    seal.fields[0][index] as u8,
+                    seal.fields[1][index] as u8,
+                    seal.fields[2][index] as u8,
+                );
+            }
+        }
     }
     true
 }
@@ -1956,5 +1984,48 @@ mod ordinary_gear_consistency_tests {
             assert!(!gear_positions_known(&bad, 12, 131076, 10401), "{name}");
             assert_eq!(original["inventory"], json!([[12, 10401, 1]]));
         }
+    }
+}
+
+#[cfg(test)]
+mod existing_seal_reader_tests {
+    use super::*;
+
+    #[test]
+    fn existing_seal_reader_reuses_normal_rows_and_keeps_original_byte_cast() {
+        for (raw, expected_ids, expected_first, expected_second) in [
+            (
+                serde_json::json!({"count":2,"ids":[1,255],"w1":[0,8],"w2":[9,7]}),
+                [1u8, 255],
+                [0u8, 8],
+                [9u8, 7],
+            ),
+            (
+                serde_json::json!({"count":2,"ids":[-1,256],"w1":[257,-2],"w2":[0,-257]}),
+                [255u8, 0],
+                [1u8, 254],
+                [0u8, 255],
+            ),
+        ] {
+            let state = serde_json::json!({"unsealed":{"14":raw}});
+            let unchanged = state.clone();
+            let mut attributes = [11u8; 143];
+            let mut expected = attributes;
+            expected[61] = 2;
+            expected[62..64].copy_from_slice(&expected_ids);
+            expected[65..67].copy_from_slice(&expected_first);
+            expected[68..70].copy_from_slice(&expected_second);
+            expected[72] = 255;
+            assert!(apply_slot_seal(&mut attributes, &state, 14));
+            assert_eq!(attributes, expected);
+            assert_eq!(state, unchanged);
+        }
+        let state = serde_json::json!({"unsealed":{
+            "14":{"count":2,"ids":[1],"w1":[0,8],"w2":[9,7]}
+        }});
+        let mut attributes = [11u8; 143];
+        let original = attributes;
+        assert!(!apply_slot_seal(&mut attributes, &state, 14));
+        assert_eq!(attributes, original);
     }
 }
