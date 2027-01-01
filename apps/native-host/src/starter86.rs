@@ -546,6 +546,46 @@ mod tests {
         assert!(bag.iter().any(|i| i.1 == 3330 && i.2 == 600));
     }
     #[test]
+    #[ignore = "requires private growth N indexes"]
+    fn starter86_sword_previews_preserve_rental_grants() {
+        if !crate::campaign86::n_profile() {
+            return;
+        }
+        let mut row = role();
+        row.job = 0;
+        let mut state = row.state().unwrap();
+        state["job"] = json!(0);
+        row.state_json = state.to_string();
+        let r = open(&open(&row, GIFT), 498000107);
+        let slot = position(&r, 498000109);
+        let end = r.state().unwrap()["adventure_item_expiry"][slot.to_string()][1]
+            .as_i64()
+            .unwrap();
+        for (preview, grant) in [
+            (401030066u32, 498100003),
+            (401010061, 498100004),
+            (401020065, 498100005),
+            (401040059, 498100006),
+            (401000066, 401000066),
+        ] {
+            let mut body = (slot as u16).to_le_bytes().to_vec();
+            body.extend([1, 0, 0, 0, 0, 0]);
+            body.extend(preview.to_le_bytes());
+            body.extend([0, 0]);
+            assert!(gift(&r, &body, 160, end).unwrap().is_none());
+            let (plan, next) = gift(&r, &body, 160, NOW).unwrap().unwrap();
+            assert_eq!(plan.rewards.len(), 1);
+            let idx = position(&next, grant);
+            let craft = &next.state().unwrap()["equipment_craft"][idx.to_string()];
+            assert_eq!(craft["GrowthUntil"], NOW + 30 * 86400);
+            assert_eq!(craft["Upgrade"], 10);
+            assert_eq!(craft["Forge"], 5);
+            assert!(gift(&next, &body, 160, NOW).unwrap().is_none());
+            body[6] = 4;
+            assert!(gift(&r, &body, 160, NOW).unwrap().is_none());
+        }
+    }
+    #[test]
     #[ignore = "requires private 86 I indices"]
     fn starter_rental_selection() {
         if !enabled() {

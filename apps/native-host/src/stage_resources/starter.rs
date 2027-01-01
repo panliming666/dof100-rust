@@ -168,6 +168,17 @@ impl StarterCatalog {
             .chunks_exact(4)
             .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
             .collect::<Vec<_>>();
+        // Four legacy weapon IDs collide with consumables in the preview list.
+        // Translate the N client selection before validating the original grant.
+        if id == 498000109 && ids.len() == 1 && crate::campaign86::n_profile() {
+            ids[0] = match ids[0] {
+                401030066 => 498100003,
+                401010061 => 498100004,
+                401020065 => 498100005,
+                401040059 => 498100006,
+                other => other,
+            };
+        }
         let choice = match pool.mode.as_str() {
             "choose_one" if ids.len() == 1 => {
                 Choice::One(category, pool.items.iter().position(|i| i.id == ids[0])?)

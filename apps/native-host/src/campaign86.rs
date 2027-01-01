@@ -130,6 +130,16 @@ pub const J_PVF: &str = "9ED0EC04E15ACAC395CCC868A1AFFFA7EEB4663849DE44B3D586B33
 pub const K_PVF: &str = "C6DCA0B2B10E2CA803654BD198CE451FE68C3E667FDE4B5AB951E2DE40C6E427";
 pub const L_PVF: &str = "433C7E0BA26AE009C8ED2CDB7F17453BE9A2D0A442478021D6DDF1379FF0106E";
 pub const M_PVF: &str = "C7D70DC238F65C58ADC81BE84C8BC364D931EE59781ACA9664D3A823F58341D3";
+pub const N_PVF: &str = "A6C71A25C1D14866966CCF39CB26FD4F5E987991D71D130C8BA9EAFDC2666241";
+
+pub fn n_profile() -> bool {
+    static N: OnceLock<bool> = OnceLock::new();
+    *N.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR").is_some()
+            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(N_PVF))
+    })
+}
+
 /// K and its successors retain J's campaign and shop indexes and use
 /// the fixed rental package and the native jar redemption.
 pub fn k_profile() -> bool {
@@ -140,6 +150,7 @@ pub fn k_profile() -> bool {
                 v.eq_ignore_ascii_case(K_PVF)
                     || v.eq_ignore_ascii_case(L_PVF)
                     || v.eq_ignore_ascii_case(M_PVF)
+                    || v.eq_ignore_ascii_case(N_PVF)
             })
     })
 }
