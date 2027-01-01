@@ -693,5 +693,9 @@ pub mod native_weekly_special_counter_observation;
 pub mod native_worn_set_link_fame;
 pub mod native_worn_stone_fame;
 
+pub mod native_aeterna_movement_scroll_timing;
+pub mod native_altar_best_observation;
 pub mod native_avatar_enchant_fame_source_lookup;
 pub mod native_awakening_trial_counter_observation;
+pub mod native_blade_song_ordinary_progress_comparison;
+pub mod native_worn_avatar_fame_subtotal;
