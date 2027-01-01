@@ -60,6 +60,12 @@ fn load() -> Option<BTreeMap<i64, PlainMaterial>> {
     parse(&text)
 }
 pub(crate) fn lookup(item: i64) -> Option<PlainMaterial> {
+    if crate::campaign86::expedition::active(item) {
+        return Some(PlainMaterial {
+            start: 121,
+            capacity: crate::campaign86::expedition::CAP,
+        });
+    }
     if item == crate::myth_light_fd72::ITEM {
         return crate::myth_light_fd72::plain();
     }

@@ -54,7 +54,7 @@ pub fn recognize(
     let Some(held) = items.iter().find(|item| item.0 == slot && item.2 > 0) else {
         return Ok(None);
     };
-    if held.1 != CAPSULE
+    if !(held.1 == CAPSULE || held.1 == crate::starter86::CAPSULE && crate::starter86::enabled())
         || code != 0 && i64::from(code) != held.1
         || items.iter().filter(|item| item.0 == slot).count() != 1
     {
@@ -67,6 +67,17 @@ pub fn recognize(
     }))
 }
 
+pub(super) fn starter(
+    row: &CharacterRecord,
+    request: &Request,
+    now: i64,
+) -> Result<bool, StoreError> {
+    Ok(crate::starter86::enabled()
+        && period_inventory::effective_inventory(&row.state()?, now)
+            .iter()
+            .any(|i| i.0 == request.slot && i.1 == crate::starter86::CAPSULE))
+}
+
 /// UseMonthlySupply's PrepareBagRemoval -> WithInventory -> WithExpAndLevel.
 /// Record level and JSON level intentionally remain separate source inputs.
 /// The caller owns place/current-player/month-race and the actual commit.
@@ -76,11 +87,17 @@ pub fn consume(
     now: i64,
 ) -> Result<Option<CharacterRecord>, StoreError> {
     let state = selected.state()?;
-    let experience = dof100_domain::native_level_progression::experience_for_level(95)
+    let starter = starter(selected, request, now)?;
+    let (id, level) = if starter {
+        (crate::starter86::CAPSULE, 86)
+    } else {
+        (CAPSULE, 95)
+    };
+    let experience = dof100_domain::native_level_progression::experience_for_level(level)
         .map_err(|_| StoreError::InvalidRecord)?;
     if selected.level < 1
         || selected.level > 85
-        || crate::campaign86::configured()?.is_some()
+        || !starter && crate::campaign86::configured()?.is_some()
         || selected.effective_experience()? >= experience
         || !((3..=8).contains(&request.slot)
             || (65..=96 + tutorial_flags::expansion(&state)).contains(&request.slot))
@@ -94,7 +111,7 @@ pub fn consume(
     }
     let Some(at) = items
         .iter()
-        .position(|item| item.0 == request.slot && item.1 == CAPSULE && item.2 >= 1)
+        .position(|item| item.0 == request.slot && item.1 == id && item.2 >= 1)
     else {
         return Ok(None);
     };
@@ -108,10 +125,12 @@ pub fn consume(
     }
     // Retain WithInventory's original local rollback on malformed expiry.
     // Its returned state still flows into the original level action.
-    let written = period_inventory::write_remaining_inventory(&root, &items, now)?;
+    let Some(written) = crate::starter86::write_spend(&root, &items, now)? else {
+        return Ok(None);
+    };
     let mut intermediate = selected.clone();
     intermediate.state_json = crate::source_state_json::state(&written)?;
-    crate::premium_reconcile::grant_growth_experience(&intermediate, experience, 95).map(Some)
+    crate::premium_reconcile::grant_growth_experience(&intermediate, experience, level).map(Some)
 }
 
 pub fn commit_candidate(

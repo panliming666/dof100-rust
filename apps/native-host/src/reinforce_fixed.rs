@@ -1,8 +1,9 @@
-//! Permanent, guaranteed original C80 enhancement vouchers only.
-//! Existing owned gear, one existing known voucher, no chance/event/timed
-//! tickets, destructive roll, currency charge or additional instance.
+//! Permanent C80 tickets. Only the independent I profile additionally
+//! accepts the verified chance-based reinforcement and amplification rows.
+//! A failed draw spends the ticket, never the equipment or its old rank.
 use crate::{
     craft::{CraftState, NativeCraftView},
+    ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
     town_entry::EntryPacket,
 };
@@ -140,6 +141,51 @@ fn row_at(
     }
     Ok(result)
 }
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+struct Ticket {
+    method: u8,
+    rank: i32,
+    chance: i64,
+}
+fn ticket(item: i64, independent: bool) -> Result<Option<Ticket>, StoreError> {
+    if let Some(&rank) = catalog()?.tickets.get(&item) {
+        return Ok(Some(Ticket {
+            method: 0,
+            rank,
+            chance: 100,
+        }));
+    }
+    if !independent {
+        return Ok(None);
+    }
+    // C# ReinforcementTickets.Active / EquipmentCraftCatalog.Tickets,
+    // cross-checked against the I client's permanent fixed -1 STK rows.
+    // No dated, event-only, portable or monthly-machine entries.
+    let odds = [5, 10, 30, 50, 90];
+    let (method, rank, chance) = match item {
+        8233..=8237 => (1, [3, 5, 7, 10, 12][(item - 8233) as usize], 100),
+        8324 => (1, 13, 100),
+        8308 => (1, 12, 1),
+        2682591 => (0, 12, 1),
+        8309..=8323 | 2682592..=2682606 => {
+            let (method, base) = if item <= 8323 {
+                (1, 8309)
+            } else {
+                (0, 2682592)
+            };
+            let index = (item - base) as usize;
+            (method, [7, 10, 12][index % 3], odds[index / 3])
+        }
+        2683817 => (0, 11, 10),
+        2749953..=2749957 => (0, 12, odds[(item - 2749953) as usize]),
+        _ => return Ok(None),
+    };
+    Ok(Some(Ticket {
+        method,
+        rank,
+        chance,
+    }))
+}
 /// A selection-window open only echoes the actual existing known voucher;
 /// it never spends the voucher or writes character state.
 pub(crate) fn open(
@@ -158,8 +204,9 @@ pub(crate) fn open(
         Some(row) => row_at(row, i32::from(slot), now)?,
         None => None,
     };
-    let rules = &catalog()?.tickets;
-    if !rules.contains_key(&i64::from(code)) && !actual.is_some_and(|v| rules.contains_key(&v.1)) {
+    let profile = crate::campaign86::single_awakening();
+    let held = ticket(actual.map_or(0, |v| v.1), profile)?;
+    if held.is_none() && ticket(i64::from(code), profile)?.is_none() {
         return Ok(None);
     }
     let deny = || {
@@ -172,7 +219,7 @@ pub(crate) fn open(
     let Some(row) = selected.filter(|_| current && phase == "Town") else {
         return Ok(deny());
     };
-    let Some((_, item, count)) = actual.filter(|v| rules.contains_key(&v.1) && v.2 > 0) else {
+    let Some((_, item, count)) = actual.filter(|v| held.is_some() && v.2 > 0) else {
         return Ok(deny());
     };
     let state = row.state()?;
@@ -196,32 +243,35 @@ pub(crate) fn open(
         ),
     ]))
 }
-/// Disjoint routing: only method 0 with a real selected source slot containing
-/// one of the 21 explicitly catalogued permanent deterministic vouchers.
+/// Only route a held voucher of the correct method. Never treat a paid
+/// attempt or a portable machine as a voucher.
 pub(crate) fn handles(
     selected: Option<&CharacterRecord>,
     body: &[u8],
     now: i64,
 ) -> Result<bool, StoreError> {
-    if body.len() < 10 || body[0] != 0 {
+    if body.len() < 10 || body[0] > 1 {
         return Ok(false);
     }
     let material = i16::from_le_bytes(body[8..10].try_into().map_err(|_| invalid())?);
     let Some(row) = selected.filter(|_| material >= 3) else {
         return Ok(false);
     };
-    Ok(row_at(row, i32::from(material), now)?
-        .is_some_and(|v| catalog().is_ok_and(|c| c.tickets.contains_key(&v.1))))
+    let Some((_, item, _)) = row_at(row, i32::from(material), now)? else {
+        return Ok(false);
+    };
+    Ok(ticket(item, crate::campaign86::single_awakening())?.is_some_and(|v| v.method == body[0]))
 }
 #[derive(Clone, Copy)]
 struct Request {
+    method: u8,
     list: u8,
     slot: u16,
     item: u32,
     material: u16,
 }
 fn parse(body: &[u8]) -> Option<Request> {
-    if body.len() < 20 || body[0] != 0 || !matches!(body[1], 0 | 3) {
+    if body.len() < 20 || body[0] > 1 || !matches!(body[1], 0 | 3) {
         return None;
     }
     let material = i16::from_le_bytes(body[8..10].try_into().ok()?);
@@ -231,6 +281,7 @@ fn parse(body: &[u8]) -> Option<Request> {
         return None;
     }
     Some(Request {
+        method: body[0],
         list: body[1],
         slot: u16::from_le_bytes(body[2..4].try_into().ok()?),
         item: u32::from_le_bytes(body[4..8].try_into().ok()?),
@@ -240,11 +291,18 @@ fn parse(body: &[u8]) -> Option<Request> {
 struct Plan {
     row: CharacterRecord,
     previous: u8,
+    failed: bool,
     upgrade: u8,
     remaining: u32,
     worn: Option<(u8, u8)>,
 }
-fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, StoreError> {
+fn plan(
+    row: &CharacterRecord,
+    r: Request,
+    now: i64,
+    independent: bool,
+    random: &mut impl LootRandom,
+) -> Result<Option<Plan>, StoreError> {
     let Some(part) = target(r.item, row.level)? else {
         return Ok(None);
     };
@@ -265,9 +323,12 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     else {
         return Ok(None);
     };
-    let Some(&upgrade) = catalog()?.tickets.get(&bag[at].1) else {
+    let Some(rule) = ticket(bag[at].1, independent)?.filter(|rule| rule.method == r.method) else {
         return Ok(None);
     };
+    if r.method == 1 && !crate::amplify::eligible(i64::from(r.item), row.level)? {
+        return Ok(None);
+    }
     let (key, worn) = if r.list == 3 {
         let Ok(actor) = u8::try_from(r.slot) else {
             return Ok(None);
@@ -312,9 +373,10 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
             ..Default::default()
         });
     if previous.item != i64::from(r.item)
-        || previous.r#type != 0
+        || (r.method == 0 && previous.r#type != 0)
+        || (r.method == 1 && !(1..=4).contains(&previous.r#type))
         || previous.upgrade < 0
-        || previous.upgrade >= upgrade
+        || previous.upgrade >= rule.rank
         || previous.growth_until != 0
     {
         return Ok(None);
@@ -328,48 +390,52 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
             return Ok(None);
         }
     }
+    let failed = rule.chance < 100 && random.draw(DrawKind::NextMax, 0, 100)? >= rule.chance;
+    let upgrade = if failed { previous.upgrade } else { rule.rank };
     let next_craft = CraftState {
         upgrade,
-        reinforce11: if upgrade >= 11 {
+        reinforce11: if !failed && r.method == 0 && upgrade >= 11 {
             0
         } else {
             previous.reinforce11
         },
-        reinforce12: if upgrade >= 12 {
+        reinforce12: if !failed && r.method == 0 && upgrade >= 12 {
             0
         } else {
             previous.reinforce12
         },
         ..previous.clone()
     };
-    if state.get("equipment_craft").is_none_or(Value::is_null) {
-        state["equipment_craft"] = json!({});
-    }
-    let Some(records) = state
-        .get_mut("equipment_craft")
-        .and_then(Value::as_object_mut)
-    else {
-        return Ok(None);
-    };
-    let key_string = key.to_string();
-    if let Some(value) = records.get_mut(&key_string).filter(|v| v.is_object()) {
-        value["Type"] = json!(next_craft.r#type);
-        value["Upgrade"] = json!(next_craft.upgrade);
-        for (name, n) in [
-            ("Forge", i32::from(next_craft.forge)),
-            ("Value", next_craft.value),
-            ("Reinforce11", next_craft.reinforce11),
-            ("Reinforce12", next_craft.reinforce12),
-        ] {
-            if n != 0 || value.get(name).is_some() {
-                value[name] = json!(n);
-            }
+    if !failed {
+        if state.get("equipment_craft").is_none_or(Value::is_null) {
+            state["equipment_craft"] = json!({});
         }
-    } else {
-        records.insert(
-            key_string,
-            serde_json::to_value(&next_craft).map_err(|_| invalid())?,
-        );
+        let Some(records) = state
+            .get_mut("equipment_craft")
+            .and_then(Value::as_object_mut)
+        else {
+            return Ok(None);
+        };
+        let key_string = key.to_string();
+        if let Some(value) = records.get_mut(&key_string).filter(|v| v.is_object()) {
+            value["Type"] = json!(next_craft.r#type);
+            value["Upgrade"] = json!(next_craft.upgrade);
+            for (name, n) in [
+                ("Forge", i32::from(next_craft.forge)),
+                ("Value", next_craft.value),
+                ("Reinforce11", next_craft.reinforce11),
+                ("Reinforce12", next_craft.reinforce12),
+            ] {
+                if n != 0 || value.get(name).is_some() {
+                    value[name] = json!(n);
+                }
+            }
+        } else {
+            records.insert(
+                key_string,
+                serde_json::to_value(&next_craft).map_err(|_| invalid())?,
+            );
+        }
     }
     let Some(next) =
         crate::tutorial_flags::write_received_untimed(row, state, &bag, now, |_| None)?
@@ -377,7 +443,8 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
         return Ok(None);
     };
     let checked = next.state()?;
-    if NativeCraftView::read(&checked)?.states.get(&key) != Some(&next_craft)
+    if (!failed && NativeCraftView::read(&checked)?.states.get(&key) != Some(&next_craft))
+        || (failed && checked.get("equipment_craft") != prior.get("equipment_craft"))
         || checked.get("equipment") != prior.get("equipment")
         || crate::ordinary3_pickup::wallet(&checked, "gold")
             != crate::ordinary3_pickup::wallet(&prior, "gold")
@@ -387,6 +454,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     Ok(Some(Plan {
         row: next,
         previous: previous.upgrade as u8,
+        failed,
         upgrade: upgrade as u8,
         remaining: remaining as u32,
         worn,
@@ -439,7 +507,13 @@ pub(crate) fn execute(
     {
         return Ok(reject());
     }
-    let plan = match plan(&row, r, c.now) {
+    let plan = match plan(
+        &row,
+        r,
+        c.now,
+        crate::campaign86::single_awakening(),
+        &mut TrustedLootRandom,
+    ) {
         Ok(Some(v)) => v,
         Ok(None) | Err(StoreError::InvalidRecord) => return Ok(reject()),
         Err(e) => return Err(e),
@@ -454,11 +528,17 @@ pub(crate) fn execute(
         }
         Err(e) => return Err(e),
     };
-    let mut ack = vec![1, 0];
+    let mut ack = vec![1, r.method];
     ack.extend(r.material.to_le_bytes());
     ack.extend(plan.remaining.to_le_bytes());
     ack.extend(u16::MAX.to_le_bytes());
-    ack.extend([0, plan.previous, 0, plan.upgrade, r.list]);
+    ack.extend([
+        0,
+        plan.previous,
+        u8::from(plan.failed),
+        plan.upgrade,
+        r.list,
+    ]);
     ack.extend(r.slot.to_le_bytes());
     ack.extend(u16::MAX.to_le_bytes());
     ack.extend(u16::MAX.to_le_bytes());
@@ -552,5 +632,116 @@ mod tests {
         assert_eq!(target(101030784, 100).unwrap(), None);
         assert_eq!(target(101000021, 30).unwrap(), None);
         assert!(target(101000021, 100).unwrap().is_some());
+    }
+
+    struct Draw(i64);
+    impl LootRandom for Draw {
+        fn draw(&mut self, _: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+            assert_eq!((min, max), (0, 100));
+            assert!((min..max).contains(&self.0));
+            Ok(self.0)
+        }
+    }
+    #[test]
+    fn independent_tickets_spend_one_on_either_outcome_and_keep_weapon_craft() {
+        let now = 1790000000;
+        for (item, method, attr) in [(8317, 1, 2), (2682600, 0, 0)] {
+            let mut row = CharacterRecord {
+                id: 1,
+                account_id: "trial".into(),
+                slot: 0,
+                name: "fixture".into(),
+                level: 86,
+                job: 0,
+                state_json: String::new(),
+                favorite_slot: 0,
+                other: Default::default(),
+            };
+            let state = json!({"inventory":[[9,27769,1],[65,item,2]],"gold":4200,"equipment_craft":{"9":{"Item":27769,"Type":attr,"Upgrade":7,"Forge":5,"Quality":89,"Reinforce11":2,"Reinforce12":3}}});
+            row.state_json = state.to_string();
+            let request = Request {
+                method,
+                list: 0,
+                slot: 9,
+                item: 27769,
+                material: 65,
+            };
+            assert!(
+                plan(&row, request, now, false, &mut Draw(-1))
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                plan(
+                    &row,
+                    Request {
+                        method: 1 - method,
+                        ..request
+                    },
+                    now,
+                    true,
+                    &mut Draw(-1)
+                )
+                .unwrap()
+                .is_none()
+            );
+            let mut body = vec![0; 15];
+            body[..2].copy_from_slice(&65u16.to_le_bytes());
+            body[7..11].copy_from_slice(&(item as u32).to_le_bytes());
+            let opened = open(Some(&row), &body, true, "Town", now).unwrap();
+            if crate::campaign86::single_awakening() {
+                let opened = opened.unwrap();
+                assert_eq!(opened.len(), 2);
+                assert_eq!(opened[0].body[0], 1);
+            } else {
+                assert!(opened.is_none())
+            }
+            for (draw, expected) in [(29, 12), (30, 7)] {
+                let next = plan(&row, request, now, true, &mut Draw(draw))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(next.remaining, 1);
+                assert_eq!(next.upgrade, expected);
+                let actual = next.row.state().unwrap();
+                assert_eq!(actual["gold"], 4200);
+                assert_eq!(actual["inventory"], json!([[9, 27769, 1], [65, item, 1]]));
+                let c = &actual["equipment_craft"]["9"];
+                assert_eq!(c["Type"], attr);
+                assert_eq!(c["Forge"], 5);
+                assert_eq!(c["Quality"], 89);
+                if next.failed {
+                    assert_eq!(c, &state["equipment_craft"]["9"]);
+                } else {
+                    assert_eq!(c["Reinforce11"], if method == 0 { 0 } else { 2 });
+                    assert!(
+                        plan(&next.row, request, now, true, &mut Draw(-1))
+                            .unwrap()
+                            .is_none()
+                    );
+                }
+            }
+            let mut bad = state.clone();
+            bad["equipment_craft"]["9"]["Type"] = json!(if attr == 0 { 1 } else { 0 });
+            row.state_json = bad.to_string();
+            assert!(
+                plan(&row, request, now, true, &mut Draw(-1))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+    #[test]
+    fn dated_and_monthly_tickets_are_outside_independent_vouchers() {
+        for code in [8440, 490710148, 490710151, 490711046, 490025677] {
+            assert_eq!(ticket(code, true).unwrap(), None);
+        }
+        assert_eq!(
+            ticket(8236, true).unwrap(),
+            Some(Ticket {
+                method: 1,
+                rank: 10,
+                chance: 100
+            })
+        );
     }
 }

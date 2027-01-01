@@ -706,6 +706,53 @@ impl TownPresence {
                 ack(&[1])?;
                 self.publish_party(store, &party, now / 1000)
             }
+            14 | 121 => {
+                // Only permit this while all participants are in town and
+                // bound to their current connection, never on an active run.
+                let current = self.current_party(&binding).is_some_and(|p| {
+                    p.members.iter().all(|b| {
+                        self.members
+                            .values()
+                            .any(|m| m.binding == *b && m.current())
+                    })
+                });
+                if !current {
+                    ack(&[0, 19, 0])?;
+                    return Ok(0);
+                }
+                let Some((party, target)) = self.parties.manage(&binding, opcode, body) else {
+                    ack(&[0, 19, 0])?;
+                    return Ok(0);
+                };
+                self.invitations.retain(|_, inv| {
+                    ![&inv.from.binding, &inv.to.binding]
+                        .iter()
+                        .any(|b| **b == target || party.members.contains(b))
+                });
+                let mut failures = 0;
+                if opcode == 14 {
+                    let removed = self
+                        .party_peers
+                        .values()
+                        .find(|p| p.binding == target)
+                        .cloned();
+                    self.party_peers.retain(|_, p| p.binding != target);
+                    if let Some(p) = removed
+                        && p.current()
+                        && p.send(10, &[body[0], 0])
+                            .and_then(|_| p.send(9, &ordinary_party::solo_view(99, 14, party.id)))
+                            .is_err()
+                    {
+                        p.endpoint.retire();
+                        failures += 1;
+                    }
+                    if ack(&[1]).is_err() {
+                        endpoint.retire();
+                        failures += 1;
+                    }
+                }
+                Ok(failures + self.publish_party(store, &party, now / 1000)?)
+            }
             13 => {
                 if body.len() != 4 {
                     ack(&[0, 20, 0])?;
@@ -1304,6 +1351,31 @@ mod owner_cleanup_tests {
         )
     }
 
+    #[test]
+    fn party_leadership_moves_with_authority_and_departure() {
+        let (a, _ca) = member("a", 3);
+        let (b, _cb) = member("b", 7);
+        let (c, _cc) = member("c", 8);
+        let mut parties = OrdinaryParties::default();
+        let party = parties.join(&a.binding, &b.binding, 0).unwrap();
+        let id = party.id;
+        parties.join(&a.binding, &c.binding, id).unwrap();
+        for body in [&[][..], &[0], &[3], &[1, 1], &[1, 0, 0, 0, 0]] {
+            assert!(parties.manage(&a.binding, 121, body).is_none());
+        }
+        assert!(parties.manage(&c.binding, 14, &[1]).is_none());
+        let (p, leader) = parties.manage(&a.binding, 121, &[1, 0, 0, 0]).unwrap();
+        assert_eq!(p.id, id);
+        assert_eq!(p.members[0], leader);
+        assert_eq!(leader, b.binding);
+        assert!(parties.manage(&a.binding, 14, &[2]).is_none());
+        let (p, removed) = parties.manage(&leader, 14, &[2]).unwrap();
+        assert_eq!(removed, c.binding);
+        assert_eq!(p.members.len(), 2);
+        let changed = parties.retain_current(|m| *m != leader);
+        assert_eq!(changed[0].members, [a.binding]);
+        assert!(parties.party(&leader).is_none());
+    }
     fn view(member: &Member) -> View {
         View {
             town: member.town,

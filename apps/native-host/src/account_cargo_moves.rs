@@ -311,6 +311,7 @@ pub struct AccountRequest {
     route: PersonalRequest,
     original_source: u8,
     original_destination: u8,
+    target_item: u32,
 }
 pub fn parse_request(body: &[u8]) -> Option<AccountRequest> {
     if body.len() != 28 {
@@ -340,6 +341,7 @@ pub fn parse_request(body: &[u8]) -> Option<AccountRequest> {
         },
         original_source: from,
         original_destination: to,
+        target_item: u32::from_le_bytes(body[14..18].try_into().ok()?),
     })
 }
 
@@ -528,6 +530,65 @@ struct Plan {
     globals: Value,
     target: i32,
 }
+// Only the account view moves. Personal cargo may have a different capacity.
+fn reposition(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    req: AccountRequest,
+    now: i64,
+) -> Result<Option<Plan>, StoreError> {
+    let request = req.route;
+    if !crate::campaign86::single_awakening()
+        || row.account_id != snapshot.account.id
+        || (request.source, request.destination) != (12, 12)
+    {
+        return Ok(None);
+    }
+    let mut account = account_cargo::account_snapshot(&snapshot.globals, &row.account_id)?;
+    let Some(capacity) = account["Capacity"]
+        .as_u64()
+        .and_then(|n| u16::try_from(n).ok())
+    else {
+        return Ok(None);
+    };
+    let virtual_row = account_cargo::virtual_row(row, &account)?;
+    // Do not discard expired or noncanonical rows during a drag.
+    let visible = rows(&virtual_row.state()?, now)?;
+    if account["Items"] != json!(visible)
+        || account.get("Attributes").is_some_and(|a| {
+            !a.is_null()
+                && a.as_object().is_none_or(|fields| {
+                    fields
+                        .keys()
+                        .any(|k| !account_cargo::attribute_fields().contains(&k.as_str()))
+                })
+        })
+    {
+        return Ok(None);
+    }
+    let swap = crate::personal_cargo_swap::SwapRequest {
+        source: request.source_slot,
+        target: request.target,
+        item: request.item,
+        destination_item: req.target_item,
+        count: request.count,
+    };
+    let Some(moved) = crate::personal_cargo_swap::in_capacity(&virtual_row, swap, now, capacity)?
+    else {
+        return Ok(None);
+    };
+    let state = moved.state()?;
+    account["Items"] = state["personal_cargo_items"].clone();
+    account["Attributes"] = attributes(&state);
+    let mut globals = snapshot.globals.clone();
+    globals["AccountCargoItems"][&row.account_id] = json!(account.to_string());
+    Ok(Some(Plan {
+        character: row.clone(),
+        globals,
+        target: i32::from(request.target),
+    }))
+}
+
 fn plan(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -1015,9 +1076,12 @@ fn execute_with_authority(
         packets: vec![packet(1, 19, fail.clone())],
         publication_failure: None,
     };
+    let internal =
+        crate::campaign86::single_awakening() && (request.source, request.destination) == (12, 12);
     if phase != "Town"
         || selected.is_none()
-        || !((request.source == 0 && request.destination == 12)
+        || !(internal
+            || (request.source == 0 && request.destination == 12)
             || (request.source == 12 && request.destination == 0))
     {
         return Ok(Some(reject()));
@@ -1026,10 +1090,10 @@ fn execute_with_authority(
     // Gold belongs to the separate GM wallet panel in this source revision.
     // A gameplay C19 list12 request for template 0 is an item-move failure,
     // not an invented gold transfer operation.
-    if item == 0 || item == 8474 {
+    if item == 0 || (!internal && item == 8474) {
         return Ok(Some(reject()));
     }
-    if plain_range(item).is_none() {
+    if !internal && plain_range(item).is_none() {
         return Ok(None);
     }
     let selected = selected.expect("checked");
@@ -1052,7 +1116,11 @@ fn execute_with_authority(
             && row == selected
             && requested_fixed_revision == current_fixed_revision
     {
-        plan(&snapshot, row, request, now)?
+        if internal {
+            reposition(&snapshot, row, req, now)?
+        } else {
+            plan(&snapshot, row, request, now)?
+        }
     } else {
         None
     };
@@ -1172,6 +1240,82 @@ fn execute_with_authority(
 #[cfg(test)]
 mod ordinary_shared_gear_tests {
     use super::*;
+    #[test]
+    fn expedition_account_cargo_roundtrip() {
+        use crate::campaign86::expedition::{CAP, ITEM};
+        if !crate::campaign86::single_awakening() {
+            return;
+        }
+        let mut s = crate::ordinary_hell::tests::fixture(json!([[121, ITEM, 5]]));
+        let mut state = s.characters[0].state().unwrap();
+        state["personal_cargo_items"] = json!([[0, 3027, 50]]);
+        s.characters[0].state_json = state.to_string();
+        let row = &s.characters[0];
+        s.globals["AccountCargoCapacity"][&row.account_id] = json!(32);
+        let now = 1798300000;
+        let deposit = PersonalRequest {
+            source: 0,
+            source_slot: 121,
+            destination: 12,
+            target: 0,
+            count: 5,
+            item: ITEM as u32,
+        };
+        assert!(
+            plan(
+                &s,
+                row,
+                PersonalRequest {
+                    count: CAP as u32 + 1,
+                    ..deposit
+                },
+                now
+            )
+            .unwrap()
+            .is_none()
+        );
+        let p = plan(&s, row, deposit, now).unwrap().unwrap();
+        s.globals = p.globals;
+        s.characters[0] = p.character;
+        let mut wire = [0; 28];
+        wire[0] = 12;
+        wire[11] = 12;
+        wire[3..7].copy_from_slice(&(ITEM as u32).to_le_bytes());
+        wire[7] = 5;
+        wire[12] = 31;
+        let slide = parse_request(&wire).unwrap();
+        let shifted = reposition(&s, &s.characters[0], slide, now)
+            .unwrap()
+            .unwrap();
+        assert_eq!(shifted.character, s.characters[0]);
+        s.globals = shifted.globals;
+        assert!(
+            reposition(&s, &s.characters[0], slide, now)
+                .unwrap()
+                .is_none()
+        );
+        let out = plan(
+            &s,
+            &s.characters[0],
+            PersonalRequest {
+                source: 12,
+                source_slot: 31,
+                destination: 0,
+                target: 122,
+                ..deposit
+            },
+            now,
+        )
+        .unwrap()
+        .unwrap();
+        let state = out.character.state().unwrap();
+        assert_eq!(state["inventory"], json!([[122, ITEM, 5]]));
+        assert_eq!(state["personal_cargo_items"], json!([[0, 3027, 50]]));
+        assert_eq!(
+            account_cargo::account_snapshot(&out.globals, "pillar").unwrap()["Items"],
+            json!([])
+        );
+    }
     #[test]
     fn relocated_attributes_keep_unrelated_original_order() {
         let original = json!({"equipment_craft":{"25":{"Item":14000,"Upgrade":2},"27":{"Item":27000},"28":{"Item":14000}}});

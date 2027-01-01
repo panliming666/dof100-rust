@@ -14,6 +14,7 @@ use crate::{
     quests::{self, NativeQuestCatalog},
     store::{CharacterRecord, StoreError},
 };
+pub(crate) mod expedition;
 pub(crate) use live::{award, boss, requested};
 use serde::Deserialize;
 use std::{

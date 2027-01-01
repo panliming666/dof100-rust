@@ -443,7 +443,7 @@ pub(crate) fn credit(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         ordinary3_combat::{OrdinaryCombatContext, plan39_with_outcome},
@@ -464,7 +464,7 @@ mod tests {
         body[9..11].fill(255);
         body
     }
-    fn fixture(inventory: Value) -> NativeAccountSnapshot {
+    pub(crate) fn fixture(inventory: Value) -> NativeAccountSnapshot {
         let name = "pillar".to_string();
         let row=CharacterRecord{
             id:1,account_id:name.clone(),slot:0,name:name.clone(),level:86,job:2,
@@ -566,6 +566,116 @@ mod tests {
             },
         )
         .unwrap()
+    }
+    #[test]
+    #[ignore = "requires independent profile I"]
+    fn expedition_from_ordinary_monster_to_personal_cargo() {
+        use crate::{
+            campaign86::expedition::{CAP, ITEM},
+            personal_cargo::{PersonalRequest, plan_plain_move},
+        };
+        if !crate::campaign86::single_awakening() {
+            return;
+        }
+        let mut s = fixture(json!([[121, ITEM, CAP]]));
+        let mut body = request(101);
+        body[7] = 0;
+        let entered = enter(&s, 14, &body);
+        assert!(entered.admitted);
+        s.characters[0] = entered.character;
+        let mut rt = loaded(&s, &entered.runtime);
+        let n29 = &entered
+            .packets
+            .iter()
+            .find(|p| p.opcode == 29)
+            .unwrap()
+            .body;
+        for actor in n29[19..n29.len() - 4].chunks_exact(22) {
+            let mut kill = [0; 74];
+            kill[..2].copy_from_slice(&actor[6..8]);
+            let defeated = crate::ordinary3_combat::plan39(
+                &s,
+                &s.characters[0],
+                &kill,
+                &OrdinaryCombatContext {
+                    runtime: &rt,
+                    current_owner: true,
+                    battle_pass_open: false,
+                    now: NOW,
+                    wear: CombatEntropy::legal_outcomes().next().unwrap(),
+                    equipment_percent: 100,
+                    world_percent: 100,
+                },
+                &mut Fixed(true),
+            )
+            .unwrap();
+            rt = defeated.runtime;
+            s.characters[0] = defeated.character;
+            s.globals = defeated.globals;
+            if rt.ground_drops.values().any(|r| r.item == ITEM) {
+                break;
+            }
+        }
+        let key = rt
+            .ground_drops
+            .values()
+            .find(|r| r.item == ITEM)
+            .unwrap()
+            .key;
+        assert_eq!(
+            rt.ground_drops.values().filter(|r| r.item == ITEM).count(),
+            1
+        );
+        let pick = |s: &NativeAccountSnapshot, rt: &RoomRuntime, store_ok| {
+            plan43(
+                s,
+                &s.characters[0],
+                &key.to_le_bytes(),
+                &OrdinaryPickupContext {
+                    runtime: rt,
+                    current_owner: true,
+                    now: NOW,
+                    journey_visible: false,
+                    pickup_rules: &json!([]),
+                    store_ok,
+                },
+            )
+            .unwrap()
+        };
+        let failed = pick(&s, &rt, false);
+        assert!(!failed.runtime.ground_drops[&key].picked);
+        assert_eq!(failed.character, s.characters[0]);
+        let p = pick(&s, &rt, true);
+        assert!(p.runtime.ground_drops[&key].picked);
+        s.characters[0] = p.character;
+        assert!(pick(&s, &p.runtime, true).candidate.is_none());
+        let items = |s: &NativeAccountSnapshot| {
+            crate::tutorial_flags::inventory(&s.characters[0].state().unwrap(), NOW)
+        };
+        assert!(items(&s).contains(&(121, ITEM, CAP)));
+        assert!(items(&s).contains(&(122, ITEM, 1)));
+        let mv = |s: &NativeAccountSnapshot, source, source_slot, destination, target| {
+            plan_plain_move(
+                s,
+                &s.characters[0],
+                PersonalRequest {
+                    source,
+                    source_slot,
+                    destination,
+                    target,
+                    count: 1,
+                    item: ITEM as u32,
+                },
+                NOW,
+            )
+            .unwrap()
+            .unwrap()
+            .character
+        };
+        s.characters[0] = mv(&s, 0, 122, 2, 0);
+        assert!(!items(&s).contains(&(122, ITEM, 1)));
+        s.characters[0] = mv(&s, 2, 0, 0, 122);
+        assert!(items(&s).contains(&(122, ITEM, 1)));
     }
     struct Fixed(bool);
     impl LootRandom for Fixed {

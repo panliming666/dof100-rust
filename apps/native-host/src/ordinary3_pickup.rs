@@ -1007,6 +1007,30 @@ fn plan43_inner(
         return Err(invalid());
     }
     let pickup_data = || {
+        if crate::campaign86::expedition::active(drop.item)
+            && crate::ordinary_catalog::native_ordinary(context.runtime.dungeon_id)
+            && !context.runtime.campaign86
+            && drop.count == 1
+        {
+            static TROPHY: OnceLock<Catalog> = OnceLock::new();
+            return Ok(TROPHY.get_or_init(|| Catalog {
+                items: vec![ItemRule {
+                    item: crate::campaign86::expedition::ITEM,
+                    equipment: false,
+                    start: 121,
+                    end: 176,
+                    rarity: 2,
+                    worn_slot: 0,
+                    durability: 0,
+                    stack_capacity: crate::campaign86::expedition::CAP,
+                    separate_copies: false,
+                    voucher_days: 0,
+                    shared_stone: false,
+                }],
+                power_objects: vec![],
+                power_reward: None,
+            }));
+        }
         if context
             .runtime
             .hell86

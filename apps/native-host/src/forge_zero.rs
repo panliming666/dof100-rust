@@ -1,7 +1,8 @@
-//! Original first ordinary NPC forge step (guaranteed success) only.
+//! NPC forge. The independent 86 client supports all eight original steps.
 //! Existing legal role gear and its actual ordinary energy are conserved.
 use crate::{
     craft::{CraftState, NativeCraftView},
+    ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
     store::{CharacterRecord, NativeMysqlStore, PreparedSessionCommand, StoreError},
     town_entry::EntryPacket,
     town_movement::resume::{Position, TownResumeCatalog},
@@ -62,6 +63,112 @@ fn cost(item: u32, level: u8) -> Result<Option<i64>, StoreError> {
         .filter(|r| item <= r.1 && level >= r.2)
         .map(|r| i64::from(r.3)))
 }
+// I: etc/upgrade_separate.etc, [table] columns 3/4, rarity and grade.
+// Use single precision throughout to match WeaponCraftCN.Cost.
+const SUCCESS: [i64; 8] = [10000, 5000, 5000, 3000, 3000, 1500, 1500, 750];
+const STEPS: [f32; 8] = [1.0, 1.11, 1.21, 1.32, 1.42, 1.53, 1.63, 1.74];
+const RARITY: [f32; 16] = [
+    0.4, 0.7, 1.0, 1.25, 1.4, 1.1, 1.3, 1.4, 0.4, 0.7, 1.0, 1.4, 1.4, 1.1, 1.4, 1.4,
+];
+
+#[derive(Clone, Copy)]
+struct Weight {
+    item: u32,
+    units: u8,
+    rarity: u8,
+}
+impl Weight {
+    fn quote(self, step: usize) -> i64 {
+        let factor = RARITY[usize::from(self.rarity)] * STEPS[step] + 1e-7;
+        ((f32::from(self.units) * factor) as i64).max(1)
+    }
+}
+
+fn weights() -> Result<&'static Vec<Weight>, StoreError> {
+    use sha2::{Digest, Sha256};
+    static WEIGHTS: OnceLock<Result<Vec<Weight>, StoreError>> = OnceLock::new();
+    WEIGHTS
+        .get_or_init(|| {
+            let encoded = include_str!("../resources/native-entry/forge-step-weights.b64")
+                .lines()
+                .collect::<String>();
+            let zipped = STANDARD.decode(encoded).map_err(|_| invalid())?;
+            let mut raw = Vec::new();
+            flate2::read::GzDecoder::new(zipped.as_slice())
+                .take(45221)
+                .read_to_end(&mut raw)
+                .map_err(|_| invalid())?;
+            if raw.len() != 45220
+                || format!("{:x}", Sha256::digest(&raw))
+                    != "bde81c48ea8317d7acd502ee442b3e336a5a13bad5cadb0523dd6fa444fcc7b2"
+            {
+                return Err(invalid());
+            }
+            let mut pairs = raw.chunks_exact(2);
+            let mut result = Vec::with_capacity(22610);
+            for &(first, last, _, base) in rules()? {
+                for item in first..=last {
+                    let pair = pairs.next().ok_or_else(invalid)?;
+                    let w = Weight {
+                        item,
+                        units: pair[0],
+                        rarity: pair[1],
+                    };
+                    if !(1..=51).contains(&w.units)
+                        || usize::from(w.rarity) >= RARITY.len()
+                        || w.quote(0) != i64::from(base)
+                    {
+                        return Err(invalid());
+                    }
+                    result.push(w);
+                }
+            }
+            Ok(result)
+        })
+        .as_ref()
+        .map_err(|e| *e)
+}
+
+// GuildCraftBonus(category 4). Active, non-production benefits 4001..4010
+// belong to NPC 400001063. Take each owner's best, then add the two groups.
+fn forge_bonus(globals: &Value, character: u16, now: i64) -> Result<i64, StoreError> {
+    let book = &globals["Guilds"];
+    let Some(guild) = book["People"]
+        .get(character.to_string())
+        .and_then(|m| m["Guild"].as_i64())
+        .filter(|id| *id > 0)
+    else {
+        return Ok(0);
+    };
+    let group = &book["Groups"][guild.to_string()];
+    if group["Id"].as_i64() != Some(guild) {
+        return Ok(0);
+    }
+    let mut best = [0, 0];
+    for b in group["Extension"]["Benefits"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let Some(id) = b["Id"].as_i64().filter(|id| (4001..=4010).contains(id)) else {
+            continue;
+        };
+        if b["Craft"].as_bool() != Some(false) || b["Ends"].as_i64().is_none_or(|end| end <= now) {
+            continue;
+        }
+        let owner = if id % 2 == 1 { 0 } else { i64::from(character) };
+        if b["Character"].as_i64() != Some(owner) {
+            continue;
+        }
+        let value = crate::guild::n(b, "Value")?;
+        if value != (id - 3999) / 2 {
+            return Err(invalid());
+        }
+        let slot = usize::from(owner != 0);
+        best[slot] = best[slot].max(value);
+    }
+    Ok(best.iter().sum::<i64>() * 100)
+}
 #[cfg(test)]
 pub(crate) fn metadata() -> Result<(usize, String), StoreError> {
     use sha2::{Digest, Sha256};
@@ -121,8 +228,32 @@ struct Plan {
     row: CharacterRecord,
     remaining: u32,
     worn: bool,
+    previous: u8,
+    current: u8,
 }
-fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, StoreError> {
+impl Plan {
+    fn reply(&self, r: Request) -> EntryPacket {
+        let mut ack = vec![1];
+        ack.extend(r.source.to_le_bytes());
+        ack.extend(self.remaining.to_le_bytes());
+        ack.extend([
+            self.previous,
+            u8::from(self.previous == self.current),
+            self.current,
+            r.list,
+        ]);
+        ack.extend(r.slot.to_le_bytes());
+        packet(1, 430, ack)
+    }
+}
+fn plan(
+    row: &CharacterRecord,
+    r: Request,
+    now: i64,
+    independent: bool,
+    globals: &Value,
+    random: &mut impl LootRandom,
+) -> Result<Option<Plan>, StoreError> {
     let Some(cost) = cost(r.item, row.level)? else {
         return Ok(None);
     };
@@ -139,7 +270,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     }
     let Some(at) = bag
         .iter()
-        .position(|v| v.0 == source && v.1 == 3326 && v.2 >= cost && v.2 <= i64::from(i32::MAX))
+        .position(|v| v.0 == source && v.1 == 3326 && v.2 > 0 && v.2 <= i64::from(i32::MAX))
     else {
         return Ok(None);
     };
@@ -190,7 +321,8 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
             ..Default::default()
         });
     if old.item != i64::from(r.item)
-        || old.forge != 0
+        || old.forge >= 8
+        || (!independent && old.forge != 0)
         || old.growth_until != 0
         || !(0..=4).contains(&old.r#type)
         || old.privilege_lease != 0
@@ -198,6 +330,28 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     {
         return Ok(None);
     }
+    let previous = old.forge;
+    let step = usize::from(previous);
+    let cost = if previous == 0 {
+        cost
+    } else {
+        let table = weights()?;
+        let idx = table
+            .binary_search_by_key(&r.item, |w| w.item)
+            .map_err(|_| invalid())?;
+        table[idx].quote(step)
+    };
+    if bag[at].2 < cost {
+        return Ok(None);
+    }
+    let current = if previous == 0
+        || random.draw(DrawKind::NextMax, 0, 10000)?
+            < SUCCESS[step] + forge_bonus(globals, row.id, now)?
+    {
+        previous + 1
+    } else {
+        previous
+    };
     let remaining = bag[at].2 - cost;
     if remaining == 0 {
         bag.remove(at);
@@ -207,7 +361,10 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     } else {
         bag[at].2 = remaining
     }
-    let next_craft = CraftState { forge: 1, ..old };
+    let next_craft = CraftState {
+        forge: current,
+        ..old
+    };
     if state.get("equipment_craft").is_none_or(Value::is_null) {
         state["equipment_craft"] = json!({})
     }
@@ -221,7 +378,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     if let Some(value) = records.get_mut(&name).filter(|v| v.is_object()) {
         value["Type"] = json!(next_craft.r#type);
         value["Upgrade"] = json!(next_craft.upgrade);
-        value["Forge"] = json!(1);
+        value["Forge"] = json!(current);
         for (field, n) in [
             ("Value", next_craft.value),
             ("Reinforce11", next_craft.reinforce11),
@@ -253,6 +410,8 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     Ok(Some(Plan {
         row: next,
         remaining: remaining as u32,
+        previous,
+        current,
         worn,
     }))
 }
@@ -308,7 +467,14 @@ pub(crate) fn execute(
     {
         return Ok(deny());
     }
-    let plan = match plan(&row, r, c.now) {
+    let plan = match plan(
+        &row,
+        r,
+        c.now,
+        crate::campaign86::single_awakening(),
+        &snapshot.globals,
+        &mut TrustedLootRandom,
+    ) {
         Ok(Some(v)) => v,
         Ok(None) | Err(StoreError::InvalidRecord) => return Ok(deny()),
         Err(e) => return Err(e),
@@ -323,12 +489,7 @@ pub(crate) fn execute(
         }
         Err(e) => return Err(e),
     };
-    let mut ack = vec![1];
-    ack.extend(r.source.to_le_bytes());
-    ack.extend(plan.remaining.to_le_bytes());
-    ack.extend([0, 0, 1, r.list]);
-    ack.extend(r.slot.to_le_bytes());
-    let mut packets = vec![packet(1, 430, ack)];
+    let mut packets = vec![plan.reply(r)];
     let before = row.state()?;
     let runtime = crate::inventory::runtime_row(&saved.snapshot, &saved.character, c.now)?;
     let after = runtime.state()?;
@@ -436,7 +597,10 @@ mod tests {
                     item: 101011020,
                     source: 121
                 },
-                1790000000
+                1790000000,
+                false,
+                &Value::Null,
+                &mut TrustedLootRandom,
             )
             .unwrap()
             .is_none()
@@ -494,5 +658,208 @@ mod source_quote_tests {
         assert_eq!(rejected, 23_665);
         assert_eq!(format!("{digest:016x}"), "90afef007190279b");
         assert_eq!(cost(0, 1).unwrap(), None);
+    }
+}
+
+#[cfg(test)]
+mod staged_tests {
+    use super::*;
+    const NOW: i64 = 1_790_000_000;
+    const WEAPON: u32 = 27769;
+    struct Draw(i64);
+    impl LootRandom for Draw {
+        fn draw(&mut self, _: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+            assert_eq!((min, max), (0, 10_000));
+            assert!((min..max).contains(&self.0));
+            Ok(self.0)
+        }
+    }
+    fn fixture(worn: bool, step: u8, energy: i64) -> (CharacterRecord, Request) {
+        let mut state = json!({"completed_quests":[3616],"inventory":[[121,3326,energy]],"equipment":[],"gold":123456,"equipment_craft":{}});
+        let key = if worn {
+            state["equipment"] = json!([[11, WEAPON]]);
+            "65547"
+        } else {
+            state["inventory"] = json!([[9, WEAPON, 1], [121, 3326, energy]]);
+            "9"
+        };
+        state["equipment_craft"][key] = json!({"Item":WEAPON,"Forge":step,"Type":1,"Value":130,"Upgrade":12,"Quality":89,"Tag":"preserve"});
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "trial".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 86,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let req = Request {
+            list: if worn { 3 } else { 0 },
+            slot: if worn { 12 } else { 9 },
+            item: WEAPON,
+            source: 121,
+        };
+        (row, req)
+    }
+    #[test]
+    fn npc_quotes_follow_original_single_precision_at_all_eight_steps() {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        for weight in weights().unwrap() {
+            for step in 0..8 {
+                digest.update([u8::try_from(weight.quote(step)).unwrap()]);
+            }
+        }
+        assert_eq!(
+            format!("{:x}", digest.finalize()),
+            "293e7ae718e16dbe376195076ff7839f901f7c09408438470b6fd7b9e9659c46"
+        );
+    }
+    #[test]
+    fn worn_and_bag_advance_to_eight_and_pay_on_failure_without_losing_other_craft() {
+        for worn in [false, true] {
+            let (mut row, r) = fixture(worn, 0, 1000);
+            let key = if worn { "65547" } else { "9" };
+            let mut energy = 1000;
+            for (step, cost) in [60, 66, 72, 79, 85, 92, 98, 104].into_iter().enumerate() {
+                let threshold = SUCCESS[step];
+                if step > 0 {
+                    let fail = plan(&row, r, NOW, true, &Value::Null, &mut Draw(threshold))
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(fail.remaining, energy - cost);
+                    assert_eq!(
+                        &fail.reply(r).body[7..11],
+                        &[step as u8, 1, step as u8, r.list]
+                    );
+                    assert_eq!(
+                        fail.row.state().unwrap()["equipment_craft"],
+                        row.state().unwrap()["equipment_craft"]
+                    );
+                }
+                let next = plan(&row, r, NOW, true, &Value::Null, &mut Draw(threshold - 1))
+                    .unwrap()
+                    .unwrap();
+                energy -= cost;
+                assert_eq!(next.remaining, energy);
+                assert_eq!(
+                    &next.reply(r).body[7..11],
+                    &[step as u8, 0, (step + 1) as u8, r.list]
+                );
+                row = next.row;
+                let state = row.state().unwrap();
+                let c = &state["equipment_craft"][key];
+                assert_eq!(c["Forge"], step + 1);
+                assert_eq!(c["Type"], 1);
+                assert_eq!(c["Upgrade"], 12);
+                assert_eq!(c["Value"], 130);
+                assert_eq!(c["Quality"], 89);
+                assert_eq!(c["Tag"], "preserve");
+                assert_eq!(state["gold"], 123456);
+            }
+            assert!(
+                plan(&row, r, NOW, true, &Value::Null, &mut Draw(-1))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+    #[test]
+    fn guild_bonus_only_counts_active_owned_maxima_and_exact_debit_clears_source() {
+        let g = json!({"Guilds":{"People":{"1":{"Guild":7}},"Groups":{"7":{"Id":7,"Extension":{"Benefits":[
+            {"Id":4001,"Value":1,"Character":0,"Craft":false,"Ends":NOW+1},
+            {"Id":4003,"Value":2,"Character":0,"Craft":false,"Ends":NOW+1},
+            {"Id":4006,"Value":3,"Character":1,"Craft":false,"Ends":NOW+1},
+            {"Id":4010,"Value":5,"Character":1,"Craft":true,"Ends":NOW+1},
+            {"Id":4008,"Value":4,"Character":2,"Craft":false,"Ends":NOW+1},
+            {"Id":4009,"Value":5,"Character":0,"Craft":false,"Ends":NOW}
+        ]}}}}});
+        assert_eq!(forge_bonus(&g, 1, NOW).unwrap(), 500);
+        assert_eq!(forge_bonus(&g, 1, NOW + 1).unwrap(), 0);
+        let (row, r) = fixture(false, 7, 104);
+        for (n, expected) in [(1249, 8), (1250, 7)] {
+            let result = plan(&row, r, NOW, true, &g, &mut Draw(n)).unwrap().unwrap();
+            assert_eq!(result.current, expected);
+            assert_eq!(result.remaining, 0);
+            assert_eq!(
+                result.row.state().unwrap()["inventory"],
+                json!([[9, WEAPON, 1]])
+            );
+        }
+        let (short, r) = fixture(false, 7, 103);
+        assert!(
+            plan(&short, r, NOW, true, &g, &mut Draw(-1))
+                .unwrap()
+                .is_none()
+        );
+        for prop in [
+            json!({"sort_lock":{"9":true}}),
+            json!({"equipment_lock":{"121":true}}),
+            json!({"durability":{"9":1}}),
+        ] {
+            let mut row = row.clone();
+            let mut state = row.state().unwrap();
+            state
+                .as_object_mut()
+                .unwrap()
+                .extend(prop.as_object().unwrap().clone());
+            row.state_json = state.to_string();
+            assert!(
+                plan(&row, r, NOW, true, &g, &mut Draw(-1))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn worn_tianyu_set_and_craft_survive_the_weapon_update_and_reselection() {
+        // The client evaluates the original EQU and set definitions. Preserve all
+        // five templates and slots in the full N13, plus the weapon delta N14.
+        let (mut row, req) = fixture(true, 7, 104);
+        let mut state = row.state().unwrap();
+        let set = [
+            (13, 100070158),
+            (12, 100170142),
+            (15, 100120151),
+            (14, 100220137),
+            (16, 100270134),
+        ];
+        for (part, id) in set {
+            state["equipment"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([part, id]));
+        }
+        row.state_json = state.to_string();
+        let saved = plan(&row, req, NOW, true, &Value::Null, &mut Draw(0))
+            .unwrap()
+            .unwrap()
+            .row;
+        let (whole, delta) =
+            crate::worn_inventory::ordinary_worn13_and_weapon14(&saved, NOW).unwrap();
+        // N13 also carries non-equipment rows (pets and talismans).
+        assert_eq!(whole[0], 3);
+        assert_eq!(
+            whole.len(),
+            3 + 153 * usize::from(u16::from_le_bytes([whole[1], whole[2]]))
+        );
+        let mut records = whole[3..].chunks_exact(153);
+        for (part, id) in set {
+            assert!(
+                records
+                    .clone()
+                    .any(
+                        |r| i32::from(crate::worn_inventory::internal_slot(r[0])) == part
+                            && u32::from_le_bytes(r[2..6].try_into().unwrap()) == id
+                    )
+            );
+        }
+        let weapon = records.find(|r| r[0] == 12).unwrap();
+        assert_eq!(&delta[3..], weapon);
+        assert_eq!(weapon[87], 8);
+        assert_eq!(weapon[10], 12);
     }
 }

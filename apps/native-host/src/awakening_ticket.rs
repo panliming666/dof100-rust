@@ -246,7 +246,10 @@ pub fn plan(
         .into_iter()
         .filter(|q| !completed.contains(q) && seen.insert(*q))
         .collect::<Vec<_>>();
-    state = crate::period_inventory::write_remaining_inventory(&state, &inventory, now)?;
+    let Some(spent) = crate::starter86::write_spend(&state, &inventory, now)? else {
+        return Ok(None);
+    };
+    state = spent;
     state["accepted_quests"] = json!(accepted);
     state["completed_quests"] = json!(completed);
     let mut character = row.clone();

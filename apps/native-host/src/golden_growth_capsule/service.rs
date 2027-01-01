@@ -48,7 +48,10 @@ pub fn execute(
     let Some(request) = recognize(selected, body, clock()?)? else {
         return Ok(None);
     };
-    if !context.current_owner || context.phase != "Town" || context.town != 38 || context.area != 1
+    let newcomer = crate::starter86::enabled() && super::starter(selected, &request, clock()?)?;
+    if !context.current_owner
+        || context.phase != "Town"
+        || !newcomer && (context.town != 38 || context.area != 1)
     {
         return Ok(Some(rejected(selected, request, context)));
     }
@@ -61,7 +64,7 @@ pub fn execute(
         }
         return Ok(Some(outcome));
     };
-    if started != period_inventory::calendar(clock()?).month {
+    if !newcomer && started != period_inventory::calendar(clock()?).month {
         return Ok(Some(rejected(selected, request, context)));
     }
     let next = commit_candidate(selected, &next, now)?;
@@ -131,7 +134,14 @@ pub fn publish_before_adventure<E: From<StoreError>>(
     ack.extend((outcome.request.slot as u16).to_le_bytes());
     ack.push(0);
     ack.extend(outcome.request.instance.to_le_bytes());
-    ack.extend((CAPSULE as u32).to_le_bytes());
+    let used = if crate::starter86::enabled()
+        && super::starter(&outcome.before, &outcome.request, clock()?)?
+    {
+        crate::starter86::CAPSULE
+    } else {
+        CAPSULE
+    };
+    ack.extend((used as u32).to_le_bytes());
     send(packet(1, 44, ack, false))?;
     let after =
         crate::selection_switch::source_selected_runtime(&saved.snapshot, &saved.character)?;

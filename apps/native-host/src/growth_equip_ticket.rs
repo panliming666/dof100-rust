@@ -90,6 +90,31 @@ pub fn rules() -> Result<&'static [Rule], StoreError> {
         .map_err(Clone::clone)
 }
 pub fn rule(item: i64) -> Result<Option<&'static Rule>, StoreError> {
+    if crate::starter86::enabled() && (498000002..=498000005).contains(&item) {
+        static STARTERS: OnceLock<[Rule; 4]> = OnceLock::new();
+        let rules = STARTERS.get_or_init(|| {
+            let ticket = |item, level, slot_bit, quests| Rule {
+                item,
+                level,
+                stage: 0,
+                slot_bit,
+                quests,
+                single: true,
+                first: 65,
+                last: 120,
+                adventure: None,
+                monthly: false,
+            };
+            // Bulk lists are resolved for the actual job by the planner below.
+            [
+                ticket(498000002, 86, 0, [0; 2]),
+                ticket(498000003, 86, 0, [0; 2]),
+                ticket(498000004, 60, 1, [674, 649]),
+                ticket(498000005, 65, 2, [675, 650]),
+            ]
+        });
+        return Ok(rules.iter().find(|r| r.item == item));
+    }
     Ok(rules()?.iter().find(|rule| rule.item == item))
 }
 pub fn slot_stat(state: &Value) -> i32 {
@@ -147,7 +172,7 @@ pub struct Plan {
     pub rule: &'static Rule,
     pub newly_completed: i32,
 }
-/// Exact Stage=0, SlotBit!=0 part of CommitCompletionTicket. The caller owns
+/// Stage 0 slot unlocks, plus stage-I starter completion lists. The caller owns
 /// CurrentPlayer/Town, its UTC cooldown and the C44 versus C507 source row.
 pub fn plan(
     row: &CharacterRecord,
@@ -185,7 +210,20 @@ pub fn plan(
     }
     let old_completed = crate::quests::ids(&state, "completed_quests")?;
     let flags = slot_stat(&state);
-    if old_completed.contains(&rule.quests[1]) || flags & rule.slot_bit != 0 {
+    if (498000002..=498000005).contains(&ticket) && inventory[index].2 != 1 {
+        return Ok(None);
+    }
+    let route = if rule.slot_bit == 0 {
+        let ids = crate::starter86::coupon(row, ticket, &old_completed)?;
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        ids
+    } else {
+        rule.quests.to_vec()
+    };
+    if rule.slot_bit != 0 && (old_completed.contains(&rule.quests[1]) || flags & rule.slot_bit != 0)
+    {
         return Ok(None);
     }
     let remaining = inventory[index].2 - 1;
@@ -215,7 +253,7 @@ pub fn plan(
     let completed = old_completed
         .iter()
         .copied()
-        .chain(rule.quests)
+        .chain(route)
         .filter(|quest| seen.insert(*quest))
         .collect::<Vec<_>>();
     let mut seen = BTreeSet::new();
@@ -223,10 +261,15 @@ pub fn plan(
         .into_iter()
         .filter(|quest| !completed.contains(quest) && seen.insert(*quest))
         .collect::<Vec<_>>();
-    state = crate::period_inventory::write_remaining_inventory(&state, &inventory, now)?;
+    let Some(spent) = crate::starter86::write_spend(&state, &inventory, now)? else {
+        return Ok(None);
+    };
+    state = spent;
     state["accepted_quests"] = json!(accepted);
     state["completed_quests"] = json!(completed);
-    state["ex_equip_slot_stat"] = json!(flags | rule.slot_bit);
+    if rule.slot_bit != 0 {
+        state["ex_equip_slot_stat"] = json!(flags | rule.slot_bit);
+    }
     let mut character = row.clone();
     character.state_json = crate::source_state_json::state(&state)?;
     Ok(Some(Plan {

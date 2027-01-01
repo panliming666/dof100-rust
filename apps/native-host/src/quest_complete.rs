@@ -1274,17 +1274,22 @@ fn plan(
             return Ok(None);
         }
     }
-    if !costs.is_empty() || !award.items.is_empty() {
+    // Share the completion's atomic inventory + quest save. A full consumable
+    // tab leaves the quest active so the player can clear space and retry.
+    let starter = id == 3145 && crate::starter86::enabled();
+    if starter && !crate::starter86::issue(&state, &mut bag)? {
+        return Ok(None);
+    }
+    if starter || !costs.is_empty() || !award.items.is_empty() {
         if !is_shared && bag.iter().any(|b| (363..=374).contains(&b.0)) {
             return Ok(None);
         }
-        if award.items.is_empty() {
+        if award.items.is_empty() && !starter {
             next = crate::period_inventory::write_remaining_inventory(&next, &bag, now)?;
         } else {
             let Some(received) =
                 crate::tutorial_flags::write_received_untimed(&logical, next, &bag, now, |item| {
-                    data.item_cats
-                        .contains_key(&item)
+                    (data.item_cats.contains_key(&item) || starter && item == 498000001)
                         .then(|| crate::repair_catalog::max_durability(item as u32).ok())
                         .flatten()
                 })?
