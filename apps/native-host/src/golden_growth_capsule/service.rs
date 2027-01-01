@@ -55,7 +55,11 @@ pub fn execute(
     let now = clock()?;
     let started = period_inventory::calendar(now).month;
     let Some(next) = consume(selected, &request, now)? else {
-        return Ok(Some(rejected(selected, request, context)));
+        let mut outcome = rejected(selected, request, context);
+        if selected.level <= 85 && crate::campaign86::configured()?.is_some() {
+            outcome.rejection_message = Some("当前阶段最高86级，黄金成长胶囊已保留。");
+        }
+        return Ok(Some(outcome));
     };
     if started != period_inventory::calendar(clock()?).month {
         return Ok(Some(rejected(selected, request, context)));

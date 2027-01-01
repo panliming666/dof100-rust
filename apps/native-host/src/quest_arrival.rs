@@ -144,7 +144,7 @@ fn target(body: &[u8]) -> Option<Target> {
 // Ordinary meetings without automatic event-step completion or another
 // specialized handler. Cost objectives below only mark the conversation;
 // the independently verified hand-in path owns material consumption.
-fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
+pub(crate) fn npc_locations(id: u32) -> Option<&'static [(u32, u32)]> {
     match id {
         // Ordinary first village meeting; the real 3145 hand-in is mandatory.
         4873 | 4875 => Some(&[(38, 0)]),
@@ -542,9 +542,10 @@ fn execute_npc(
             }));
         }
         let changes = story_updates(&snapshot, before, &candidate, scope.now)?;
-        let mut saved = store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)?;
-        saved.packets = changes;
-        Ok(Some(saved))
+        crate::quest_shared_cube::save_event(
+            store, &snapshot, before, &candidate, changes, scope.now,
+        )
+        .map(Some)
     })();
     match attempt {
         Err(StoreError::RevisionConflict | StoreError::Unavailable) => Ok(None),
@@ -640,6 +641,113 @@ pub(crate) struct Scope<'a> {
     pub now: i64,
 }
 
+fn plan_report(
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    target: Target,
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    use crate::selection_switch::commit_projection;
+    let logical = before;
+    let [x, y, width, height] = target.rect;
+    if body.len() != 6
+        || runtime.pending_story_walk.is_some()
+        || (if target.rect == [0; 4] {
+            !crate::campaign86::configured()?
+                .is_some_and(|book| book.report_here(target.id, runtime, body))
+        } else {
+            body[4..] != [0, 0]
+                || runtime.phase != "Town"
+                || runtime.town != target.town
+                || runtime.area != target.area
+                || !(x..x + width).contains(&runtime.x)
+                || !(y..y + height).contains(&runtime.y)
+        })
+        || !runtime.accepted_quests.contains(&target.id)
+    {
+        return Ok(None);
+    }
+    let catalog = NativeQuestCatalog::pinned()?;
+    let state = logical.state()?;
+    let completed = ids(&state, "completed_quests")?;
+    if !accepted_ids(&state)?.contains(&target.id)
+        || completed.contains(&target.id)
+        || (target.region_quest != 0 && !completed.contains(&target.region_quest))
+        || (target.prior != 0 && !completed.contains(&target.prior))
+        || u16::from(logical.level) < target.level
+        || !catalog.acceptance_character_eligible(logical, target.id)?
+        || !catalog.requirements_state(target.id, &completed.into_iter().collect())
+    {
+        return Ok(None);
+    }
+    // Narrow durable fact only. Preserve the physical row and all existing
+    // assets, account, and world globals; do not normalize unrelated data.
+    let mut next = before.state()?;
+    if next.get("wisdom_map_ready").is_none_or(Value::is_null) {
+        next["wisdom_map_ready"] = json!({});
+    }
+    let Some(ready) = next["wisdom_map_ready"].as_object_mut() else {
+        return Ok(None);
+    };
+    ready.insert(target.id.to_string(), json!(true));
+    if matches!(target.id, 3868 | 3869) {
+        if !next["faction_question_answers"].is_null()
+            && !next["faction_question_answers"].is_object()
+        {
+            return Ok(None);
+        }
+        let old = &mut next["faction_question_answers"][target.id.to_string()];
+        if !old.is_null() && old.as_u64() != Some(u64::from(body[5])) {
+            return Ok(None);
+        }
+        *old = json!(body[5]);
+    }
+    let mut candidate = before.clone();
+    candidate.state_json = next.to_string();
+    if matches!(target.id, 3868 | 3869)
+        && NativeQuestProgressView::new(
+            &candidate,
+            catalog,
+            NativeQuestProgressCatalog::pinned()?,
+            now,
+        )?
+        .remaining(target.id)?
+            != 0
+    {
+        return Ok(None);
+    }
+    let candidate = commit_projection(snapshot, before, &candidate, now)?;
+    if candidate.state()? != next {
+        return Ok(None);
+    }
+    let candidate = if let Some(parent) = catalog.parent_id(target.id) {
+        crate::quest_complete::advance_story_step(snapshot, &candidate, parent, now)?
+            .unwrap_or(candidate)
+    } else {
+        candidate
+    };
+    Ok(Some(candidate))
+}
+#[cfg(test)]
+pub(crate) fn campaign_report(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    mut runtime: RoomRuntime,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let t = target(body).ok_or(StoreError::InvalidRecord)?;
+    if t.rect != [0; 4] {
+        runtime.town = t.town;
+        runtime.area = t.area;
+        runtime.x = t.rect[0];
+        runtime.y = t.rect[1];
+    }
+    plan_report(snapshot, row, &runtime, body, t, now)
+}
+
 /// Exact direct arrival only after an ordinary C31 and actual town movement.
 /// Unknown pending/retry states retain their existing closed behavior.
 pub(crate) fn execute(
@@ -659,39 +767,8 @@ pub(crate) fn execute(
     let Some(target) = target(scope.body) else {
         return Ok(None);
     };
-    let runtime = scope.runtime;
-    let [x, y, width, height] = target.rect;
-    if !scope.current
-        || row.account_id != account
-        || scope.body.len() != 6
-        || runtime.pending_story_walk.is_some()
-        || (if target.rect == [0; 4] {
-            !crate::campaign86::configured()?
-                .is_some_and(|book| book.report_here(target.id, runtime, scope.body))
-        } else {
-            scope.body[4..] != [0, 0]
-                || runtime.phase != "Town"
-                || runtime.town != target.town
-                || runtime.area != target.area
-                || !(x..x + width).contains(&runtime.x)
-                || !(y..y + height).contains(&runtime.y)
-        })
-        || !runtime.accepted_quests.contains(&target.id)
-    {
-        return Ok(None);
-    }
-    let catalog = NativeQuestCatalog::pinned()?;
     let logical = &authority.row;
-    let state = logical.state()?;
-    let completed = ids(&state, "completed_quests")?;
-    if !accepted_ids(&state)?.contains(&target.id)
-        || completed.contains(&target.id)
-        || (target.region_quest != 0 && !completed.contains(&target.region_quest))
-        || (target.prior != 0 && !completed.contains(&target.prior))
-        || u16::from(logical.level) < target.level
-        || !catalog.acceptance_character_eligible(logical, target.id)?
-        || !catalog.requirements_state(target.id, &completed.into_iter().collect())
-    {
+    if !scope.current || row.account_id != account {
         return Ok(None);
     }
     let attempt = (|| {
@@ -706,57 +783,22 @@ pub(crate) fn execute(
             .iter()
             .find(|r| r.id == row.id && r.account_id == account)
             .ok_or(StoreError::RevisionConflict)?;
-        use crate::selection_switch::{commit_projection, source_selected_physical};
+        use crate::selection_switch::source_selected_physical;
         if source_selected_physical(&snapshot, logical)? != *before
             || (row != before && source_selected_physical(&snapshot, row)? != *before)
         {
             return Err(StoreError::RevisionConflict);
         }
-        // Narrow durable fact only. Preserve the physical row and all existing
-        // assets, account, and world globals; do not normalize unrelated data.
-        let mut next = before.state()?;
-        if next.get("wisdom_map_ready").is_none_or(Value::is_null) {
-            next["wisdom_map_ready"] = json!({});
-        }
-        let Some(ready) = next["wisdom_map_ready"].as_object_mut() else {
+        let Some(candidate) = plan_report(
+            &snapshot,
+            before,
+            scope.runtime,
+            scope.body,
+            target,
+            scope.now,
+        )?
+        else {
             return Ok(None);
-        };
-        ready.insert(target.id.to_string(), json!(true));
-        if matches!(target.id, 3868 | 3869) {
-            if !next["faction_question_answers"].is_null()
-                && !next["faction_question_answers"].is_object()
-            {
-                return Ok(None);
-            }
-            let old = &mut next["faction_question_answers"][target.id.to_string()];
-            if !old.is_null() && old.as_u64() != Some(u64::from(scope.body[5])) {
-                return Ok(None);
-            }
-            *old = json!(scope.body[5]);
-        }
-        let mut candidate = before.clone();
-        candidate.state_json = next.to_string();
-        if matches!(target.id, 3868 | 3869)
-            && NativeQuestProgressView::new(
-                &candidate,
-                catalog,
-                NativeQuestProgressCatalog::pinned()?,
-                scope.now,
-            )?
-            .remaining(target.id)?
-                != 0
-        {
-            return Ok(None);
-        }
-        let candidate = commit_projection(&snapshot, before, &candidate, scope.now)?;
-        if candidate.state()? != next {
-            return Ok(None);
-        }
-        let candidate = if let Some(parent) = catalog.parent_id(target.id) {
-            crate::quest_complete::advance_story_step(&snapshot, &candidate, parent, scope.now)?
-                .unwrap_or(candidate)
-        } else {
-            candidate
         };
         let changes = story_updates(&snapshot, before, &candidate, scope.now)?;
         let mut saved =

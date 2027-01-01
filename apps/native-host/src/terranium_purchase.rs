@@ -22,9 +22,15 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
+enum Before {
+    Physical(CharacterRecord),
+    // A shared-material order changes the projection itself. Reading both
+    // sides through the committed pool would hide the debit and credit.
+    Projected(serde_json::Value),
+}
 pub(crate) struct Outcome {
     pub saved: Option<PreparedSessionCommand>,
-    before: Option<CharacterRecord>,
+    before: Option<Before>,
     receipt: Option<(i32, i64, i64)>,
     denial: Vec<EntryPacket>,
 }
@@ -56,7 +62,21 @@ pub(crate) fn shop_receipt(
 ) -> Outcome {
     Outcome {
         saved: Some(saved),
-        before: Some(before),
+        before: Some(Before::Physical(before)),
+        receipt: Some((slot, item, total)),
+        denial: vec![],
+    }
+}
+pub(crate) fn material_receipt(
+    saved: PreparedSessionCommand,
+    previous: serde_json::Value,
+    slot: i32,
+    item: i64,
+    total: i64,
+) -> Outcome {
+    Outcome {
+        saved: Some(saved),
+        before: Some(Before::Projected(previous)),
         receipt: Some((slot, item, total)),
         denial: vec![],
     }
@@ -255,7 +275,7 @@ pub(crate) fn execute(
     match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
         Ok(saved) => Ok(Outcome {
             saved: Some(saved),
-            before: Some(before),
+            before: Some(Before::Physical(before)),
             receipt: Some((slot, output, total)),
             denial: vec![],
         }),
@@ -309,8 +329,12 @@ pub(crate) fn publish(
     };
     let (slot, item, total) = outcome.receipt.ok_or_else(invalid)?;
     send(ack(&saved.character, slot, item, total)?)?;
-    let before = outcome.before.as_ref().ok_or_else(invalid)?;
-    let old = crate::inventory::runtime_row(&saved.snapshot, before, now)?.state()?;
+    let old = match outcome.before.ok_or_else(invalid)? {
+        Before::Physical(before) => {
+            crate::inventory::runtime_row(&saved.snapshot, &before, now)?.state()?
+        }
+        Before::Projected(state) => state,
+    };
     let next = crate::inventory::runtime_row(&saved.snapshot, &saved.character, now)?.state()?;
     let old_inventory = crate::period_inventory::effective_inventory(&old, now);
     let new_inventory = crate::period_inventory::effective_inventory(&next, now);

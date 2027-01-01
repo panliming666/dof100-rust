@@ -654,11 +654,8 @@ fn apply_original_award_growth(
     quests: &NativeQuestCatalog,
     id: u32,
 ) -> Result<CharacterRecord, StoreError> {
-    let story = row_level <= 86
-        && crate::campaign86::configured()?.is_some_and(|b| b.nodes.contains_key(&id));
-    if story {
-        award.exp = crate::campaign86::capped_exp(&candidate, award.exp)?;
-    }
+    let story = crate::campaign86::configured()?.is_some();
+    award.exp = crate::premium_reconcile::stage86_xp(&candidate, u64::from(award.exp))? as u32;
     if award.exp > 0 && row_level < 100 {
         candidate = add_exp(&candidate, award.exp)?;
     }
@@ -904,7 +901,7 @@ fn plan(
     missing_equipment: &mut usize,
 ) -> Result<Option<Candidate>, StoreError> {
     let is_shared = shared::delta(id).is_some();
-    let data = if is_shared {
+    let data = if matches!(id, 3181 | 3182 | 3209) {
         shared_catalog()?
     } else if catalog()?.quests.contains_key(&id) {
         catalog()?
@@ -1107,9 +1104,7 @@ fn plan(
             if bag[index].1 != item || crate::tutorial_flags::locked(&state, bag[index].0) {
                 continue;
             }
-            if (363..=374).contains(&bag[index].0)
-                && !(is_shared && item == shared::ITEM && bag[index].0 == shared::SLOT)
-            {
+            if (363..=374).contains(&bag[index].0) && !shared::pays(id, item, bag[index].0) {
                 return Ok(None);
             }
             let used = bag[index].2.min(owed);
@@ -1342,7 +1337,7 @@ pub fn execute_scoped(
     let mut missing_equipment = 0;
     let attempt = (|| {
         let snapshot = store.account_snapshot(account)?;
-        let physical = if is_shared {
+        let physical = if is_shared || shared::paid_parent(id) {
             let scope = selected_snapshot.ok_or(StoreError::RevisionConflict)?;
             shared::physical_selected(scope, &snapshot, row)?
         } else if is_mia {
@@ -1377,8 +1372,13 @@ pub fn execute_scoped(
         else {
             return Ok(None);
         };
-        let saved = if is_shared {
-            store.save_native_quest_cube_stage(&snapshot, &candidate.next, id)?
+        let payment = if is_shared {
+            Some(id)
+        } else {
+            shared::payment(&physical, &candidate.next)?
+        };
+        let saved = if let Some(cost) = payment {
+            store.save_native_quest_cube_stage(&snapshot, &candidate.next, cost)?
         } else if let Some(globals) = candidate.capped_adventure.as_ref() {
             store.save_native_quest_adventure_stage(&snapshot, &candidate.next, globals, id)?
         } else {
@@ -1390,7 +1390,7 @@ pub fn execute_scoped(
             exp: candidate.exp,
             missing_equipment: 0,
             failure_code: 7,
-            shared_before: is_shared.then_some((snapshot, physical)),
+            shared_before: payment.is_some().then_some((snapshot, physical)),
             feedback: None,
         }))
     })();

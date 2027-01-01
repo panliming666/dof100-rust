@@ -243,7 +243,7 @@ pub(crate) fn credit_capped_experience(
     amount: u64,
     now: i64,
 ) -> Result<Value, StoreError> {
-    if row.level < 100 || amount == 0 {
+    if row.level < 100 || amount == 0 || crate::campaign86::configured()?.is_some() {
         return Ok(snapshot.globals.clone());
     }
     let previous = snapshot
@@ -927,13 +927,12 @@ fn plan39_inner(
     {
         amount = (amount + amount * 20 / 100).min(u64::from(u32::MAX));
     }
-    let level;
+    let amount = crate::premium_reconcile::stage86_xp(row, amount)?;
     if row.level >= 100 {
         result.globals = credit_capped_experience(snapshot, row, amount, now)?;
-        level = row.level;
     } else {
         let total = row.effective_experience()?.saturating_add(amount);
-        level = level_for_experience(total);
+        let level = level_for_experience(total);
         result.character = grant_growth_experience(row, total, level)?;
     }
     let mut death = if runtime.dungeon_id == 7115 && matches!(actor, 412 | 416) {
@@ -967,7 +966,7 @@ fn plan39_inner(
         result.last_mastery_experience =
             Some(character_mastery(&result.globals, &result.character)?);
     }
-    if level > row.level {
+    if result.character.level > row.level {
         result.packets.push(packet(
             0,
             19,

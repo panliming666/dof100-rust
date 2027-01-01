@@ -29,6 +29,11 @@ fn plan(row: &CharacterRecord, data: &Value) -> Result<CapsulePlan, StoreError> 
         return Ok(CapsulePlan::Rejected("还没有攒满一个成长胶囊。"));
     }
     let award = units * CAPSULE_EXP;
+    if crate::premium_reconcile::stage86_xp(row, award)? != award {
+        return Ok(CapsulePlan::Rejected(
+            "将超出当前阶段等级上限，成长胶囊已保留。",
+        ));
+    }
     let current = row.effective_experience()?;
     let total = current
         .checked_add(award)
@@ -224,6 +229,16 @@ mod tests {
             favorite_slot: 0,
             other: Default::default(),
         }
+    }
+
+    #[test]
+    fn stage86_xp_warm_capsule_keeps_balance_at_limit() {
+        let data = json!({"Capsule":CAPSULE_UNIT,"Redeemed":0});
+        let result = plan(&role(86), &data).unwrap();
+        assert_eq!(
+            matches!(result, CapsulePlan::Rejected(_)),
+            crate::campaign86::configured().unwrap().is_some()
+        );
     }
 
     #[test]

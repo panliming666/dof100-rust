@@ -1,6 +1,7 @@
-//! Exact #483 ordinary starter shoulder C26 source transaction. This is not
-//! general disassembly, acquisition, a fixed-wallet credit API or a machine.
-//! The actual current owner must already hold the original ordinary instance.
+//! NPC C26. Preserve the #483 starter transaction outside the optional
+//! story campaign. Both paths require pre-existing owner equipment.
+#[path = "ordinary_story_disassembly.rs"]
+mod story;
 use crate::{
     ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
     store::{
@@ -74,7 +75,7 @@ fn slot(body: &[u8]) -> Result<u16, Option<&'static str>> {
 /// WriteReceivedItems rejects duplicate projected positions and WithInventory
 /// emits sorted triples. This exact source fixture may not consume a legal
 /// target while silently retaining a malformed/hidden sibling row.
-fn canonical_inventory(state: &Value, now: i64) -> bool {
+fn canonical_inventory(state: &Value, now: i64, campaign: bool) -> bool {
     use dof100_domain::native_shared_materials::SharedMaterialKind;
     let Some(rows) = state.get("inventory").and_then(Value::as_array) else {
         return false;
@@ -100,9 +101,14 @@ fn canonical_inventory(state: &Value, now: i64) -> bool {
         else {
             return false;
         };
-        // Only the ordinary base positions in this starter scope. Fixed
-        // material entries belong to the separate authoritative pool.
-        if !(slot == 1 && item == 1 || matches!(slot,3..=8|9..=40|65..=96|121..=152))
+        // Fixed material entries belong to the separate authoritative pool.
+        let allowed = slot == 1 && item == 1
+            || if campaign {
+                (3..=362).contains(&slot)
+            } else {
+                matches!(slot,3..=8|9..=40|65..=96|121..=152)
+            };
+        if !allowed
             || slot <= last
             || SharedMaterialKind::ALL
                 .iter()
@@ -182,7 +188,7 @@ fn plan(
     {
         return Ok(Err(BAD_SLOT));
     }
-    if !canonical_inventory(&state, now) || !canonical_position_metadata(&state) {
+    if !canonical_inventory(&state, now, false) || !canonical_position_metadata(&state) {
         return Ok(Err(BAD_SLOT));
     }
     let slot_i32 = i32::from(slot);
@@ -339,8 +345,14 @@ pub(crate) fn execute(
     else {
         return reject(None);
     };
-    let slot = match slot(body) {
-        Ok(slot) => slot,
+    let campaign = crate::campaign86::configured()?.is_some();
+    let parsed = if campaign {
+        story::slots(body)
+    } else {
+        slot(body).map(|slot| vec![slot])
+    };
+    let slots = match parsed {
+        Ok(slots) => slots,
         Err(reason) => return reject(reason),
     };
     let snapshot = store.account_snapshot(&selected.account_id)?;
@@ -361,13 +373,18 @@ pub(crate) fn execute(
     {
         return reject(Some(BAD_SLOT));
     }
-    let planned = match plan(&snapshot, physical, slot, c.now, &mut TrustedLootRandom) {
+    let candidate = if campaign {
+        story::plan(&snapshot, physical, &slots, c.now, &mut TrustedLootRandom)
+    } else {
+        plan(&snapshot, physical, slots[0], c.now, &mut TrustedLootRandom)
+    };
+    let planned = match candidate {
         Ok(Ok(plan)) => plan,
         Ok(Err(reason)) => return reject(Some(reason)),
         Err(StoreError::InvalidRecord) => return reject(Some(BAD_SLOT)),
         Err(error) => return Err(error),
     };
-    // Single existing role/world CAS: destruction and both account-fixed
+    // Single existing role/world CAS: destruction and all material
     // outputs must survive together. No material-only write path exists.
     let saved = match store.save_native_world_stage(&snapshot, &planned.row, &planned.globals, true)
     {
@@ -381,6 +398,39 @@ pub(crate) fn execute(
         saved: Some(saved),
         packets: planned.packets,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn recycle_story_fixture(
+    s: &mut NativeAccountSnapshot,
+    row: &mut CharacterRecord,
+    now: i64,
+) {
+    struct Minimum;
+    impl LootRandom for Minimum {
+        fn draw(&mut self, _kind: DrawKind, min: i64, _max: i64) -> Result<i64, StoreError> {
+            Ok(min)
+        }
+    }
+    let bag = crate::tutorial_flags::inventory(&row.state().unwrap(), now);
+    let catalog = crate::quest_progress::NativeQuestProgressCatalog::pinned().unwrap();
+    let slots: Vec<u16> = bag
+        .iter()
+        .filter_map(|&(pos, id, _)| {
+            let (part, rarity) = story::equipment(catalog, id);
+            ((9..=40).contains(&pos) && matches!(part,11..=16|21..=23) && (0..=2).contains(&rarity))
+                .then_some(pos as u16)
+        })
+        .collect();
+    if !slots.is_empty() {
+        s.characters[0] = row.clone();
+        let next = story::plan(s, row, &slots, now, &mut Minimum)
+            .unwrap()
+            .unwrap();
+        s.globals = next.globals;
+        *row = next.row;
+        s.characters[0] = row.clone();
+    }
 }
 
 #[cfg(test)]
@@ -427,7 +477,7 @@ mod tests {
         let slot = u16::try_from(source["Destination"].as_u64().unwrap()).unwrap();
         let now = (source_case["Now"].as_u64().unwrap() / 1000) as i64;
         let genuine = row.state().unwrap();
-        assert!(canonical_inventory(&genuine, now));
+        assert!(canonical_inventory(&genuine, now, false));
         assert!(canonical_position_metadata(&genuine));
         let mut negatives = Vec::new();
         for sibling in [

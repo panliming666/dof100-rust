@@ -338,35 +338,10 @@ pub fn execute_scoped(
         {
             return Err(StoreError::RevisionConflict);
         }
-        let mut next = state;
-        next["accepted_quests"] = json!(active);
-        for added in active.iter().copied().filter(|q| !previous.contains(q)) {
-            if added == 5654
-                || dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(added)
-                    .is_some()
-            {
-                return Ok(None);
-            }
-            if (3870..=3874).contains(&added) {
-                let effective = catalog.effective_completed(logical)?.into_iter().collect();
-                if row.level < 85
-                    || !catalog.acceptance_character_eligible(logical, added)?
-                    || !catalog.requirements_state(added, &effective)
-                    || !crate::quests::faction_visible(
-                        &logical.state()?,
-                        added,
-                        &previous,
-                        &done_list,
-                    )
-                    || active.iter().filter(|q| (3870..=3874).contains(*q)).count() != 1
-                {
-                    return Ok(None);
-                }
-                next["faction_choice"] = json!(added);
-            }
-        }
-        let mut candidate = logical.clone();
-        candidate.state_json = next.to_string();
+        let Some(candidate) = acceptance_candidate(logical, state, &active, &previous, &done_list)?
+        else {
+            return Ok(None);
+        };
         let candidate = source_selected_physical(&snapshot, &candidate)?;
         let candidate =
             crate::selection_switch::commit_projection(&snapshot, before, &candidate, now)?;
@@ -386,9 +361,8 @@ pub fn execute_scoped(
         } else {
             candidate
         };
-        let mut saved = store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)?;
-        saved.packets = changes;
-        Ok(Some(saved))
+        crate::quest_shared_cube::save_event(store, &snapshot, before, &candidate, changes, now)
+            .map(Some)
     })();
     match attempt {
         Ok(Some(saved)) => {
@@ -410,6 +384,39 @@ pub fn execute_scoped(
     }
 }
 
+pub(crate) fn acceptance_candidate(
+    logical: &CharacterRecord,
+    state: Value,
+    active: &[u32],
+    previous: &[u32],
+    done_list: &[u32],
+) -> Result<Option<CharacterRecord>, StoreError> {
+    let catalog = NativeQuestCatalog::pinned()?;
+    let mut next = state;
+    next["accepted_quests"] = json!(active);
+    for added in active.iter().copied().filter(|q| !previous.contains(q)) {
+        if added == 5654
+            || dof100_domain::native_pet_quest_step_metadata::pet_quest_source_step(added).is_some()
+        {
+            return Ok(None);
+        }
+        if (3870..=3874).contains(&added) {
+            let effective = catalog.effective_completed(logical)?.into_iter().collect();
+            if logical.level < 85
+                || !catalog.acceptance_character_eligible(logical, added)?
+                || !catalog.requirements_state(added, &effective)
+                || !crate::quests::faction_visible(&logical.state()?, added, previous, done_list)
+                || active.iter().filter(|q| (3870..=3874).contains(*q)).count() != 1
+            {
+                return Ok(None);
+            }
+            next["faction_choice"] = json!(added);
+        }
+    }
+    let mut candidate = logical.clone();
+    candidate.state_json = next.to_string();
+    Ok(Some(candidate))
+}
 pub fn snapshot_packets(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,

@@ -1,14 +1,21 @@
-//! Original Seria shop 15 gold SKUs only (R003 ordinary subroute).
-//! Coloured cube exchange, event Danjin products and unrelated SKUs are deferred.
+//! Seria shop 15 ordinary gold and shared cube offers. Danjin is independent.
 use crate::{
     level_gold_shop,
-    store::{NativeMysqlStore, StoreError},
+    store::{NativeAccountSnapshot, NativeMysqlStore, StoreError},
     terranium_purchase::{self, Outcome},
     terranium_sale::{self, Context},
     town_entry::EntryPacket,
 };
+use dof100_domain::{
+    AccountId, CharacterId, NativeRealmKey,
+    native_shared_materials::{
+        SharedMaterialActorScope, SharedMaterialBalances, SharedMaterialKind, SharedMaterialRow,
+        SharedMaterialScope, VerifiedSeriaCubeExchange, plan_seria_cube_exchange,
+    },
+};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 const NPC: u32 = 2;
 const SHOP: u32 = 15;
 const TITLE: i64 = 400330062;
@@ -41,7 +48,137 @@ pub(crate) fn request(body: &[u8]) -> bool {
     let item = i64::from(u32::from_le_bytes(body[..4].try_into().unwrap()));
     let shop = u32::from_le_bytes(body[8..12].try_into().unwrap());
     let npc = u32::from_le_bytes(body[12..16].try_into().unwrap());
-    price(item).is_some() && matches!((shop, npc), (SHOP, NPC) | (SHOP, 0) | (0, NPC))
+    (price(item).is_some() || cube(body))
+        && matches!((shop, npc), (SHOP, NPC) | (SHOP, 0) | (0, NPC))
+}
+pub(crate) fn cube(body: &[u8]) -> bool {
+    body.len() == 17 && (3033..=3036).contains(&u32::from_le_bytes(body[..4].try_into().unwrap()))
+}
+
+pub(crate) fn exchange(
+    store: &NativeMysqlStore,
+    context: &Context<'_>,
+    body: &[u8],
+    fixed: Option<i64>,
+    observed: Option<&NativeAccountSnapshot>,
+    peer: u32,
+) -> Result<Outcome, StoreError> {
+    let Some(selected) = context.selected.filter(|_| context.owner) else {
+        return Ok(terranium_purchase::plain_shop_denial());
+    };
+    if !cube(body)
+        || body[16] != 0
+        || body[8..12] != SHOP.to_le_bytes()
+        || body[12..16] != NPC.to_le_bytes()
+        || context.runtime.phase != "Town"
+    {
+        return Ok(terranium_purchase::plain_shop_denial());
+    }
+    if context.runtime.town != 38 || context.runtime.area != 1 {
+        return terranium_purchase::shop_feedback_denial(ROOM_FEEDBACK);
+    }
+    let invalid = || StoreError::InvalidRecord;
+    let attempt = || {
+        let observed = observed.ok_or_else(invalid)?;
+        let live = store.account_snapshot(&selected.account_id)?;
+        let revision = fixed.ok_or_else(invalid)?;
+        if selected.level == 0
+            || crate::selection_session::fixed_view_revision(&live, &selected.account_id)? != fixed
+        {
+            return Err(invalid());
+        }
+        let physical = crate::quest_shared_cube::physical_selected(observed, &live, selected)?;
+        let old = crate::inventory::runtime_row(&live, &physical, context.now)?.state()?;
+        let target =
+            SharedMaterialKind::from_item(u32::from_le_bytes(body[..4].try_into().unwrap()))
+                .ok_or_else(invalid)?;
+        let quantity = u32::from_le_bytes(body[4..8].try_into().unwrap());
+        let (globals, total) = exchange_plan(&live, &physical, revision, peer, target, quantity)?;
+        let saved = store.save_native_world_stage(&live, &physical, &globals, true)?;
+        Ok(terranium_purchase::material_receipt(
+            saved,
+            old,
+            i32::from(target.slot()),
+            i64::from(target.item()),
+            i64::from(total),
+        ))
+    };
+    match attempt() {
+        Err(StoreError::InvalidRecord | StoreError::Unavailable | StoreError::RevisionConflict) => {
+            terranium_purchase::shop_feedback_denial(BUY_FEEDBACK)
+        }
+        result => result,
+    }
+}
+
+fn exchange_plan(
+    live: &NativeAccountSnapshot,
+    physical: &crate::store::CharacterRecord,
+    revision: i64,
+    peer: u32,
+    target: SharedMaterialKind,
+    quantity: u32,
+) -> Result<(Value, u32), StoreError> {
+    let invalid = || StoreError::InvalidRecord;
+    let owner = &physical.account_id;
+    if live.account.id != *owner
+        || !live.characters.contains(physical)
+        || crate::selection_session::fixed_view_revision(live, owner)? != Some(revision)
+    {
+        return Err(invalid());
+    }
+    // The native owner is textual. As for local trades, ordinal 1 denotes
+    // the sole validated owner of this single-world, single-account plan.
+    // These aliases never leave this call or replace the SQL identity/CAS.
+    let scope = SharedMaterialScope {
+        realm: NativeRealmKey::new(NonZeroU64::MIN),
+        owner: AccountId::new(1).map_err(|_| invalid())?,
+        revision: u64::try_from(revision).map_err(|_| invalid())?,
+    };
+    let actor = SharedMaterialActorScope {
+        account: scope,
+        role: CharacterId::new(u64::from(physical.id)).map_err(|_| invalid())?,
+        role_revision: u64::try_from(live.revision).map_err(|_| invalid())?,
+        selection_generation: NonZeroU64::new(u64::from(peer)).ok_or_else(invalid)?,
+    };
+    let counts = live.globals["AccountFixedMaterials"][owner]["Counts"]
+        .as_array()
+        .ok_or_else(invalid)?;
+    let rows = SharedMaterialKind::ALL
+        .into_iter()
+        .zip(counts)
+        .map(|(kind, value)| {
+            Ok(SharedMaterialRow {
+                item: kind.item(),
+                quantity: value.as_u64().ok_or_else(invalid)?,
+            })
+        })
+        .collect::<Result<Vec<_>, StoreError>>()?;
+    let balances = SharedMaterialBalances::restore_complete(scope, &rows).map_err(|_| invalid())?;
+    let state = physical.state()?;
+    let unlocked = |kind: SharedMaterialKind| {
+        !terranium_sale::locked_for_craft(&state, i32::from(kind.slot()))
+    };
+    let proposal = plan_seria_cube_exchange(
+        &balances,
+        actor,
+        VerifiedSeriaCubeExchange {
+            scope: actor,
+            target,
+            quantity,
+            original_shop_validated: true,
+            current_owner_role_verified: true,
+            source_unlocked: unlocked(SharedMaterialKind::ColorlessCube),
+            target_unlocked: unlocked(target),
+        },
+    )
+    .map_err(|_| invalid())?;
+    let after = proposal.after();
+    let mut globals = live.globals.clone();
+    let pool = &mut globals["AccountFixedMaterials"][owner];
+    pool["Revision"] = json!(i64::try_from(after.scope().revision).map_err(|_| invalid())?);
+    pool["Counts"] = json!(after.rows().map(|row| row.quantity));
+    Ok((globals, after.quantity(target)))
 }
 fn stage(state: &Value) -> i32 {
     state["inventory_expansion_stage"]
@@ -213,4 +350,209 @@ pub(crate) fn publish(
     // Source HandleDaphneBuy has the same bare ACK, deltas, Gold wallet and
     // conditional NPC/collection quest tail for these ordinary gold SKUs.
     level_gold_shop::publish(outcome, now, send)
+}
+
+#[cfg(test)]
+mod cube_tests {
+    use super::*;
+    use crate::store::{AccountRecord, CharacterRecord, NativeMysqlConfig};
+    use mysql::{Conn, OptsBuilder, params, prelude::Queryable};
+
+    const USER: &str = "cube_fixture";
+    const NOW: i64 = 1_800_000_000;
+    fn request_body(item: u32, count: u32) -> Vec<u8> {
+        let mut b = [item, count, SHOP, NPC]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>();
+        b.push(0);
+        b
+    }
+    fn fixture() -> NativeAccountSnapshot {
+        let row = CharacterRecord {
+            id:1,account_id:USER.into(),slot:0,favorite_slot:0,name:"cubeone".into(),level:42,job:2,
+            state_json:json!({"level":42,"job":2,"gold":1234,"cera":0,"inventory":[],"accepted_quests":[],"completed_quests":[],"created":NOW-100}).to_string(),
+            other:Default::default(),
+        };
+        NativeAccountSnapshot {
+            revision: 9,
+            globals: json!({"AccountCera":{(USER):0},"AccountFixedMaterials":{(USER):{"Version":1,"Revision":7,"Counts":[0,2,0,1,25,0,0,0,0,0,0,1]}}}),
+            account: AccountRecord {
+                id: USER.into(),
+                created: NOW - 500,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![
+                row.clone(),
+                CharacterRecord {
+                    id: 2,
+                    slot: 1,
+                    name: "cubetwo".into(),
+                    ..row
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn seria_cube_prices_locks_and_stale_pool() {
+        let original = fixture();
+        for item in 3033..=3036 {
+            let target = SharedMaterialKind::from_item(item).unwrap();
+            assert!(request(&request_body(item, 5)));
+            let (after, count) =
+                exchange_plan(&original, &original.characters[0], 7, 2, target, 5).unwrap();
+            let mut expected = original.globals.clone();
+            let pool = &mut expected["AccountFixedMaterials"][USER];
+            pool["Revision"] = json!(8);
+            let at = (item - 3033) as usize;
+            pool["Counts"][at] = json!(pool["Counts"][at].as_u64().unwrap() + 5);
+            pool["Counts"][4] = json!(0);
+            assert_eq!(pool["Counts"][at], count);
+            assert_eq!(after, expected);
+        }
+        let target = SharedMaterialKind::Cube3033;
+        let check = |s: &NativeAccountSnapshot, revision, n| {
+            exchange_plan(s, &s.characters[0], revision, 2, target, n)
+        };
+        for n in [0, 6, 65536, u32::MAX] {
+            assert!(check(&original, 7, n).is_err());
+        }
+        assert!(check(&original, 6, 1).is_err());
+        assert!(!request(&request_body(3037, 1)));
+        for slot in [363, 367] {
+            let mut locked = fixture();
+            let mut state = locked.characters[0].state().unwrap();
+            state["inventory_locks"] = json!({(slot.to_string()):true});
+            locked.characters[0].state_json = state.to_string();
+            assert!(check(&locked, 7, 1).is_err());
+        }
+        let mut full = fixture();
+        full.globals["AccountFixedMaterials"][USER]["Counts"][0] = json!(i32::MAX);
+        assert!(check(&full, 7, 1).is_err());
+        let mut overflow = fixture();
+        overflow.globals["AccountFixedMaterials"][USER]["Revision"] = json!(i64::MAX);
+        assert!(check(&overflow, i64::MAX, 1).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a new empty loopback MySQL schema dedicated to this test"]
+    fn seria_cube_mysql_commit_fail_retry_and_sibling_projection() {
+        let port = std::env::var("SERIA_CUBE_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap();
+        let db = std::env::var("SERIA_CUBE_DATABASE").unwrap();
+        assert!(
+            db.strip_prefix("dnf100_cube_test_")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        );
+        let password = std::env::var("SERIA_CUBE_TEST_PASSWORD").unwrap();
+        let store = NativeMysqlStore::initialize_empty(
+            NativeMysqlConfig::local(([127, 0, 0, 1], port).into(), &db, USER, password.clone())
+                .unwrap(),
+        )
+        .unwrap();
+        let mut sql = Conn::new(
+            OptsBuilder::new()
+                .ip_or_hostname(Some("127.0.0.1"))
+                .tcp_port(port)
+                .prefer_socket(false)
+                .db_name(Some(db))
+                .user(Some(USER))
+                .pass(Some(password)),
+        )
+        .unwrap();
+        let seed = fixture();
+        sql.exec_drop("INSERT INTO cn100_accounts(account_id,ordinal_value,snapshot_json) VALUES(:owner,0,:body)",params!{"owner"=>USER,"body"=>serde_json::to_string(&seed.account).unwrap()}).unwrap();
+        for row in &seed.characters {
+            sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(:id,:owner,:slot,:name,:ord,:body)",
+                params!{"id"=>row.id,"owner"=>USER,"slot"=>row.slot,"name"=>&row.name,"ord"=>row.slot,"body"=>serde_json::to_string(row).unwrap()}).unwrap();
+        }
+        sql.exec_drop(
+            "UPDATE cn100_world SET revision=9,globals_json=:body WHERE singleton=1",
+            params! {"body"=>seed.globals.to_string()},
+        )
+        .unwrap();
+        let read = || store.account_snapshot(USER).unwrap();
+        let start = read();
+        let buy = |seen: &NativeAccountSnapshot, index: usize, n: u32| {
+            let selected =
+                crate::selection_switch::source_selected_runtime(seen, &seen.characters[index])
+                    .unwrap();
+            let context = Context {
+                selected: Some(&selected),
+                owner: true,
+                runtime: &crate::room_loading::RoomRuntime {
+                    town: 38,
+                    area: 1,
+                    phase: "Town".into(),
+                    ..Default::default()
+                },
+                window: None,
+                now: NOW,
+            };
+            let result = exchange(
+                &store,
+                &context,
+                &request_body(3034, n),
+                crate::selection_session::fixed_view_revision(seen, USER).unwrap(),
+                Some(seen),
+                2,
+            )
+            .unwrap();
+            let mut packets = Vec::new();
+            publish(result, NOW, |p| {
+                packets.push(p);
+                Ok(())
+            })
+            .unwrap();
+            packets
+        };
+        assert_eq!(buy(&start, 0, 6)[0].body, [0, 4, 0]);
+        sql.query_drop("CREATE TRIGGER reject_cube BEFORE UPDATE ON cn100_world FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='cube rollback test'").unwrap();
+        assert_eq!(buy(&start, 0, 2)[0].body, [0, 4, 0]);
+        sql.query_drop("DROP TRIGGER reject_cube").unwrap();
+        assert_eq!(read().globals, start.globals);
+        assert_eq!(read().revision, start.revision);
+        let packets = buy(&start, 0, 2);
+        assert_eq!(
+            packets
+                .iter()
+                .map(|p| (p.class, p.opcode))
+                .collect::<Vec<_>>(),
+            [(1, 21), (0, 14), (0, 14), (0, 14)]
+        );
+        assert_eq!(packets[0].body[0], 1);
+        assert_eq!(&packets[0].body[23..27], &4u32.to_le_bytes());
+        for (packet, slot, quantity) in [(&packets[1], 364u16, 4u32), (&packets[2], 367, 15)] {
+            assert_eq!(&packet.body[3..5], &slot.to_le_bytes());
+            assert_eq!(&packet.body[9..13], &quantity.to_le_bytes());
+        }
+        let first = read();
+        assert_eq!(first.revision, 10);
+        assert_eq!(
+            first.globals["AccountFixedMaterials"][USER]["Counts"],
+            json!([0, 4, 0, 1, 15, 0, 0, 0, 0, 0, 0, 1])
+        );
+        assert_eq!(first.globals["AccountFixedMaterials"][USER]["Revision"], 8);
+        assert_eq!(first.characters, start.characters);
+        assert_eq!(buy(&start, 1, 1)[0].body, [0, 4, 0]);
+        assert_eq!(read().globals, first.globals);
+        let last = buy(&first, 1, 3);
+        assert_eq!(last[0].body[0], 1);
+        assert_eq!(&last[2].body[5..9], &u32::MAX.to_le_bytes());
+        assert_eq!(&last[2].body[9..13], &0u32.to_le_bytes());
+        let end = read();
+        assert_eq!(end.revision, 11);
+        assert_eq!(
+            end.globals["AccountFixedMaterials"][USER]["Counts"],
+            json!([0, 7, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1])
+        );
+        assert_eq!(end.globals["AccountFixedMaterials"][USER]["Revision"], 9);
+        assert_eq!(end.characters, start.characters);
+        assert_eq!(buy(&end, 0, 1)[0].body, [0, 4, 0]);
+        assert_eq!(read().revision, 11);
+    }
 }
