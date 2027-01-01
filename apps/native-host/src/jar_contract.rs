@@ -1,4 +1,4 @@
-//! C44 contract items, including the campaign's four one-day versions. C1956 and the
+//! C44 contract items and campaign C160 premium boosters. C1956 and the
 //! activity-615 jar shop have separate authorization and persistence paths.
 mod service;
 use crate::{
@@ -8,8 +8,8 @@ use crate::{
     tutorial_flags,
 };
 use serde_json::{Value, json};
-pub(crate) use service::publish_craft_changes;
 pub use service::{Context, Outcome, execute, publish};
+pub(crate) use service::{execute_booster, publish_craft_changes};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rule {
@@ -179,17 +179,18 @@ pub fn plan(
     request: &Request,
     now: i64,
 ) -> Result<Option<Plan>, StoreError> {
-    let Some(character) = consume(row, request, now)? else {
+    let Some(character) = consume(row, request, now, 1)? else {
         return Ok(None);
     };
-    finish(globals, row, request, now, character)
+    finish(globals, row, request, now, character, 1)
 }
 fn consume(
     row: &CharacterRecord,
     request: &Request,
     now: i64,
+    count: u32,
 ) -> Result<Option<CharacterRecord>, StoreError> {
-    if rule(request.item).is_none() {
+    if !(1..=100).contains(&count) || rule(request.item).is_none() {
         return Ok(None);
     }
     let state = row.state()?;
@@ -208,14 +209,13 @@ fn consume(
     {
         return Ok(None);
     }
-    let Some(at) = inventory
-        .iter()
-        .position(|item| item.0 == request.slot && item.1 == request.item && item.2 >= 1)
-    else {
+    let Some(at) = inventory.iter().position(|item| {
+        item.0 == request.slot && item.1 == request.item && item.2 >= i64::from(count)
+    }) else {
         return Ok(None);
     };
     let mut next = state.clone();
-    inventory[at].2 -= 1;
+    inventory[at].2 -= i64::from(count);
     if inventory[at].2 == 0 {
         inventory.remove(at);
         if !tutorial_flags::clear_position(&mut next, &state, request.slot, false, now) {
@@ -246,10 +246,15 @@ fn finish(
     request: &Request,
     now: i64,
     character: CharacterRecord,
+    count: u32,
 ) -> Result<Option<Plan>, StoreError> {
-    let Some(rule) = rule(request.item) else {
+    let Some(mut rule) = rule(request.item) else {
         return Ok(None);
     };
+    rule.seconds = rule
+        .seconds
+        .checked_mul(i64::from(count))
+        .ok_or(StoreError::InvalidRecord)?;
     let Some(expires) = extension(globals, &row.account_id, rule, now)? else {
         return Ok(None);
     };

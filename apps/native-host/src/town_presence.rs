@@ -127,6 +127,19 @@ fn expert_stall_endpoint_identity_is_not_reusable() {
     assert!(new.matches(&(7, 1), &replacement));
 }
 
+fn ordinary_party_create(body: &[u8], growth: bool) -> bool {
+    // The growth client's Esc menu sends the default four-player template
+    // with both selectors set to 5. Admit just that observed variant.
+    const ESC_DEFAULT: [u8; 15] = [0, 5, 4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 7];
+    (growth && body == ESC_DEFAULT)
+        || (body.len() == 15
+            && body[0] <= 1
+            && body[1] == 1
+            && body[2] == 4
+            && body[3..14] == [0; 11]
+            && body[14] <= 7)
+}
+
 #[derive(Default)]
 pub(crate) struct TownPresence {
     members: BTreeMap<u32, Member>,
@@ -688,13 +701,7 @@ impl TownPresence {
                     ack(&[0, 20, 0])?;
                     return Ok(0);
                 };
-                if body.len() != 15
-                    || body[0] > 1
-                    || body[1] != 1
-                    || body[2] != 4
-                    || body[3..14] != [0; 11]
-                    || body[14] > 7
-                {
+                if !ordinary_party_create(body, crate::campaign86::k_profile()) {
                     ack(&[0, 20, 0])?;
                     return Ok(0);
                 }
@@ -1351,6 +1358,32 @@ mod owner_cleanup_tests {
         )
     }
 
+    #[test]
+    fn esc_create_only_accepts_the_growth_default_or_legacy_party() {
+        let esc = [0, 5, 4, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 7];
+        assert!(ordinary_party_create(&esc, true));
+        assert!(!ordinary_party_create(&esc, false));
+        for i in 0..esc.len() {
+            let mut changed = esc;
+            changed[i] ^= 1;
+            assert!(!ordinary_party_create(&changed, true));
+            assert!(!ordinary_party_create(&esc[..i], true));
+        }
+        let mut legacy = [0; 15];
+        legacy[1] = 1;
+        legacy[2] = 4;
+        for growth in [false, true] {
+            for flag in [0, 1] {
+                legacy[0] = flag;
+                for tail in 0..=7 {
+                    legacy[14] = tail;
+                    assert!(ordinary_party_create(&legacy, growth));
+                }
+                legacy[14] = 8;
+                assert!(!ordinary_party_create(&legacy, growth));
+            }
+        }
+    }
     #[test]
     fn party_leadership_moves_with_authority_and_departure() {
         let (a, _ca) = member("a", 3);

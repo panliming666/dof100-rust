@@ -145,7 +145,15 @@ pub(super) fn plan(
             || !(0..=2).contains(&rarity)
             || crate::main_bag_moves::durable_charm(item)
             || crate::period_inventory::classify(item) != 0
-            || ["equipment_craft", "change_ability", "adventure_item_expiry"]
+            // C81 stores even an otherwise plain item in equipment_craft.
+            // Keep the original fusion, rental and NoDisassembly guards.
+            || state["equipment_craft"].get(&key).is_some_and(|v| {
+                serde_json::from_value::<crate::craft::CraftState>(v.clone()).map_or(true, |c| {
+                    c.item != item || c.no_disassembly || c.fusion.is_some() ||
+                        c.privilege_lease != 0 || c.growth_until != 0
+                })
+            })
+            || ["change_ability", "adventure_item_expiry"]
                 .iter()
                 .any(|name| !state[*name][&key].is_null())
             || !crate::main_bag_moves::gear_positions_known(&state, &[slot])
@@ -253,6 +261,53 @@ mod tests {
             },
             characters: vec![row],
             globals: json!({"AccountFixedMaterials":{"synthetic":{"Version":1,"Revision":12,"Counts":[3,4,0,0,95,0,0,0,8,0,0,0]}},"unrelated":42}),
+        }
+    }
+    #[test]
+    fn c26_stage_eleven_slots_with_rented_avatar_and_adjusted_gear() {
+        let slots = slots(&[
+            0, 255, 255, 61, 1, 0, 0, 11, 9, 0, 10, 0, 11, 0, 12, 0, 13, 0, 14, 0, 15, 0, 17, 0,
+            18, 0, 19, 0, 20, 0,
+        ])
+        .unwrap();
+        let s = fixture(json!({
+            "inventory":[[9,100330485,1],[10,101030473,1],[11,400080187,1],
+                [12,400130184,1],[13,400180184,1],[14,400230182,1],[15,400280189,1],
+                [16,400130089,1],[17,400180181,1],[18,400230179,1],[19,400280186,1],[20,400080184,1]],
+            "equipment_craft":{"10":{"Item":101030473,"Quality":999999998},"16":{"Item":400130089,"NoDisassembly":true}},
+            "worn_avatars":[[0,106501054,15,NOW,0]]
+        }));
+        let p = plan(&s, &s.characters[0], &slots, NOW, &mut Min)
+            .unwrap()
+            .unwrap();
+        let state = p.row.state().unwrap();
+        assert_eq!(state["inventory"], json!([[16, 400130089, 1]]));
+        assert_eq!(
+            state["equipment_craft"],
+            json!({"16":{"Item":400130089,"NoDisassembly":true}})
+        );
+        assert_eq!(state["worn_avatars"], json!([[0, 106501054, 15, NOW, 0]]));
+        assert_eq!(&p.packets[0].body[..2], &[1, 11]);
+        let counts = &p.globals["AccountFixedMaterials"]["synthetic"]["Counts"];
+        assert_eq!(counts[4], 150);
+        assert_eq!(counts[6], 4);
+        assert_eq!(counts[7], 7);
+        for flag in [
+            json!({"NoDisassembly":true}),
+            json!({"Fusion":{"Item":31001}}),
+            json!({"GrowthUntil":NOW+100}),
+            json!({"PrivilegeLease":1}),
+        ] {
+            let mut state = s.characters[0].state().unwrap();
+            state["equipment_craft"]["10"]
+                .as_object_mut()
+                .unwrap()
+                .extend(flag.as_object().unwrap().clone());
+            let denied = fixture(state);
+            assert!(matches!(
+                plan(&denied, &denied.characters[0], &slots, NOW, &mut Min),
+                Ok(Err(NO_RULE))
+            ));
         }
     }
     #[test]

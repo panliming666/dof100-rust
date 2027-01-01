@@ -126,6 +126,19 @@ fn slot_evidence(state: &Value, key: i32) -> bool {
     }
     state.as_object().is_none_or(|root| {
         root.iter().any(|(name, value)| {
+            // Worn avatars use their own positions. The third field of a
+            // newcomer avatar is 15 days, not a link to the pants slot.
+            // Keep opaque or extended records subject to the normal guard.
+            if name == "worn_avatars"
+                && value.as_array().is_some_and(|rows| {
+                    rows.iter().all(|raw| {
+                        raw.as_array()
+                            .is_some_and(|r| r.len() == 5 && r.iter().all(|n| n.as_i64().is_some()))
+                    }) && crate::avatar_inventory::read_worn(state).len() == rows.len()
+                })
+            {
+                return false;
+            }
             // C495/N426 stores read notice IDs. These can equal bag positions
             // or internal worn slots without referencing either inventory.
             if name == "inform_notice_2nd"
@@ -1138,6 +1151,22 @@ mod remy_move_tests {
         }
     }
 
+    #[test]
+    fn worn_avatar_period_is_not_a_gear_position() {
+        let keys = [12, 15, 65551];
+        let mut state = json!({"worn_avatars":[[0,106501054,15,1700000000,0]]});
+        assert!(gear_positions_known(&state, &keys));
+        state["other_links"] = json!({"source":15});
+        assert!(!gear_positions_known(&state, &keys));
+        for bad in [
+            json!({"slot":15}),
+            json!([[0, 106501054, 15, 1700000000, 0, 12]]),
+            json!([[0,106501054,15,1700000000,{"slot":12}]]),
+            json!([[0, 1, 15, 1700000000, 0]]),
+        ] {
+            assert!(!gear_positions_known(&json!({"worn_avatars":bad}), &keys));
+        }
+    }
     #[test]
     fn second_notice_ids_are_not_position_references() {
         let keys = [16, 17, 65553];
