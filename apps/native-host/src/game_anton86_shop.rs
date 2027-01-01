@@ -9,6 +9,8 @@ use serde_json::json;
 
 const SHOP: u32 = 257;
 const K_RAID_SHOP: u32 = 274;
+// etc/additionalraidreward.etc category 3 also sends this explicit NPC.
+const RAID_WINDOW_NPC: u32 = 619;
 const HIRAM: u32 = 330;
 const STONE: u32 = 3341;
 const PRICE: i64 = 1000;
@@ -28,10 +30,11 @@ fn parse(body: &[u8]) -> Option<(u32, i64)> {
     if body.len() != 17 || !routed(body) || body[16] != 0 {
         return None;
     }
-    // The native raid window is not attached to an NPC. Keep the lobby,
+    // The raid window sends zero or its configured NPC. Keep the lobby,
     // level, quest, team and payment checks shared with the NPC path.
     let window = body[8..12] == K_RAID_SHOP.to_le_bytes();
-    if body[12..16] != HIRAM.to_le_bytes() && !(window && body[12..16] == [0; 4]) {
+    let npc = u32::from_le_bytes(body[12..16].try_into().ok()?);
+    if npc != HIRAM && !(window && matches!(npc, 0 | RAID_WINDOW_NPC)) {
         return None;
     }
     let item = u32::from_le_bytes(body[..4].try_into().ok()?);
@@ -195,10 +198,17 @@ mod tests {
             parse(&req),
             crate::campaign86::k_profile().then_some((STONE, 1))
         );
-        req[12] = 5;
+        req[12..16].copy_from_slice(&RAID_WINDOW_NPC.to_le_bytes());
+        assert_eq!(
+            parse(&req),
+            crate::campaign86::k_profile().then_some((STONE, 1))
+        );
+        req[12..16].copy_from_slice(&5u32.to_le_bytes());
         assert_eq!(parse(&req), None);
         req[12] = 0;
         req[8..12].copy_from_slice(&SHOP.to_le_bytes());
+        assert_eq!(parse(&req), None);
+        req[12..16].copy_from_slice(&RAID_WINDOW_NPC.to_le_bytes());
         assert_eq!(parse(&req), None);
     }
     #[test]

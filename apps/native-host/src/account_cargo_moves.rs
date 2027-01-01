@@ -1094,7 +1094,8 @@ fn execute_with_authority(
         return Ok(Some(reject()));
     }
     if !internal && plain_range(item).is_none() {
-        return Ok(None);
+        // Always finish the client drag, without relaxing shared-cargo binding.
+        return Ok(crate::campaign86::k_profile().then(reject));
     }
     let selected = selected.expect("checked");
     let snapshot = store.account_snapshot(&selected.account_id)?;

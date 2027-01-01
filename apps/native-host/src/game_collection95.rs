@@ -22,6 +22,7 @@ pub(crate) use choices::extra_avatar;
 
 const BAD: StoreError = StoreError::InvalidRecord;
 const HASH: &str = "d70d09b4867e158cf35b78b30f10642ad6a5fbfc780ea37b09b2ceec9ffd77b8";
+const O_HASH: &str = "32c6fafee3deee47f68a0b1c0b6cad8e94e865cbeec4d85067f331fbf6d88b85";
 type Catalog = BTreeMap<u32, Rule>;
 type Bag = Vec<(i32, i64, i64)>;
 #[derive(Deserialize, Default)]
@@ -57,7 +58,12 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = std::env::var_os("DNF100_STORY86_DIR")?;
-        crate::stage_resources::read(std::path::Path::new(&root), "collection95.json", HASH).ok()
+        let hash = if crate::campaign86::o_profile() {
+            O_HASH
+        } else {
+            HASH
+        };
+        crate::stage_resources::read(std::path::Path::new(&root), "collection95.json", hash).ok()
     })
     .as_ref()
     .ok_or(BAD)
@@ -762,6 +768,38 @@ mod tests {
         assert!(opening(&[65, 0, 1, 0, 0, 0, 0, 1], 490986805).is_err());
         assert!(opening(&[65, 0, 0, 0, 0, 0], 490986805).is_err());
     }
+    #[test]
+    #[ignore = "private O exchange catalog"]
+    fn starter86_mixed_potion_gold_only_then_open() {
+        if !crate::campaign86::o_profile() {
+            return;
+        }
+        let c = catalog().unwrap();
+        assert_eq!(c[&497000075].cost, [0, 0]);
+        assert_eq!(c[&490007848].cost, [0, 0]);
+        let mut row = user(json!([]));
+        let order = || buy(10255, 497000075, 1);
+        let mut state = row.state().unwrap();
+        state["gold"] = json!(888887);
+        row.state_json = state.to_string();
+        assert!(run(&row, pool(), order(), 0).is_err());
+        state["gold"] = json!(888888);
+        row.state_json = state.to_string();
+        let (held, unchanged, _) = run(&row, pool(), order(), 0).unwrap();
+        assert_eq!(unchanged, pool());
+        assert_eq!(held.state().unwrap()["gold"], 0);
+        assert_eq!(
+            held.state().unwrap()["inventory"],
+            json!([[65, 497000075, 1]])
+        );
+        let (out, _, _) = run(&held, pool(), open(497000075), 0).unwrap();
+        assert_eq!(
+            out.state().unwrap()["inventory"],
+            json!([[65, 490007848, 1]])
+        );
+        assert!(run(&out, pool(), open(497000075), 0).is_err());
+    }
+
     #[test]
     #[ignore = "private I exchange catalog"]
     fn soul_and_element_offers_spend_real_stock_then_open_btc() {

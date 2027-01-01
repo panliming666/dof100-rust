@@ -69,17 +69,10 @@ pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
     // Prefer the category that actually issued the reward in the growth
     // profile. The older protection catalog predates the starter package.
     if crate::campaign86::k_profile() {
-        if let Some(start) = crate::classic_jar::reward_start(item) {
+        if let Some((start, _)) = crate::main_bag_moves::growth_stack(item) {
             return Ok(Some((start, start + 55)));
         }
-        if matches!(item, 3330 | 10007367) {
-            return Ok(Some((121, 176)));
-        }
-        if matches!(
-            item,
-            15 | 51 | 498000001..=498000008 | crate::classic_jar::JAR
-        ) || crate::starter86::is_box(item)
-        {
+        if matches!(item, 498000001..=498000008) || crate::starter86::is_box(item) {
             return Ok(Some((65, 120)));
         }
         if crate::ordinary_gear_wear::staged_instance(item) {
@@ -108,6 +101,55 @@ pub fn known_category(item: i64) -> Result<Option<(i32, i32)>, StoreError> {
         | 2660671 | 10302653 => Some((65, 120)),
         _ => None,
     })
+}
+
+/// An explicit growth drag may take a validated sort pin along with its item.
+/// Craft/inventory protection still applies, and automatic sorting still sees
+/// every pin. Only the in-memory candidate is modified until the C19 commits.
+pub(crate) fn take_drag_pin(state: &mut serde_json::Value, slot: u16, item: i64) -> bool {
+    if !crate::campaign86::k_profile() || item <= 0 {
+        return false;
+    }
+    let key = slot.to_string();
+    let Some(pins) = state
+        .get_mut(POSITION)
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return false;
+    };
+    if pins.get(&key).and_then(serde_json::Value::as_i64) != Some(item) {
+        return false;
+    }
+    pins.shift_remove(&key);
+    if pins.is_empty() {
+        state.as_object_mut().unwrap().shift_remove(POSITION);
+    }
+    true
+}
+
+pub(crate) fn put_drag_pin(state: &mut serde_json::Value, slot: u16, item: i64) {
+    state[POSITION][slot.to_string()] = serde_json::json!(item);
+}
+
+pub(crate) fn publish_drag_pins(
+    packets: &mut Vec<EntryPacket>,
+    before: &CharacterRecord,
+    after: &CharacterRecord,
+    slots: &[u16],
+) -> Result<(), StoreError> {
+    if !crate::campaign86::k_profile() || !before.state_json.contains(POSITION) {
+        return Ok(());
+    }
+    let old = before.state()?;
+    let new = after.state()?;
+    for &slot in slots {
+        let key = slot.to_string();
+        // custody_replay already emits the positive C705s after main N13.
+        if !old[POSITION][&key].is_null() && new[POSITION][&key].is_null() {
+            packets.push(packet(1, 706, reply(slot)));
+        }
+    }
+    Ok(())
 }
 
 /// Existing range/expansion computation, exposed for actual Source boundary
