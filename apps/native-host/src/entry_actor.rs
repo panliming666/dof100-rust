@@ -418,7 +418,7 @@ fn detailed_source_profile(
                 .get(&65568)
                 .filter(|c| c.item == i64::from(item))
             {
-                if let Some(bytes) = crate::medal_rune::hex8(&c.gems) {
+                if let Some(bytes) = crate::medal_rune::display_hex8(&c.gems) {
                     record[61..69].copy_from_slice(&bytes);
                 }
             }
@@ -738,6 +738,77 @@ mod existing_basic_mood_reader_tests {
             }
             assert_eq!(actual, expected);
             assert_eq!(row.state_json, unchanged);
+        }
+    }
+}
+
+#[cfg(test)]
+mod actor_medal_socket_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_actor_reader_displays_only_source_hex_digits() {
+        let item = 100380017u32;
+        let context = ActorContext {
+            region: 0,
+            channel: 0,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: false,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        let mut state = json!({
+            "equipment": [[32, item]],
+            "skills": [],
+            "equipment_craft": {"65568": {"Item": item, "Gems": ""}}
+        });
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "medal-socket-display-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "View".into(),
+            level: 1,
+            job: 0,
+            state_json: state.to_string(),
+            other: BTreeMap::new(),
+        };
+        let valid = [0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89];
+        for town in [true, false] {
+            let render = |row: &CharacterRecord| {
+                if town {
+                    detailed_actor(row, &context, true, 0)
+                } else {
+                    dungeon_detailed_actor(row, &context, 0)
+                }
+            };
+            state["equipment_craft"]["65568"]["Gems"] = json!("");
+            row.state_json = state.to_string();
+            let baseline = render(&row).unwrap();
+            assert_eq!(baseline[133], 1);
+            assert_eq!(&baseline[195..203], &[0; 8]);
+            for (field, displayed) in [
+                ("ABCDEF0123456789", valid),
+                ("abcdef0123456789", valid),
+                ("+100000000000000", [0; 8]),
+                ("ABCDEF012345678", [0; 8]),
+                ("ABCDEF01234567890", [0; 8]),
+                ("zz00000000000000", [0; 8]),
+                ("", [0; 8]),
+            ] {
+                state["equipment_craft"]["65568"]["Gems"] = json!(field);
+                row.state_json = state.to_string();
+                let unchanged = row.state_json.clone();
+                let mut expected = baseline.clone();
+                expected[195..203].copy_from_slice(&displayed);
+                assert_eq!(render(&row).unwrap(), expected);
+                assert_eq!(row.state_json, unchanged);
+            }
         }
     }
 }
