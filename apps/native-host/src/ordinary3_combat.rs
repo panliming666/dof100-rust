@@ -1477,12 +1477,14 @@ pub fn combat_supported(
             && (row == persisted
                 || crate::selection_switch::source_selected_runtime(snapshot, persisted)?
                     == *row)
-            && crate::quests::accepted_ids(&persisted.state()?)?
-                .contains(&runtime.siroco_chain_quest)
-            && runtime
-                .accepted_quests
-                .contains(&runtime.siroco_chain_quest)
-            && crate::quests::accepted_ids(&row.state()?)?.contains(&runtime.siroco_chain_quest)
+            && (runtime.handed_in_this_clear(persisted)?
+                || crate::quests::accepted_ids(&persisted.state()?)?
+                    .contains(&runtime.siroco_chain_quest)
+                    && runtime
+                        .accepted_quests
+                        .contains(&runtime.siroco_chain_quest)
+                    && crate::quests::accepted_ids(&row.state()?)?
+                        .contains(&runtime.siroco_chain_quest))
             && snapshot
                 .globals
                 .get("DevilServices")

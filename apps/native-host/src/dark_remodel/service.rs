@@ -190,10 +190,17 @@ pub fn publish<E: From<StoreError>>(
     let Some(plan) = outcome.plan else {
         return send(packet(1, outcome.opcode, vec![0, 4, 0]));
     };
-    send(packet(1, outcome.opcode, opened(&plan)))?;
+    let ack = if outcome.opcode == 510 {
+        let [lo, hi] = plan.slot.to_le_bytes();
+        vec![1, lo, hi]
+    } else {
+        opened(&plan)
+    };
+    send(packet(1, outcome.opcode, ack))?;
     let after = outcome.after.ok_or(StoreError::InvalidRecord)?;
     let state = after.state()?;
-    let final_inventory = crate::tutorial_flags::inventory(&state, clock()?);
+    let now = clock()?;
+    let final_inventory = crate::tutorial_flags::inventory(&state, now);
     let display = display_state(&state)?;
     for slot in outcome
         .before
@@ -233,5 +240,63 @@ pub fn publish<E: From<StoreError>>(
             crate::ordinary3_pickup::item_update(&display, slot, item, count, maximum)?,
         ))?;
     }
+    for packet in crate::starter86::selection::additions(&after, &plan, now)? {
+        send(packet)?;
+    }
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires independent private stage starter index"]
+fn starter_selection_ack_then_spent_slot_then_specialty_bag() {
+    let now = 1798300000;
+    for (source, tab, ids, extra) in [
+        (
+            498000101,
+            3,
+            vec![
+                104550654u32,
+                104560818,
+                104570574,
+                104520626,
+                104500853,
+                104511009,
+                104530573,
+                104540767,
+            ],
+            vec![916; 8],
+        ),
+        (498000102, 0, vec![400990077], vec![105, 13, 13, 14]),
+    ] {
+        let row = crate::ordinary_hell::tests::fixture(serde_json::json!([[65, source, 1]]))
+            .characters
+            .remove(0);
+        let mut b = vec![65, 0, 1, 0, 0, 0, tab, 0];
+        for id in ids {
+            b.extend(id.to_le_bytes());
+        }
+        b.extend([0, 0]);
+        let (plan, after) = crate::starter86::gift(&row, &b, 160, now).unwrap().unwrap();
+        let outcome = Outcome {
+            prepared: None,
+            opcode: 160,
+            plan: Some(plan),
+            before: vec![(65, source, 1)],
+            after: Some(after),
+        };
+        let mut received = vec![];
+        publish::<StoreError>(
+            outcome,
+            || Ok(now),
+            |p| {
+                received.push((p.class, p.opcode));
+                Ok(())
+            },
+        )
+        .unwrap();
+        let mut expected = vec![(1, 160), (0, 14)];
+        expected.extend(extra.into_iter().map(|op| (0, op)));
+        assert_eq!(received, expected);
+    }
 }

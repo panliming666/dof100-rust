@@ -738,6 +738,46 @@ mod hero_suffix_scope_tests {
 
     #[test]
     #[ignore = "requires private 86 I indices"]
+    fn starter86_title_worn_and_relog() {
+        if !crate::starter86::enabled() {
+            return;
+        }
+        let now = 1798300000;
+        let mut owner = row(json!([]));
+        owner.level = 3;
+        owner.state_json=json!({"job":0,"level":3,"grow_type":1,"equipment":[],"inventory":[[16,498100002,1],[17,498100001,1],[65,51,1]],"durability":{"16":100},"skills":[[38,1,1]]}).to_string();
+        for actor in [13u16, u16::MAX] {
+            let mut body = [0u8; 28];
+            body[1..3].copy_from_slice(&17u16.to_le_bytes());
+            body[3..7].copy_from_slice(&498100001u32.to_le_bytes());
+            body[7] = 1;
+            body[11] = 3;
+            body[12..14].copy_from_slice(&actor.to_le_bytes());
+            body[14..18].copy_from_slice(&u32::MAX.to_le_bytes());
+            let req = parse(&body).unwrap();
+            let Plan::Changed {
+                row: updated,
+                result,
+            } = plan(&snapshot(&owner), &owner, req, now).unwrap()
+            else {
+                panic!("title rejected")
+            };
+            assert_eq!(result.destination, 13);
+            assert_eq!(
+                updated.state().unwrap()["equipment"],
+                json!([[17, 498100001]])
+            );
+            let restored = crate::worn_inventory::ordinary_worn13(&updated, now).unwrap();
+            assert_eq!(&restored[3..5], &13u16.to_le_bytes());
+            assert_eq!(&restored[5..9], &498100001u32.to_le_bytes());
+            assert!(
+                !crate::skill_switch_projection::can_put_on(&owner, 498100001, 13, false).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private 86 I indices"]
     fn starter_wear_i() {
         if !crate::starter86::enabled() {
             return;

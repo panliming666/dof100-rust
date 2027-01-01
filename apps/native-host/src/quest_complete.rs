@@ -724,12 +724,22 @@ pub(crate) fn campaign_handin(
     r: &CharacterRecord,
     id: u32,
 ) -> Result<Option<CharacterRecord>, StoreError> {
+    campaign_handin_at(s, r, id, "Town")
+}
+
+#[cfg(test)]
+pub(crate) fn campaign_handin_at(
+    s: &NativeAccountSnapshot,
+    r: &CharacterRecord,
+    id: u32,
+    phase: &str,
+) -> Result<Option<CharacterRecord>, StoreError> {
     let choice = if id == crate::mia_faction_prereq::QUEST {
         u16::MAX
     } else {
         0
     };
-    Ok(plan_turn_in(s, r, id, choice, "Town", 1798300000, &mut 0)?.map(|p| p.next))
+    Ok(plan_turn_in(s, r, id, choice, phase, 1798300000, &mut 0)?.map(|p| p.next))
 }
 
 #[cfg(test)]

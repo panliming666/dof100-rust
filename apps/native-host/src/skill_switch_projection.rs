@@ -88,7 +88,14 @@ impl SkillSwitchCatalog {
     /// Effective source bag range of an explicitly catalogued native equipment.
     /// Pinned original worn type, level, bag range and skill prerequisite.
     pub(crate) fn known_equipment_rule(&self, item: i64) -> Option<[i32; 5]> {
-        self.equipment.get(&item).copied()
+        // This starter title mirrors the original 2015 title, without
+        // rewriting the template ID stored in the bag or a saved loadout.
+        let id = if item == 498100001 && crate::starter86::enabled() {
+            400330047
+        } else {
+            item
+        };
+        self.equipment.get(&id).copied()
     }
     /// Exact pinned original weapon family rule: range, usable jobs,
     /// skill prerequisite flag and optional minimum-level override.
@@ -99,10 +106,11 @@ impl SkillSwitchCatalog {
             .copied()
     }
     pub(crate) fn known_equipment_range(&self, item: i64) -> Option<(i32, i32)> {
-        self.equipment.get(&item).map(|rule| (rule[2], rule[3]))
+        self.known_equipment_rule(item)
+            .map(|rule| (rule[2], rule[3]))
     }
     fn worn(&self, item: i64) -> i32 {
-        if let Some(row) = self.equipment.get(&item) {
+        if let Some(row) = self.known_equipment_rule(item) {
             return row[0];
         }
         if self.starter_weapons.contains(&item) {
@@ -135,6 +143,13 @@ impl SkillSwitchCatalog {
         slot: i32,
         contract: bool,
     ) -> Result<bool, StoreError> {
+        if item == 498100001 && crate::starter86::enabled() {
+            return Ok(self
+                .known_equipment_rule(item)
+                .is_some_and(|rule| rule[0] == slot && i32::from(row.level) >= rule[1])
+                && crate::starter86::wear_rule(item, Some(row.job))
+                    .is_some_and(|rule| rule.internal == slot));
+        }
         let mut minimum = self.equipment.get(&item).map_or(0, |r| r[1]);
         let bit = match slot {
             18 => 1,
@@ -187,8 +202,7 @@ impl SkillSwitchCatalog {
         // Every known equipment's effective CategoryRange is exported. A new
         // derivation-only ID uses the source's default consumable category.
         let (start, mut end) = self
-            .equipment
-            .get(&item)
+            .known_equipment_rule(item)
             .map_or((65, 120), |r| (r[2], r[3]));
         if matches!(start, 9 | 65 | 121 | 177 | 233) {
             end = end

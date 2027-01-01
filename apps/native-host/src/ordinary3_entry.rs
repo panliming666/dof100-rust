@@ -631,6 +631,7 @@ pub fn plan(
     let data = catalog()?;
     runtime.dungeon_id = dungeon;
     runtime.campaign86 = story;
+    runtime.campaign_handin = None;
     runtime.dungeon_difficulty = if let Some((_, d)) = campaign {
         d
     } else {

@@ -28,6 +28,13 @@ fn load() -> Rules {
 }
 /// Original complete RepairCatalog, including its explicit unknown/nonrepairable zero.
 pub(crate) fn max_durability(item: u32) -> Result<u16, StoreError> {
+    // The starter charm is a permanent copy of 400360012. The released
+    // PVF retains its durability but the original table predates the copy.
+    let item = if item == 498100002 && crate::starter86::enabled() {
+        400360012
+    } else {
+        item
+    };
     let rules = RULES.get_or_init(load).as_ref().map_err(|e| *e)?;
     Ok(rules
         .binary_search_by_key(&item, |&(id, _)| id)

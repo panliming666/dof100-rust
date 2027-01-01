@@ -127,11 +127,22 @@ pub struct Campaign {
 /// but replaces the material and dungeon objectives with one shared payment.
 pub const SINGLE_PVF: &str = "E3E50D5E769FC4363C5317002B6CA9535B139543A12A0A186EF7B14114C9FA04";
 pub const J_PVF: &str = "9ED0EC04E15ACAC395CCC868A1AFFFA7EEB4663849DE44B3D586B33DCB39C2E1";
+pub const K_PVF: &str = "C6DCA0B2B10E2CA803654BD198CE451FE68C3E667FDE4B5AB951E2DE40C6E427";
+/// K retains J's campaign and shop indexes. Only the paired K client uses
+/// the fixed rental package and the native jar redemption.
+pub fn k_profile() -> bool {
+    static K: OnceLock<bool> = OnceLock::new();
+    *K.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR").is_some()
+            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(K_PVF))
+    })
+}
 pub fn j_profile() -> bool {
     static PROFILE: OnceLock<bool> = OnceLock::new();
     *PROFILE.get_or_init(|| {
-        std::env::var_os("DNF100_STORY86_DIR").is_some()
-            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(J_PVF))
+        k_profile()
+            || std::env::var_os("DNF100_STORY86_DIR").is_some()
+                && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(J_PVF))
     })
 }
 // Only the regional unlocks and Operation Hope. Region gates and ticket
@@ -151,9 +162,10 @@ pub(crate) fn cube_gate(id: u32) -> bool {
 pub fn single_awakening() -> bool {
     static PROFILE: OnceLock<bool> = OnceLock::new();
     *PROFILE.get_or_init(|| {
-        std::env::var_os("DNF100_STORY86_DIR").is_some()
-            && std::env::var("DNF100_PVF_SHA256")
-                .is_ok_and(|v| v.eq_ignore_ascii_case(SINGLE_PVF) || v.eq_ignore_ascii_case(J_PVF))
+        j_profile()
+            || std::env::var_os("DNF100_STORY86_DIR").is_some()
+                && std::env::var("DNF100_PVF_SHA256")
+                    .is_ok_and(|v| v.eq_ignore_ascii_case(SINGLE_PVF))
     })
 }
 pub(crate) fn awakening_cost(id: u32) -> bool {

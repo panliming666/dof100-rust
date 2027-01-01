@@ -534,13 +534,14 @@ pub fn resume_mail(
     deliver(snapshot, &mut out, context)?;
     Ok(out.synchronized())
 }
-fn claim_route(runtime: &RoomRuntime) -> Result<bool, StoreError> {
+fn claim_route(runtime: &RoomRuntime, selected: &CharacterRecord) -> Result<bool, StoreError> {
     if runtime.campaign86 {
         return Ok(runtime.settlement_published
             && runtime.dungeon_entered_at_ticks > 0
-            && runtime
+            && (runtime
                 .accepted_quests
                 .contains(&runtime.siroco_chain_quest)
+                || runtime.handed_in_this_clear(selected)?)
             && crate::campaign86::boss(runtime)?);
     }
     Ok(crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
@@ -584,7 +585,7 @@ fn plan71_stage(
         return Ok(out.synchronized());
     }
     if snapshot.account.id != selected.account_id
-        || !claim_route(&out.runtime)?
+        || !claim_route(&out.runtime, selected)?
         || (!out.runtime.campaign86 && out.runtime.siroco_chain_quest != 0)
     {
         return Err(invalid());
@@ -869,7 +870,7 @@ fn automatic_stage(
             town_exit_requested: false,
         });
     }
-    if !claim_route(context.runtime)? {
+    if !claim_route(context.runtime, selected)? {
         return Err(invalid());
     }
     let (grant, success) = random_free(snapshot, selected, context, random, with_mail)?;
@@ -935,7 +936,7 @@ fn exit_stage(
             town_exit_requested: false,
         });
     }
-    if !claim_route(context.runtime)? {
+    if !claim_route(context.runtime, selected)? {
         return Err(invalid());
     }
     let mut cards = context.cards.clone();
@@ -988,7 +989,7 @@ fn choice_stage(
         out.grant.packets.push(packet(1, 72, vec![0, 20, 0]));
         return Ok(out.synchronized());
     }
-    if !claim_route(context.runtime)? {
+    if !claim_route(context.runtime, selected)? {
         return Err(invalid());
     }
     if context.runtime.settlement_published

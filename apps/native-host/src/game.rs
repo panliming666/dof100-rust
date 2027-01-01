@@ -182,10 +182,12 @@ fn startup_activity_schedule(
     journey_schedule_override: Option<crate::journey_schedule::JourneySchedule>,
 ) -> io::Result<crate::live_activity_schedule::LiveActivitySchedule> {
     crate::skin_slot_unlock::visible_coupon_events(activity_file.as_deref()).map_err(db)?;
-    crate::live_activity_schedule::LiveActivitySchedule::new(
-        activity_file,
+    let schedule = classic_jar_delivery::startup_schedule(
+        crate::campaign86::k_profile(),
+        activity_file.as_deref(),
         journey_schedule_override,
-    )
+    );
+    crate::live_activity_schedule::LiveActivitySchedule::new(activity_file, schedule)
 }
 
 fn validate_startup_config(address: SocketAddr, config: &NativeGameConfig) -> io::Result<()> {
@@ -12839,9 +12841,10 @@ fn connection(
                                 }),
                             );
                         }
-                        session.room_runtime.accepted_quests =
-                            crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
-                                .map_err(db)?;
+                        session
+                            .room_runtime
+                            .adopt_quest_handin(result.quest, &saved.character)
+                            .map_err(db)?;
                         session.selected = Some(saved.character);
                         session.owner_snapshot = Some(saved.snapshot.clone());
                         session.adopt_roster_snapshot(&saved.snapshot);

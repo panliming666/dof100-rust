@@ -38,7 +38,7 @@ impl Default for SourcePet {
         }
     }
 }
-fn canonical_pets(state: &Value) -> Result<Value, StoreError> {
+fn validated_pets(state: &Value) -> Result<Vec<SourcePet>, StoreError> {
     let pets: Vec<Option<SourcePet>> = state
         .get("pet_inventory")
         .filter(|value| !value.is_null())
@@ -74,7 +74,39 @@ fn canonical_pets(state: &Value) -> Result<Value, StoreError> {
     {
         return Err(StoreError::InvalidRecord);
     }
-    serde_json::to_value(pets).map_err(|_| StoreError::InvalidRecord)
+    Ok(pets)
+}
+fn canonical_pets(state: &Value) -> Result<Value, StoreError> {
+    serde_json::to_value(validated_pets(state)?).map_err(|_| StoreError::InvalidRecord)
+}
+
+/// Both summer pets start at level 1 with no experience. Equipped and
+/// appearance pets also own serial numbers, artifacts and food do not.
+pub(crate) fn summer_pet(state: &Value, item: u32) -> Option<Value> {
+    let pets = validated_pets(state).ok()?;
+    let slot = (0..=159).find(|s| pets.iter().all(|pet| pet.slot != *s))?;
+    let serial = pets
+        .iter()
+        .filter(|pet| matches!(pet.slot, 0..=159 | 1000 | 1001))
+        .map(|pet| pet.serial)
+        .max()
+        .unwrap_or(0)
+        .checked_add(1)?;
+    // Preserve instance metadata (including locks) on existing entries.
+    let mut stock = state["pet_inventory"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    stock.push(
+        serde_json::to_value(SourcePet {
+            slot,
+            item,
+            serial,
+            ..SourcePet::default()
+        })
+        .ok()?,
+    );
+    Some(Value::Array(stock))
 }
 
 /// Original PreviewGift for a plan that leaves avatar/pet stock unchanged and

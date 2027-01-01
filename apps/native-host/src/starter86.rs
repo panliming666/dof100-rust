@@ -9,6 +9,11 @@ use crate::{
 use dof100_domain::native_stage_starter_product_spec::{Product, ReceiptPresence};
 use serde_json::{Value, json};
 
+pub(crate) mod selection;
+const JAR_BOX: i64 = 498000103;
+const LEGACY_BOX: i64 = 498000108;
+const HAMMER: i64 = 10007367;
+const RENTAL_PACKAGE: i64 = 498000107;
 const GIFT: i64 = Product::Starter.item_id() as i64;
 pub(crate) const CAPSULE: i64 = Product::Level86.item_id() as i64;
 pub(crate) fn enabled() -> bool {
@@ -34,9 +39,12 @@ pub(crate) fn write_spend(
     Ok(Some(next))
 }
 pub(crate) fn is_box(item: i64) -> bool {
+    if item == LEGACY_BOX {
+        return crate::campaign86::k_profile();
+    }
     matches!(
         item,
-        GIFT | 498000103 | 498000105 | 498000107 | 498000109..=498000112
+        GIFT | 498000101..=498000103 | 498000105 | 498000107 | 498000109..=498000112
     ) && enabled()
 }
 fn catalog() -> Result<&'static crate::stage_resources::StarterCatalog, StoreError> {
@@ -63,6 +71,7 @@ fn place(state: &Value, bag: &mut Vec<(i32, i64, i64)>, grant: &Grant) -> Option
             9
         }
         3330 | 10007367 => 121,
+        id if i64::from(id) == crate::classic_jar::JAR && crate::campaign86::k_profile() => 65,
         498000001..=498000008 | 498000101..=498000103 | 498000105 | 498000107..=498000112 | 51 => {
             65
         }
@@ -90,9 +99,16 @@ pub(crate) fn gift(
     opcode: u16,
     now: i64,
 ) -> Result<Option<(GiftPlan, CharacterRecord)>, StoreError> {
-    if opcode != 160 || body.len() < 6 || body[2..6] != 1u32.to_le_bytes() || row.level == 0 {
+    let package =
+        opcode == 510 && body.len() == 3 && body[2] == 0 && crate::campaign86::k_profile();
+    if row.level == 0 || !package && (opcode != 160 || body.len() < 6) {
         return Ok(None);
     }
+    let opens = if package {
+        1
+    } else {
+        u32::from_le_bytes(body[2..6].try_into().unwrap())
+    };
     let slot = u16::from_le_bytes(body[..2].try_into().unwrap());
     let state = row.state()?;
     if !crate::bag_protection::category_position_open(&state, slot, (65, 120))
@@ -108,7 +124,13 @@ pub(crate) fn gift(
     let Some((at, &(_, source, count))) = held.next() else {
         return Ok(None);
     };
-    if held.next().is_some() || !is_box(source) || count != 1 {
+    if held.next().is_some()
+        || !is_box(source)
+        || package && source != RENTAL_PACKAGE
+        || !(1..=60).contains(&opens)
+        || count < i64::from(opens)
+        || source != LEGACY_BOX && (count != 1 || opens != 1)
+    {
         return Ok(None);
     }
     let expires = state["adventure_item_expiry"][slot.to_string()]
@@ -116,29 +138,69 @@ pub(crate) fn gift(
         .filter(|v| v.len() == 2 && v[0].as_i64() == Some(source))
         .and_then(|v| v[1].as_i64());
     let catalog = catalog()?;
+    if matches!(source, 498000101 | 498000102) {
+        return selection::gift(row, body, source as u32, expires, now);
+    }
     let rental = matches!(source, 498000109..=498000112);
-    let planned = if rental {
-        catalog.rental_choice(source as u32, expires, row.job, now, body)
-    } else if body.len() == 6 || body.len() == 8 && body[6..] == [0, 0] {
-        catalog.open_fixed(source as u32, expires, row.job, now)
-    } else {
-        None
-    };
+    let fixed = package || body.len() == 6 || body.len() == 8 && body[6..] == [0, 0];
+    let planned =
+        if crate::campaign86::k_profile() && fixed && matches!(source, JAR_BOX | LEGACY_BOX) {
+            Some(crate::stage_resources::OpenPlan {
+                consume_box: source as u32,
+                material: None,
+                grants: vec![Grant {
+                    id: crate::classic_jar::JAR as u32,
+                    count: if source == JAR_BOX { 60 } else { opens },
+                    binding: crate::stage_resources::Binding::Account,
+                    expires_at: None,
+                    upgrade: 0,
+                    separate: 0,
+                    extra: vec![],
+                    flag: 0,
+                }],
+            })
+        } else if rental {
+            catalog.rental_choice(source as u32, expires, row.job, now, body)
+        } else if fixed {
+            catalog.open_fixed(source as u32, expires, row.job, now)
+        } else {
+            None
+        };
     let Some(plan) = planned else {
         return Ok(None);
     };
     if plan.material.is_some() || (source == GIFT && plan.grants.len() != 15) {
         return Ok(None);
     }
-    inventory.remove(at);
     let mut next = state.clone();
-    if !tutorial_flags::clear_position(&mut next, &state, slot.into(), false, now) {
+    if count == i64::from(opens) {
+        inventory.remove(at);
+        if !tutorial_flags::clear_position(&mut next, &state, slot.into(), false, now) {
+            return Ok(None);
+        }
+    } else {
+        inventory[at].2 -= i64::from(opens);
+    }
+    if source == LEGACY_BOX && !take_hammers(&mut next, &state, &mut inventory, opens, now) {
         return Ok(None);
     }
     let mut deadlines = vec![];
     let mut rewards = vec![];
     for grant in &plan.grants {
-        let Some(target) = place(&state, &mut inventory, grant) else {
+        let existing = inventory.iter_mut().find(|r| {
+            i64::from(grant.id) == crate::classic_jar::JAR
+                && r.1 == crate::classic_jar::JAR
+                && (65..=96 + tutorial_flags::expansion(&state)).contains(&r.0)
+                && !crate::terranium_sale::locked_for_craft(&state, r.0)
+                && r.2 > 0
+                && r.2 <= i64::from(i32::MAX) - i64::from(grant.count)
+        });
+        let target = if let Some(stack) = existing {
+            stack.2 += i64::from(grant.count);
+            stack.0
+        } else if let Some(slot) = place(&state, &mut inventory, grant) {
+            slot
+        } else {
             return Ok(None);
         };
         if let Some(until) = grant.expires_at {
@@ -188,7 +250,7 @@ pub(crate) fn gift(
         GiftPlan {
             slot,
             source,
-            open_count: 1,
+            open_count: opens,
             inventory,
             rewards,
             new_avatar_slots: vec![],
@@ -197,6 +259,37 @@ pub(crate) fn gift(
     )))
 }
 
+// Legacy J boxes came with a hammer each. Only mutate the candidate so a
+// missing key or full reward bag rolls back both sides together.
+fn take_hammers(
+    next: &mut Value,
+    state: &Value,
+    bag: &mut Vec<(i32, i64, i64)>,
+    opens: u32,
+    now: i64,
+) -> bool {
+    let mut remaining = i64::from(opens);
+    for (slot, item, count) in bag.iter_mut() {
+        if *item != HAMMER
+            || *count <= 0
+            || !crate::terranium_sale::material_slot(state, *slot)
+            || crate::terranium_sale::locked_for_craft(state, *slot)
+        {
+            continue;
+        }
+        let spent = remaining.min(*count);
+        remaining -= spent;
+        *count -= spent;
+        if *count == 0 && !tutorial_flags::clear_position(next, state, *slot, false, now) {
+            return false;
+        }
+        if remaining == 0 {
+            break;
+        }
+    }
+    bag.retain(|r| r.1 != HAMMER || r.2 != 0);
+    remaining == 0
+}
 // Exact [any quest clear] lists from the stage-I main and achievement tickets.
 // Do not derive them from a level range or an event flag.
 const MAIN: &[u32; 671] = &[
@@ -332,6 +425,77 @@ mod tests {
         let mut body = (position(r, id) as u16).to_le_bytes().to_vec();
         body.extend(1u32.to_le_bytes());
         gift(r, &body, 160, NOW).unwrap().unwrap().1
+    }
+    #[test]
+    #[ignore = "requires private 86 K indices"]
+    fn starter86_k_fixed_package_and_jar_exchange() {
+        if !crate::campaign86::k_profile() {
+            return;
+        }
+        let starter = open(&role(), GIFT);
+        let slot = position(&starter, RENTAL_PACKAGE) as u16;
+        let [lo, hi] = slot.to_le_bytes();
+        assert!(gift(&starter, &[lo, hi, 1], 510, NOW).unwrap().is_none());
+        assert!(
+            gift(
+                &starter,
+                &[position(&starter, JAR_BOX) as u8, 0, 0],
+                510,
+                NOW
+            )
+            .unwrap()
+            .is_none()
+        );
+        let (plan, next) = gift(&starter, &[lo, hi, 0], 510, NOW).unwrap().unwrap();
+        assert_eq!(plan.rewards.len(), 4);
+        assert!(gift(&next, &[lo, hi, 0], 510, NOW).unwrap().is_none());
+        assert_eq!(
+            next.state().unwrap(),
+            open(&starter, RENTAL_PACKAGE).state().unwrap()
+        );
+        let jars = open(&next, JAR_BOX);
+        let items = tutorial_flags::inventory(&jars.state().unwrap(), NOW);
+        assert!(
+            items
+                .iter()
+                .any(|r| r.1 == crate::classic_jar::JAR && r.2 == 60)
+        );
+        assert!(
+            items
+                .iter()
+                .all(|r| !matches!(r.1, HAMMER | LEGACY_BOX | JAR_BOX))
+        );
+        let mut old = role();
+        let mut state = old.state().unwrap();
+        state["inventory"] = json!([
+            [65, LEGACY_BOX, 60],
+            [66, crate::classic_jar::JAR, 2],
+            [121, HAMMER, 59],
+            [122, HAMMER, 1]
+        ]);
+        state["sort_lock"] = json!({"122":true});
+        old.state_json = state.to_string();
+        let all = [65, 0, 60, 0, 0, 0];
+        assert!(gift(&old, &all, 160, NOW).unwrap().is_none());
+        state["sort_lock"] = json!({});
+        old.state_json = state.to_string();
+        let one = open(&old, LEGACY_BOX);
+        assert_eq!(
+            one.state().unwrap()["inventory"],
+            json!([
+                [65, LEGACY_BOX, 59],
+                [66, crate::classic_jar::JAR, 3],
+                [121, HAMMER, 58],
+                [122, HAMMER, 1]
+            ])
+        );
+        assert!(gift(&one, &all, 160, NOW).unwrap().is_none());
+        let (_, done) = gift(&old, &all, 160, NOW).unwrap().unwrap();
+        assert_eq!(
+            done.state().unwrap()["inventory"],
+            json!([[66, crate::classic_jar::JAR, 62]])
+        );
+        assert!(gift(&done, &all, 160, NOW).unwrap().is_none());
     }
     #[test]
     #[ignore = "requires private 86 I indices"]

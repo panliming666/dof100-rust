@@ -220,6 +220,7 @@ fn gunner_six_early_layouts_toby_and_terminal() {
         if quest == 3146 {
             let completed = quests::ids(&row.state().unwrap(), "completed_quests").unwrap();
             assert!(completed.contains(&3157) && completed.contains(&3054));
+            hand_in_before_exit(row, r, &actor, queued);
         } else {
             assert_eq!(
                 row.state().unwrap()["wisdom_map_ready"][quest.to_string()],
@@ -227,4 +228,141 @@ fn gunner_six_early_layouts_toby_and_terminal() {
             );
         }
     }
+}
+
+// Toby's parent can be handed in while Delilah and the end-of-dungeon UI
+// are still visible. The client may send C34 on either side of C46.
+fn hand_in_before_exit(
+    mut row: CharacterRecord,
+    mut r: RoomRuntime,
+    actor: &crate::entry_actor::ActorContext<'_>,
+    early: bool,
+) {
+    use crate::{
+        ordinary3_cards::{CardClaimContext, plan71, plan72},
+        ordinary3_combat::{TrustedLootRandom, combat_supported},
+        ordinary3_exit::{Ordinary3ExitContext, plan_after_card_attempt},
+        ordinary3_settlement::{CardUiContext, OrdinarySettlementContext, plan_ui, plan46},
+    };
+    let now = 1798300000;
+    let now_ticks = r.dungeon_entered_at_ticks + 120000000;
+    let deliver = |row: &mut CharacterRecord, r: &mut RoomRuntime| {
+        *row = crate::quest_complete::campaign_handin_at(&snapshot(row), row, 3146, "Dungeon")
+            .unwrap()
+            .expect("C34 in boss room");
+        r.adopt_quest_handin(3146, row).unwrap();
+        assert!(!r.accepted_quests.contains(&3146));
+        assert!(combat_supported(&snapshot(row), row, r).unwrap());
+        let mut stale = r.clone();
+        stale.dungeon_entered_at_ticks += 1;
+        assert!(!combat_supported(&snapshot(row), row, &stale).unwrap());
+        stale = r.clone();
+        stale.campaign_handin = None;
+        assert!(!combat_supported(&snapshot(row), row, &stale).unwrap());
+        let mut other = row.clone();
+        other.id += 1;
+        assert!(!combat_supported(&snapshot(&other), &other, r).unwrap());
+        assert!(
+            crate::quest_complete::campaign_handin_at(&snapshot(row), row, 3146, "Dungeon")
+                .unwrap()
+                .is_none()
+        );
+    };
+    if early {
+        deliver(&mut row, &mut r);
+    }
+    let settlement = OrdinarySettlementContext {
+        runtime: &r,
+        cards: &r.cards,
+        current_owner: true,
+        now,
+        now_ticks,
+        adventure_level: 1,
+        remaining_fatigue: 155,
+        fatigue_limit: 156,
+        boosts: Default::default(),
+        opal_active: false,
+        activities_master_enabled: false,
+        guild_present: false,
+        guild_solo: false,
+        store_ok: true,
+    };
+    if early {
+        // C42/C72 without a preceding C46, including failed save and retry.
+        crate::ordinary3_card_dispatch::assert_story_exit_cards(&snapshot(&row), &row, &settlement);
+        return;
+    }
+    let mut rng = TrustedLootRandom;
+    let cleared = plan46(&snapshot(&row), &row, &[0; 11], &settlement, &mut rng).unwrap();
+    row = cleared.character;
+    r = cleared.runtime;
+    assert!(r.settlement_published);
+    deliver(&mut row, &mut r);
+    let ui = CardUiContext {
+        phase: &r.phase,
+        settlement_published: r.settlement_published,
+        current_owner: true,
+        now_ticks,
+        remaining_fatigue: 155,
+        free_fatigue: false,
+    };
+    let scroll = plan_ui(&row, &r.cards, 69, &[], &ui, &mut rng).unwrap();
+    let layout = plan_ui(&row, &scroll.cards, 70, &[], &ui, &mut rng).unwrap();
+    let claim = CardClaimContext {
+        runtime: &r,
+        cards: &layout.cards,
+        current_owner: true,
+        now,
+        now_ticks,
+        mailbox: None,
+        persisted_mailbox: None,
+        asset_store_ok: true,
+        reserve_store_ok: true,
+        mail_store_ok: true,
+        confirm_store_ok: true,
+    };
+    let free = plan71(&snapshot(&row), &row, &[0], &claim).expect("C71");
+    assert!(free.cards.free_card_claimed);
+    let choice = CardClaimContext {
+        runtime: &free.runtime,
+        cards: &free.cards,
+        ..claim
+    };
+    let leave = plan72(
+        &snapshot(&free.character),
+        &free.character,
+        &[1, 2],
+        &choice,
+        &mut rng,
+    )
+    .expect("C72");
+    assert!(leave.town_exit_requested && !leave.attempted);
+    assert!(
+        leave
+            .grant
+            .packets
+            .iter()
+            .any(|p| p.class == 1 && p.opcode == 72 && p.body == [1, 1, 2])
+    );
+    let exit = Ordinary3ExitContext {
+        selected: true,
+        current_owner: true,
+        now,
+        now_millis: now * 1000,
+        runtime: &leave.grant.runtime,
+        actor,
+        rest_store_ok: true,
+        title_store_ok: true,
+        pending_clear: false,
+        unclaimed_free_card: false,
+    };
+    let town = plan_after_card_attempt(&snapshot(&free.character), &free.character, &[], &exit)
+        .expect("C42");
+    assert_eq!(town.runtime.phase, "Town");
+    assert!(town.runtime.campaign_handin.is_none());
+    assert!(
+        quests::ids(&town.character.state().unwrap(), "completed_quests")
+            .unwrap()
+            .contains(&3146)
+    );
 }
