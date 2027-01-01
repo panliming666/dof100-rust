@@ -39,17 +39,8 @@ pub fn compare_observed_voucher_lists(
     else {
         return UnknownObservation;
     };
-    if [
-        before_completed,
-        before_accepted,
-        after_completed,
-        after_accepted,
-    ]
-    .into_iter()
-    .any(|list| list.contains(&0))
-    {
-        return UnknownObservation;
-    }
+    // Original list readers keep numeric UInt32 zero. Preserve it only
+    // as an already observed anomalous list element, never as an objective.
 
     // The source does not repeat an already completed terminal objective.
     // Only compare the observed unchanged lists in that case.
@@ -169,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_or_malformed_observations_do_not_match() {
+    fn missing_observations_do_not_match() {
         assert_eq!(
             compare_observed_voucher_lists(None, Some(&[]), Some(&[]), Some(&[])),
             UnknownObservation
@@ -186,9 +177,46 @@ mod tests {
             compare_observed_voucher_lists(Some(&[]), Some(&[]), Some(&[]), None),
             UnknownObservation
         );
+    }
+
+    #[test]
+    fn source_numeric_zero_is_preserved_only_as_an_observed_list_value() {
+        let complete = [42, 0, 2670, 2671, 2672, 2673, 2674];
         assert_eq!(
-            compare_observed_voucher_lists(Some(&[0]), Some(&[]), Some(&[]), Some(&[])),
-            UnknownObservation
+            compare_observed_voucher_lists(
+                Some(&[42, 0, 42, 0]),
+                Some(&[0, 99, 0, 98, 2670]),
+                Some(&complete),
+                Some(&[99, 98]),
+            ),
+            MatchesSourceArithmetic { newly_completed: 5 }
+        );
+        assert_eq!(
+            compare_observed_voucher_lists(
+                Some(&[]),
+                Some(&[0, 0, 99, 2670]),
+                Some(&[2670, 2671, 2672, 2673, 2674]),
+                Some(&[0, 99]),
+            ),
+            MatchesSourceArithmetic { newly_completed: 5 }
+        );
+        assert_eq!(
+            compare_observed_voucher_lists(
+                Some(&[42, 0]),
+                Some(&[]),
+                Some(&[42, 2670, 2671, 2672, 2673, 2674]),
+                Some(&[]),
+            ),
+            Different
+        );
+        assert_eq!(
+            compare_observed_voucher_lists(
+                Some(&[0, 2674]),
+                Some(&[0]),
+                Some(&[0, 2674]),
+                Some(&[0]),
+            ),
+            TerminalObjectiveObservedListsUnchanged
         );
     }
 }

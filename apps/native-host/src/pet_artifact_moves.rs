@@ -251,6 +251,24 @@ pub fn observe_existing_ordinary_artifact_fame(
     row: &CharacterRecord,
     current_owner: Option<bool>,
 ) -> Result<Option<ExistingOrdinaryPetArtifactFame>, StoreError> {
+    observe_existing_ordinary_pet_fame_components(snapshot, row, current_owner)
+        .map(|observed| observed.map(|(artifact, _pet_basis)| artifact))
+}
+
+type ExistingOrdinaryPetFameComponents = (
+    ExistingOrdinaryPetArtifactFame,
+    Option<dof100_domain::native_pet_basis_fame::ObservedPetBasisFame>,
+);
+
+/// The same existing guarded observation, now reusing the complete fixed
+/// pet basis lookup after every original artifact check has succeeded.
+/// The public artifact result remains unchanged; no separate lookup or
+/// eligibility path is introduced.
+fn observe_existing_ordinary_pet_fame_components(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    current_owner: Option<bool>,
+) -> Result<Option<ExistingOrdinaryPetFameComponents>, StoreError> {
     if current_owner != Some(true)
         || row.id == 0
         || row.account_id.is_empty()
@@ -315,7 +333,10 @@ pub fn observe_existing_ordinary_artifact_fame(
         result.worn_count += 1;
         result.fame = result.fame.checked_add(meta.raw_fame).ok_or_else(invalid)?;
     }
-    Ok(Some(result))
+    let pet_basis = dof100_domain::native_pet_basis_fame::observe_pet_basis_fame(
+        dof100_domain::native_pet_basis_fame::ObservedEquippedPetTemplate::KnownObserved(template),
+    );
+    Ok(Some((result, pet_basis)))
 }
 struct Plan {
     row: CharacterRecord,
@@ -930,6 +951,18 @@ mod tests {
             let before = row.clone();
             let result =
                 observe_existing_ordinary_artifact_fame(&snapshot, &row, Some(true)).unwrap();
+            let combined =
+                observe_existing_ordinary_pet_fame_components(&snapshot, &row, Some(true)).unwrap();
+            assert_eq!(combined.map(|(artifact, _)| artifact), result);
+            if let Some((_, basis)) = combined {
+                assert_eq!(
+                    basis,
+                    Some(dof100_domain::native_pet_basis_fame::ObservedPetBasisFame {
+                        fame_only: 315,
+                        missing_source: false,
+                    })
+                );
+            }
             assert_eq!(row, before);
             assert_eq!(snapshot.characters, vec![before]);
             result
@@ -1084,6 +1117,22 @@ mod tests {
                     fame: expected,
                     experience_rate: 0,
                 })
+            );
+            let combined =
+                observe_existing_ordinary_pet_fame_components(&snapshot, &row, Some(true)).unwrap();
+            assert_eq!(
+                combined,
+                Some((
+                    ExistingOrdinaryPetArtifactFame {
+                        worn_count: items.len(),
+                        fame: expected,
+                        experience_rate: 0,
+                    },
+                    Some(dof100_domain::native_pet_basis_fame::ObservedPetBasisFame {
+                        fame_only: 315,
+                        missing_source: false,
+                    }),
+                ))
             );
             assert_eq!(row, physical);
             assert_eq!(snapshot.characters, vec![physical]);
