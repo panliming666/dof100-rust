@@ -174,7 +174,11 @@ pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    matches!(id, 3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270).then_some(id)
+    matches!(
+        id,
+        3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270 | 3284 | 3293
+    )
+    .then_some(id)
 }
 
 fn progress_ack(quest: u32, remaining: u32) -> [u8; 7] {
@@ -197,8 +201,10 @@ pub(crate) fn collection_progress_response(
     quest: u32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    if !matches!(quest, 3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270)
-        || !current_owner
+    if !matches!(
+        quest,
+        3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270 | 3284 | 3293
+    ) || !current_owner
         || runtime.phase != "Town"
         || snapshot.account.id != selected.account_id
         || !runtime.accepted_quests.contains(&quest)
@@ -239,13 +245,18 @@ pub(crate) fn collection_progress_response(
     {
         return Ok(collection_progress_rejected());
     }
-    // 3270 is the original ordinary Lv38 collection objective (prior
-    // 3269, 3037 x20). The observed count is the existing canonical
-    // account-fixed material projection, never a caller-supplied amount.
-    // Keep the previous scopes' readers and rejection behavior unchanged.
-    if quest == 3270 {
-        if row.level < 38
-            || !completed.contains(&3269)
+    // Exact source ordinary collection objectives, not general collection
+    // admission. The original 3270 fixed-pool scope stays equally strict;
+    // 3284/3293 read only normal physically held non-shared materials.
+    // Counts always come from the existing checked owner projection.
+    if let Some((minimum, prior)) = match quest {
+        3270 => Some((38, 3269)),
+        3284 => Some((40, 3283)),
+        3293 => Some((41, 3292)),
+        _ => None,
+    } {
+        if row.level < minimum
+            || !completed.contains(&prior)
             || !catalog.manual_acceptance_scope(quest)
             || !crate::ordinary_kept_potion::canonical_position_metadata(&state)
             // A blocked physical material archive is not an ordinary
@@ -1157,6 +1168,187 @@ mod npc_tests {
             assert_eq!(snapshot.globals, globals);
             assert_eq!(snapshot.revision, 1);
             assert_eq!(selected, selected_before);
+        }
+    }
+
+    #[test]
+    fn ordinary_3284_3293_source_collections_read_only_physical_bag_and_scope() {
+        use crate::store::AccountRecord;
+
+        // Detached source-defined current-view examples only. No actual
+        // acceptance, task progression, acquisition, or completion.
+        for (quest, level, prior, item, goal) in [
+            (3284u32, 40u8, 3283u32, 10164781u32, 30u32),
+            (3293, 41, 3292, 10164819, 1),
+        ] {
+            assert_eq!(
+                dof100_domain::native_collection_quests::definition(quest as u16)
+                    .unwrap()
+                    .requirements,
+                &[(item, goal)]
+            );
+            let runtime = RoomRuntime {
+                phase: "Town".into(),
+                accepted_quests: vec![quest],
+                ..RoomRuntime::default()
+            };
+            let mut row = character(quest);
+            row.level = level;
+            row.job = 9;
+            let now = 1_750_000_000;
+            let rejected = |result: Result<Vec<u8>, StoreError>| match result {
+                Ok(value) => value == collection_progress_rejected(),
+                Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => true,
+                Err(_) => false,
+            };
+            for (amount, locked, remaining) in [
+                (goal - 1, false, 1),
+                (goal, false, 0),
+                (goal + 1, false, 0),
+                (goal + 1, true, 1),
+            ] {
+                let bag = if amount == 0 {
+                    json!([])
+                } else {
+                    json!([[177, item, amount]])
+                };
+                row.state_json = json!({
+                    "level":level,"grow_type":0,
+                    "accepted_quests":[quest],"completed_quests":[prior],
+                    "inventory":bag,
+                    "inventory_locks": if locked {json!({"177":true})} else {json!({})}
+                })
+                .to_string();
+                let globals = json!({"AccountFixedMaterials":{
+                    (row.account_id.clone()): {"Version":1,"Revision":0,
+                        "Counts":[0,0,0,0,0,0,0,0,0,0,0,0]}
+                }});
+                let snapshot = NativeAccountSnapshot {
+                    revision: 1,
+                    globals: globals.clone(),
+                    account: AccountRecord {
+                        id: row.account_id.clone(),
+                        created: 1,
+                        password_hash: None,
+                        other: BTreeMap::new(),
+                    },
+                    characters: vec![row.clone()],
+                };
+                let selected =
+                    crate::selection_switch::source_selected_runtime(&snapshot, &row).unwrap();
+                let selected_before = selected.clone();
+                assert_eq!(
+                    collection_progress_response(&snapshot, &selected, &runtime, true, quest, now)
+                        .unwrap(),
+                    progress_ack(quest, remaining).to_vec()
+                );
+                assert!(rejected(collection_progress_response(
+                    &snapshot, &selected, &runtime, false, quest, now
+                )));
+                assert!(rejected(collection_progress_response(
+                    &snapshot, &selected, &runtime, true, 3297, now
+                )));
+                let no_current_task = RoomRuntime {
+                    phase: "Town".into(),
+                    accepted_quests: vec![],
+                    ..RoomRuntime::default()
+                };
+                assert!(rejected(collection_progress_response(
+                    &snapshot,
+                    &selected,
+                    &no_current_task,
+                    true,
+                    quest,
+                    now
+                )));
+                for (bad_level, accepted, completed) in [
+                    (level - 1, json!([quest]), json!([prior])),
+                    (level, json!([quest]), json!([])),
+                    (level, json!([]), json!([prior])),
+                    (level, json!([quest]), json!([prior, quest])),
+                ] {
+                    let mut outside = snapshot.clone();
+                    let mut physical = row.clone();
+                    physical.level = bad_level;
+                    let mut state = physical.state().unwrap();
+                    state["level"] = json!(bad_level);
+                    state["accepted_quests"] = accepted;
+                    state["completed_quests"] = completed;
+                    physical.state_json = state.to_string();
+                    outside.characters[0] = physical.clone();
+                    let observed =
+                        crate::selection_switch::source_selected_runtime(&outside, &physical)
+                            .unwrap();
+                    assert!(rejected(collection_progress_response(
+                        &outside, &observed, &runtime, true, quest, now
+                    )));
+                }
+                for invalid_bag in [
+                    json!([[177, item, "unknown"]]),
+                    json!([[177, item, 1], [177, item, 2]]),
+                    json!([[177, item, -1]]),
+                ] {
+                    let mut malformed = snapshot.clone();
+                    let mut physical = row.clone();
+                    let mut state = physical.state().unwrap();
+                    state["inventory"] = invalid_bag;
+                    physical.state_json = state.to_string();
+                    malformed.characters[0] = physical.clone();
+                    assert!(rejected(collection_progress_response(
+                        &malformed, &selected, &runtime, true, quest, now
+                    )));
+                    if let Ok(observed) =
+                        crate::selection_switch::source_selected_runtime(&malformed, &physical)
+                    {
+                        assert!(rejected(collection_progress_response(
+                            &malformed, &observed, &runtime, true, quest, now
+                        )));
+                    }
+                }
+                let mut malformed_lock = snapshot.clone();
+                let mut physical = row.clone();
+                let mut state = physical.state().unwrap();
+                state["inventory_locks"] = json!("unknown");
+                physical.state_json = state.to_string();
+                malformed_lock.characters[0] = physical.clone();
+                assert!(rejected(collection_progress_response(
+                    &malformed_lock,
+                    &selected,
+                    &runtime,
+                    true,
+                    quest,
+                    now
+                )));
+                if let Ok(observed) =
+                    crate::selection_switch::source_selected_runtime(&malformed_lock, &physical)
+                {
+                    assert!(rejected(collection_progress_response(
+                        &malformed_lock,
+                        &observed,
+                        &runtime,
+                        true,
+                        quest,
+                        now
+                    )));
+                }
+                let mut blocked = snapshot.clone();
+                blocked.globals["AccountFixedMaterialBlocks"] =
+                    json!({(row.account_id.clone()):true});
+                if let Ok(observed) =
+                    crate::selection_switch::source_selected_runtime(&blocked, &row)
+                {
+                    assert!(rejected(collection_progress_response(
+                        &blocked, &observed, &runtime, true, quest, now
+                    )));
+                }
+                assert!(rejected(collection_progress_response(
+                    &blocked, &selected, &runtime, true, quest, now
+                )));
+                assert_eq!(snapshot.characters, vec![row.clone()]);
+                assert_eq!(snapshot.globals, globals);
+                assert_eq!(snapshot.revision, 1);
+                assert_eq!(selected, selected_before);
+            }
         }
     }
 

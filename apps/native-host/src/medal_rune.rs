@@ -106,6 +106,13 @@ pub(crate) fn hex8(text: &str) -> Option<[u8; 8]> {
     }
     Some(out)
 }
+// Source display HasSockets requires sixteen hexadecimal digits.
+pub(crate) fn display_hex8(text: &str) -> Option<[u8; 8]> {
+    if !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    hex8(text)
+}
 pub fn medal_inventory(row: &CharacterRecord) -> Result<Vec<u8>, StoreError> {
     medal_inventory_state(&row.state()?)
 }
@@ -125,7 +132,7 @@ pub(crate) fn medal_inventory_state(state: &Value) -> Result<Vec<u8>, StoreError
         if flag {
             r[10] = i.upgrade.clamp(0, 255) as u8;
         }
-        if let Some(gems) = hex8(&i.gems) {
+        if let Some(gems) = display_hex8(&i.gems) {
             r[101..109].copy_from_slice(&gems);
         }
         out.extend(r);
@@ -477,6 +484,43 @@ mod ordinary_medal_gem_fame_field_tests {
                     expected(0, true)
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod medal_socket_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_medal_inventory_reader_displays_only_source_hex_digits() {
+        let item = 100380017u32;
+        let mut expected_row = [0u8; 153];
+        expected_row[..2].copy_from_slice(&2u16.to_le_bytes());
+        expected_row[2..6].copy_from_slice(&item.to_le_bytes());
+        expected_row[6..10].copy_from_slice(&999999998u32.to_le_bytes());
+        expected_row[10] = 3;
+        let valid = [0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89];
+        for (field, displayed) in [
+            ("ABCDEF0123456789", valid),
+            ("abcdef0123456789", valid),
+            ("+100000000000000", [0; 8]),
+            ("ABCDEF012345678", [0; 8]),
+            ("ABCDEF01234567890", [0; 8]),
+            ("zz00000000000000", [0; 8]),
+            ("", [0; 8]),
+        ] {
+            let state = json!({"medal_inventory": [{
+                "Slot": 2, "Item": item, "Count": 1, "Gems": field, "Upgrade": 3
+            }]});
+            let before = state.clone();
+            let mut expected = vec![38, 1, 0];
+            let mut row = expected_row;
+            row[101..109].copy_from_slice(&displayed);
+            expected.extend(row);
+            assert_eq!(medal_inventory_state(&state).unwrap(), expected);
+            assert_eq!(state, before);
         }
     }
 }
