@@ -4122,17 +4122,19 @@ fn run_ordinary_three(
         return Ok(false);
     };
     let story3150 = crate::story3150_entry::first_slice_active(&session.room_runtime);
-    let current_owner =
-        if matches!(session.room_runtime.siroco_chain_quest, 3147..=3149) || story3150 {
-            story3147_current_town_owner(session, services)?
-        } else {
-            services
-                .online
-                .lock()
-                .map_err(|_| io::Error::other("online session lock"))?
-                .get(&row.id)
-                == Some(&session.peer)
-        };
+    let current_owner = if (!session.room_runtime.campaign86
+        && matches!(session.room_runtime.siroco_chain_quest, 3147..=3149))
+        || story3150
+    {
+        story3147_current_town_owner(session, services)?
+    } else {
+        services
+            .online
+            .lock()
+            .map_err(|_| io::Error::other("online session lock"))?
+            .get(&row.id)
+            == Some(&session.peer)
+    };
     // This independent host currently exposes the original factory-default
     // activity/rate profile: date activity master off and GM rates at 100.
     let mut context = crate::ordinary3_session::OrdinaryCommandContext::source_factory_default(
@@ -4456,17 +4458,17 @@ fn run_ordinary_card_dispatch(
     // This is a separately admitted source story settlement/return, not
     // an expansion of the ordinary base card scope or other story commands.
     let story3145 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3145
+        && session.room_runtime.legacy_story(3145)
         && session.room_runtime.active_dungeon_route.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.settlement_started);
     let story3146 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3146
+        && session.room_runtime.legacy_story(3146)
         && session.room_runtime.story3146_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.story3146_settled.is_some());
     let story3147 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3147
+        && session.room_runtime.legacy_story(3147)
         && session.room_runtime.dungeon_id == 6
         && ((session.room_runtime.story3147_terminal.is_some()
             && session.room_runtime.phase == "Dungeon"
@@ -4489,19 +4491,19 @@ fn run_ordinary_card_dispatch(
                 && !session.room_runtime.settlement_published
                 && !session.room_runtime.op31_sent));
     let story3148 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3148
+        && session.room_runtime.legacy_story(3148)
         && session.room_runtime.dungeon_id == 9
         && session.room_runtime.story3148_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.story3148_settled.is_some());
     let story3149 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3149
+        && session.room_runtime.legacy_story(3149)
         && session.room_runtime.dungeon_id == 7
         && session.room_runtime.story3149_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
         && (opcode == 46 || opcode == 42 && session.room_runtime.story3149_settled.is_some());
     let story3150 = session.selected.is_some()
-        && session.room_runtime.siroco_chain_quest == 3150
+        && session.room_runtime.legacy_story(3150)
         && session.room_runtime.dungeon_id == 8
         && session.room_runtime.story3150_terminal.is_some()
         && session.room_runtime.phase == "Dungeon"
@@ -4543,6 +4545,7 @@ fn run_ordinary_card_dispatch(
         .map_err(|_| io::Error::other("shared auction cache"))?;
     let state = ordinary_card_state(session, services, auction.clone())?;
     let settlement = (opcode == 46
+        || (campaign && matches!(opcode, 42 | 72) && !session.room_runtime.settlement_published)
         || (story3150 && opcode == 42 && !session.room_runtime.settlement_published)
         || (story3147
             && opcode == 42
@@ -4589,7 +4592,7 @@ fn run_ordinary_card_dispatch(
     let clock = || ordinary_card_clock(services).unwrap_or(initial_clock);
     let publish = |publication: crate::ordinary3_card_dispatch::CardDispatchPublication| {
         adopt_ordinary(session, &publication.state.ordinary)?;
-        if opcode == 42
+        if matches!(opcode, 42 | 72)
             && publication.stage == crate::ordinary3_card_dispatch::CardDispatchStage::Exit
         {
             crate::ordinary_recovery::clear_after_ordinary_exit(
@@ -5860,6 +5863,8 @@ fn refresh_adventure_day(
 
 fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Result<()> {
     let remote_ip = stream.peer_addr()?.ip();
+    // The listener polls, but each accepted stream uses blocking, timed reads.
+    stream.set_nonblocking(false)?;
     stream.set_nodelay(true)?;
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
@@ -11866,12 +11871,12 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // real settled C42 is handled by the dedicated dispatch
                     // above. Ordinary early retreat/auto-clear exit for
                     // this route is not yet admitted by this narrow path.
-                    let active_story3147 =
-                        matches!(session.room_runtime.siroco_chain_quest, 3147..=3149)
-                            && matches!(
-                                session.room_runtime.phase.as_str(),
-                                "DungeonSelect" | "Dungeon"
-                            );
+                    let active_story3147 = (!session.room_runtime.campaign86
+                        && matches!(session.room_runtime.siroco_chain_quest, 3147..=3149))
+                        && matches!(
+                            session.room_runtime.phase.as_str(),
+                            "DungeonSelect" | "Dungeon"
+                        );
                     if active_story3147
                         && (packet.key.opcode == 42
                             || !story3147_current_town_owner(&session, services)?)
@@ -12022,7 +12027,7 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     // must not rebind this old session to a newer pool.
                     let toby_read_only = packet.key.opcode == 37
                         && session.room_runtime.dungeon_id == 3
-                        && session.room_runtime.siroco_chain_quest == 3146
+                        && session.room_runtime.legacy_story(3146)
                         && prepared.character == *row;
                     session.room_runtime = runtime;
                     if !toby_read_only {
@@ -12612,10 +12617,11 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                     .map_err(db)?;
                     if let Some(saved) = result.saved {
                         let before = session.selected.as_ref().expect("completed selected owner");
-                        let story3150_before = (result.quest == 3150).then(|| before.clone());
+                        let story3150_before =
+                            (result.quest == 3150 && before.job == 9).then(|| before.clone());
                         let adventure_before =
                             matches!(result.quest, 13050 | 13053).then(|| before.clone());
-                        let packets =
+                        let mut packets =
                             if let Some((prior, physical)) = result.shared_before.as_ref() {
                                 crate::quest_complete::packets_with_pool(
                                     physical,
@@ -12637,6 +12643,46 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                                 )
                             }
                             .map_err(db)?;
+                        if crate::quests::northmyre(result.quest)
+                            && crate::completion_projection::grow(before).map_err(db)?
+                                != crate::completion_projection::grow(&saved.character)
+                                    .map_err(db)?
+                        {
+                            let seconds = (now / 1000) as i64;
+                            let appearance =
+                                if let Some(binding) = session.endpoint.binding().map_err(db)? {
+                                    session
+                                        .endpoint
+                                        .beast_appearance(&binding, &saved.character, seconds)
+                                        .map_err(db)?
+                                } else {
+                                    (0, 0)
+                                };
+                            let (scene, detail) = crate::town_beast::actor_views(
+                                &saved.snapshot,
+                                &saved.character,
+                                appearance,
+                                seconds,
+                                (session.scene_guild, session.scene_circle),
+                                true,
+                            )
+                            .map_err(db)?;
+                            let at = packets
+                                .iter()
+                                .position(|p| p.opcode == 19)
+                                .unwrap_or(packets.len());
+                            packets.splice(
+                                at..at,
+                                std::iter::once(scene).chain(detail).map(|body| {
+                                    crate::town_entry::EntryPacket {
+                                        class: 0,
+                                        opcode: 2,
+                                        body,
+                                        compressed: false,
+                                    }
+                                }),
+                            );
+                        }
                         session.room_runtime.accepted_quests =
                             crate::quests::accepted_ids(&saved.character.state().map_err(db)?)
                                 .map_err(db)?;
@@ -12845,7 +12891,8 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         crate::quest_arrival::execute(&services.store, scope)
                     }
                     .map_err(db)?;
-                    if let Some(saved) = result {
+                    if let Some(mut saved) = result {
+                        let story_packets = std::mem::take(&mut saved.packets);
                         crate::quest_abandon::adopt_saved(
                             saved,
                             crate::quest_abandon::AbandonCache {
@@ -12868,6 +12915,16 @@ fn connection(mut stream: TcpStream, peer: u32, services: &Services) -> io::Resu
                         )
                         .map_err(db)?;
                         send(&mut writer, 1, 33, &ack)?;
+                        for item in story_packets {
+                            writer.write_packet(
+                                MessageKey {
+                                    class: item.class,
+                                    opcode: item.opcode,
+                                },
+                                &item.body,
+                                item.compressed,
+                            )?;
+                        }
                         let active = crate::quest_arrival::active(
                             session
                                 .owner_snapshot

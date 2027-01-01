@@ -66,10 +66,73 @@ fn canonical_confirmed_lv2(owner: &str, role: u16, registered: i64) -> Value {
     value
 }
 
+/// XP, fatigue and quests keep changing after the level reward. Compare
+/// the immutable registration and mail separately from these live fields.
+fn campaign_progress(row: &CharacterRecord, state: &Value) -> bool {
+    if row.slot != 0
+        || !(20..=86).contains(&row.level)
+        || state.get("job").is_some_and(|job| *job != row.job)
+    {
+        return false;
+    }
+    let Ok(Some(book)) = crate::campaign86::configured() else {
+        return false;
+    };
+    let Some(limit) = state.get("fatigue_limit").map_or(Some(156), Value::as_u64) else {
+        return false;
+    };
+    if limit > u64::from(u16::MAX) || state["fatigue"].as_u64().is_none_or(|f| f > limit) {
+        return false;
+    }
+    let Ok(catalog) = crate::quests::NativeQuestCatalog::pinned() else {
+        return false;
+    };
+    let mut seen = std::collections::BTreeSet::new();
+    let valid = ["accepted_quests", "completed_quests"].iter().all(|field| {
+        state.get(*field).is_none_or(|list| {
+            list.as_array().is_some_and(|ids| {
+                ids.iter().all(|value| {
+                    let Some(id) = value.as_u64().and_then(|n| u32::try_from(n).ok()) else {
+                        return false;
+                    };
+                    seen.insert(id)
+                        && catalog.knows_quest(id)
+                        && book
+                            .nodes
+                            .get(&id)
+                            .is_none_or(|node| node.level <= row.level)
+                })
+            })
+        })
+    });
+    if !valid {
+        return false;
+    }
+    match state["grow_type"].as_u64() {
+        Some(1) => true,
+        // Job 2 branch 1 gains stage 1 from the Northmyre hand-in. Do not
+        // mask the high nibble: another career or an unearned stage must
+        // never inherit this registration. Recheck the branch prerequisites
+        // without the completed quest itself (mutually exclusive choices).
+        Some(0x11) if row.job == 2 && row.level >= 50 => {
+            const FIRST_AWAKENING: u32 = 3378;
+            let Ok(done) = crate::quests::ids(state, "completed_quests") else {
+                return false;
+            };
+            let mut previous = done.into_iter().collect::<std::collections::BTreeSet<_>>();
+            previous.remove(&FIRST_AWAKENING)
+                && book.nodes.contains_key(&FIRST_AWAKENING)
+                && catalog.awakening(FIRST_AWAKENING) == 1
+                && catalog.requirements_state(FIRST_AWAKENING, &previous)
+        }
+        _ => false,
+    }
+}
+
 /// InitialLevel is immutable. A settled acceleration character can only
 /// resume the existing confirmed registration, never designate or earn it again.
 pub(crate) fn progressed(row: &CharacterRecord) -> bool {
-    if row.job != 2 || !matches!(row.level, 5 | 10 | 17 | 20) {
+    if row.job != 2 {
         return false;
     }
     let Ok(state) = row.state() else {
@@ -79,19 +142,26 @@ pub(crate) fn progressed(row: &CharacterRecord) -> bool {
         return false;
     };
     state["level"] == row.level
-        && state["grow_type"] == 1
         && state["tutorial_finished"] == true
         && dof100_domain::native_level_progression::level_for_experience(exp) == row.level
-        && ["accepted_quests", "completed_quests"].iter().all(|k| {
-            state
-                .get(*k)
-                .is_none_or(|q| q.as_array().is_some_and(Vec::is_empty))
-        })
+        && (state["grow_type"] == 1
+            && matches!(row.level, 5 | 10 | 17 | 20)
+            && ["accepted_quests", "completed_quests"].iter().all(|k| {
+                state
+                    .get(*k)
+                    .is_none_or(|q| q.as_array().is_some_and(Vec::is_empty))
+            })
+            || campaign_progress(row, &state))
         && state.get("blade_song").is_none()
 }
 
 pub(crate) fn welcome_role(row: &CharacterRecord) -> bool {
-    crate::growth_roster_designation::supported_designation_role(row) || progressed(row)
+    // All roster/SQL/C4 readers share this gate. Only an existing confirmed
+    // registration can use the campaign branch of progressed().
+    row.job == 2
+        && (crate::growth_roster_designation::supported_designation_role(row)
+            && row.state().is_ok_and(|s| s["grow_type"] == 1)
+            || progressed(row))
 }
 
 pub(crate) fn registration_level(row: &CharacterRecord, revision: i64) -> u8 {
@@ -117,8 +187,7 @@ fn known_owner(view: &OwnView<'_>, now: i64) -> Result<Option<i64>, StoreError> 
         return Ok(None);
     }
     let physical = view.row.state()?;
-    if physical.get("grow_type").and_then(Value::as_u64) != Some(1)
-        || physical.get("blade_song").is_some()
+    if physical.get("blade_song").is_some()
         || physical
             .get("cera")
             .is_some_and(|value| value.as_i64() != Some(0))

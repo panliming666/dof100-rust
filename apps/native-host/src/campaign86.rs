@@ -1,5 +1,7 @@
 //! Optional private PVF campaign. The index is data, never authority to grant a
 //! quest, select an arbitrary map, or replace an existing specialised handler.
+#[cfg(test)]
+mod early_tests;
 mod live;
 mod objectives;
 mod route;
@@ -189,25 +191,11 @@ impl Campaign {
         Ok(book)
     }
     pub(crate) fn auto_step(&self, parent: u32, id: u32) -> bool {
-        matches!(
-            id,
-            3609 | 3610
-                | 5149
-                | 3613
-                | 3472
-                | 3474
-                | 3817
-                | 3680
-                | 3687
-                | 3688
-                | 3689
-                | 3693
-                | 3763
-                | 3767
-        ) || self
-            .steps
-            .iter()
-            .any(|s| s.parent == parent && s.sub_quest == id)
+        crate::quest_complete::event_step(id)
+            || self
+                .steps
+                .iter()
+                .any(|s| s.parent == parent && s.sub_quest == id)
     }
     pub fn meeting(&self, id: u32) -> Option<&[(u32, u32)]> {
         let n = self.nodes.get(&id)?;

@@ -123,8 +123,7 @@ fn own_roster_row<'a>(session: &'a Session, account: &str) -> Option<&'a Charact
         return None;
     }
     let state = row.state().ok()?;
-    if state.get("grow_type").and_then(serde_json::Value::as_u64) != Some(1)
-        || state.get("blade_song").is_some()
+    if state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
         || cached
             .globals

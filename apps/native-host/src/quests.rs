@@ -90,6 +90,40 @@ pub(crate) fn accepted_ids(state: &Value) -> Result<Vec<u32>, StoreError> {
         },
     )
 }
+// The job-nine route has a separate card/receipt archive. For ordinary
+// starter roles use actual hand-ins, including both 3146 children.
+pub(crate) fn starter_history(row: &CharacterRecord, id: u32) -> Result<bool, StoreError> {
+    const ORDER: [u32; 10] = [3145, 4873, 3157, 3054, 3146, 3147, 3148, 4875, 3149, 3150];
+    let Some(book) = crate::campaign86::configured()? else {
+        return Ok(false);
+    };
+    let Some(node) = book.nodes.get(&id) else {
+        return Ok(false);
+    };
+    let state = row.state()?;
+    let done = ids(&state, "completed_quests")?;
+    let required = match id {
+        3146 => 2,
+        3151 => ORDER.len(),
+        _ => match ORDER.iter().position(|&q| q == id) {
+            Some(i) => i,
+            None => return Ok(false),
+        },
+    };
+    Ok(row.job != 9
+        && (node.level..=86).contains(&row.level)
+        && state["tutorial_finished"] == true
+        && state.get("story_clear_entry").is_none_or(Value::is_null)
+        && ["pending_story_cards", "pending_story_card_mail"]
+            .iter()
+            .all(|k| {
+                state
+                    .get(*k)
+                    .is_none_or(|v| v.is_null() || v.as_object().is_some_and(|o| o.is_empty()))
+            })
+        && ORDER[..required].iter().all(|q| done.contains(q)))
+}
+
 pub(crate) fn northmyre(id: u32) -> bool {
     matches!(id, 3357..=3424 | 6875..=6879 | 7102 | 7103 | 12462 | 12463 | 12498 | 12499)
 }

@@ -11,6 +11,13 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     }
 }
 
+impl Campaign {
+    // Job 9 retains the original verified six-visit archive and card flow.
+    pub(crate) fn handles_job(quest: u32, job: u8) -> bool {
+        quest >= 3151 || ((3145..=3150).contains(&quest) && job != 9)
+    }
+}
+
 pub(crate) fn requested(
     row: &CharacterRecord,
     r: &RoomRuntime,
@@ -27,7 +34,7 @@ pub(crate) fn requested(
         e.dungeon == dungeon
             && e.layouts
                 .iter()
-                .any(|l| l.quest >= 3151 && active.contains(&l.quest))
+                .any(|l| Campaign::handles_job(l.quest, row.job) && active.contains(&l.quest))
     }))
 }
 pub(crate) fn boss(r: &RoomRuntime) -> Result<bool, StoreError> {
@@ -45,24 +52,35 @@ pub(crate) fn boss(r: &RoomRuntime) -> Result<bool, StoreError> {
             && book.survivors(l, r)
     }))
 }
+// The source directory exports Packets.ClearExpFor, before the story
+// multiplier and account adventure bonus. Truncate each source step separately.
+fn story_clear_experience(raw: u32, adventure_level: i32, boosts: ClearBoosts) -> (u32, u32) {
+    let basis = raw.saturating_mul(3);
+    let adventure = if adventure_level >= 2 { 110 } else { 100 };
+    let amount = u64::from(basis) * adventure / 100;
+    let premium = 100 + u64::from(boosts.reward_grade) * 20 + u64::from(boosts.black_diamond) * 5;
+    let exp = amount * premium / 100 * if boosts.fruit { 3 } else { 1 };
+    (basis, exp.min(u64::from(u32::MAX)) as u32)
+}
+
 pub(crate) fn award(
     r: &RoomRuntime,
     row: &CharacterRecord,
+    adventure_level: i32,
     boosts: ClearBoosts,
 ) -> Result<ClearAward, StoreError> {
     let book = configured()?.ok_or(INVALID)?;
-    let basis = *book
+    let raw = *book
         .directory
         .entries
         .iter()
         .find(|e| e.dungeon == r.dungeon_id)
         .and_then(|e| e.clear_experience.get(usize::from(r.dungeon_difficulty)))
         .ok_or(INVALID)?;
-    let bonus = 100 + u64::from(boosts.reward_grade) * 20 + u64::from(boosts.black_diamond) * 5;
-    let exp = u64::from(basis) * bonus / 100 * if boosts.fruit { 3 } else { 1 };
+    let (basis, exp) = story_clear_experience(raw, adventure_level, boosts);
     Ok(ClearAward {
         basis,
-        experience: capped_exp(row, exp.min(u64::from(u32::MAX)) as u32)?,
+        experience: capped_exp(row, exp)?,
         used_assault: false,
         used_joann: false,
     })
@@ -152,7 +170,34 @@ impl Campaign {
                 }
             } else if op == 39 && b.len() >= 4 {
                 let uid = u32::from_le_bytes(b[..4].try_into().map_err(|_| INVALID)?);
-                if b.len() >= 70 && b[4..6] == [255; 2] && b[6..36] == [0; 30] && b[37] == 1 {
+                if r.siroco_chain_quest == 3146 && uid == 13099 {
+                    // Toby can report before C37. Preserve the native deferred
+                    // object receipt and resume it only after the ready burst.
+                    // The caller owns the session command transaction.
+                    if row.job == 9
+                        || snapshot.account.id != row.account_id
+                        || !snapshot.characters.iter().any(|c| c == row)
+                    {
+                        return Err(INVALID);
+                    }
+                    let plan = crate::ordinary3_object::plan39(
+                        snapshot,
+                        row,
+                        b,
+                        &crate::ordinary3_object::Ordinary3ObjectContext {
+                            selected: true,
+                            current_owner: true,
+                            now,
+                            siroco_chain_quest: r.siroco_chain_quest,
+                            store_ok: true,
+                            runtime: r,
+                        },
+                    )?;
+                    if plan.handled {
+                        *r = plan.runtime;
+                        return Ok((plan.character, plan.packets));
+                    }
+                } else if crate::ordinary3_object::is_object_report(b) {
                     if let Some(object_row) = self.object(r, row, uid, now)? {
                         next = self.objective(r, snapshot, &object_row, None, now, &mut packets)?;
                         if crate::tutorial_flags::inventory(&row.state()?, now)
@@ -185,5 +230,29 @@ impl Campaign {
             packets.push(packet(1, op, vec![0, 20, 0]))
         }
         Ok((next, packets))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn campaign86_story_experience_uses_source_order() {
+        let base = ClearBoosts::default();
+        let premium = ClearBoosts {
+            reward_grade: true,
+            black_diamond: true,
+            fruit: true,
+            ..base
+        };
+        assert_eq!(story_clear_experience(9011, 1, base), (27033, 27033));
+        assert_eq!(story_clear_experience(9011, 2, base), (27033, 29736));
+        assert_eq!(story_clear_experience(9011, 40, premium), (27033, 111510));
+        assert_eq!(story_clear_experience(0, 2, premium), (0, 0));
+        assert_eq!(
+            story_clear_experience(u32::MAX, 2, premium),
+            (u32::MAX, u32::MAX)
+        );
     }
 }

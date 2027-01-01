@@ -26,8 +26,8 @@ pub struct CardDispatchClock {
     pub card: CardClock,
     pub monotonic: i64,
 }
-/// Runtime predicates for the original C46 producer. Other card commands
-/// never infer or consume these values. The factory host has no active events.
+/// Runtime predicates for C46, including a story clear requested from C42/C72.
+/// The factory host has no active events.
 #[derive(Clone, Copy)]
 pub struct CardSettlementInputs {
     pub boosts: ClearBoosts,
@@ -251,6 +251,27 @@ where
     }
     result
 }
+fn pending_story_clear(r: &crate::room_loading::RoomRuntime, opcode: u16) -> bool {
+    matches!(opcode, 42 | 72)
+        && r.campaign86
+        && r.phase == "Dungeon"
+        && r.settlement_started
+        && !r.settlement_published
+}
+
+fn pending_clear_rejection(opcode: u16, body: &[u8]) -> EntryPacket {
+    let mut reason = vec![0, 20, 0];
+    if opcode == 72 {
+        reason.push(body.get(1).copied().unwrap_or(0));
+    }
+    EntryPacket {
+        class: 1,
+        opcode,
+        body: reason,
+        compressed: false,
+    }
+}
+
 fn dispatch<P, C, R>(
     store: &NativeMysqlStore,
     result: &mut CardDispatchResult,
@@ -301,6 +322,60 @@ where
         clock,
         publisher,
     )?;
+    // Story clients may leave immediately after N31 without sending C46.
+    // Use the same settlement core and keep the original exit body for C72.
+    let pending = pending_story_clear(&result.state.ordinary.runtime, ctx.opcode);
+    if pending || ctx.opcode == 46 {
+        let command = OrdinaryCommandContext {
+            opcode: 46,
+            body: if pending { &[] } else { ctx.body },
+            ..*ctx
+        };
+        let inputs = context
+            .settlement
+            .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
+        let next = ordinary3_settlement_session::execute_core_with_random(
+            store,
+            result.state.ordinary.clone(),
+            &SettlementServiceContext {
+                command: &command,
+                boosts: inputs.boosts,
+                activities_master_enabled: inputs.activities_master_enabled,
+                guild_present: inputs.guild_present,
+                guild_solo: inputs.guild_solo,
+                opal_active: inputs.opal_active,
+                remaining_fatigue: inputs.remaining_fatigue,
+                fatigue_limit: inputs.fatigue_limit,
+                free_fatigue: context.free_fatigue,
+            },
+            random,
+            || {
+                let at = clock().card;
+                SettlementClock {
+                    now: at.unix_seconds,
+                    ticks: at.ticks,
+                }
+            },
+            |event| {
+                result.state.ordinary = event.state;
+                publisher(CardDispatchPublication {
+                    stage: CardDispatchStage::Common(event.stage),
+                    state: result.state.clone(),
+                    packets: event.packets,
+                })
+            },
+        );
+        adopt_common(result, next)?;
+        if pending && !result.state.ordinary.runtime.settlement_published {
+            return publish(
+                result,
+                CardDispatchStage::Guard,
+                vec![pending_clear_rejection(ctx.opcode, ctx.body)],
+                clock,
+                publisher,
+            );
+        }
+    }
     let exit = match ctx.opcode {
         71 | 72 => cards(
             store,
@@ -323,9 +398,7 @@ where
             false
         }
         42 => {
-            // This dispatcher covers only the ordinary base route, for which
-            // Source PendingClearOnExit is false. The independent free claim
-            // (including failed reserve) precedes the real C42 teardown.
+            // Claim the free card before town teardown even without a C70.
             cards(
                 store,
                 result,
@@ -340,44 +413,7 @@ where
             )?;
             true
         }
-        46 => {
-            let inputs = context
-                .settlement
-                .ok_or_else(|| fault(CardDispatchStage::Guard, StoreError::InvalidRecord))?;
-            let next = ordinary3_settlement_session::execute_core_with_random(
-                store,
-                result.state.ordinary.clone(),
-                &SettlementServiceContext {
-                    command: ctx,
-                    boosts: inputs.boosts,
-                    activities_master_enabled: inputs.activities_master_enabled,
-                    guild_present: inputs.guild_present,
-                    guild_solo: inputs.guild_solo,
-                    opal_active: inputs.opal_active,
-                    remaining_fatigue: inputs.remaining_fatigue,
-                    fatigue_limit: inputs.fatigue_limit,
-                    free_fatigue: context.free_fatigue,
-                },
-                random,
-                || {
-                    let at = clock().card;
-                    SettlementClock {
-                        now: at.unix_seconds,
-                        ticks: at.ticks,
-                    }
-                },
-                |event| {
-                    result.state.ordinary = event.state;
-                    publisher(CardDispatchPublication {
-                        stage: CardDispatchStage::Common(event.stage),
-                        state: result.state.clone(),
-                        packets: event.packets,
-                    })
-                },
-            );
-            adopt_common(result, next)?;
-            false
-        }
+        46 => false,
         43 if ctx.fd72_stale_ground_feedback
             && crate::stale_ground_pickup::rejected(
                 &result.state.ordinary.runtime,
@@ -2585,4 +2621,128 @@ where
         clock,
         publisher,
     )
+}
+
+#[cfg(test)]
+pub(crate) fn assert_story_exit_cards(
+    snapshot: &crate::store::NativeAccountSnapshot,
+    row: &crate::store::CharacterRecord,
+    settlement: &ordinary3_settlement::OrdinarySettlementContext<'_>,
+) {
+    use crate::ordinary3_cards::{CardClaimContext, plan_exit_free, plan72};
+    use ordinary3_settlement::{OrdinarySettlementContext, plan46};
+
+    let mut random = TrustedLootRandom;
+    assert!(pending_story_clear(settlement.runtime, 42));
+    let failed = plan46(
+        snapshot,
+        row,
+        &[],
+        &OrdinarySettlementContext {
+            store_ok: false,
+            ..*settlement
+        },
+        &mut random,
+    )
+    .unwrap();
+    assert!(failed.save_failed && failed.packets.is_empty());
+    assert!(pending_story_clear(&failed.runtime, 72));
+    let saved = plan46(
+        snapshot,
+        row,
+        &[],
+        &OrdinarySettlementContext {
+            runtime: &failed.runtime,
+            cards: &failed.cards,
+            ..*settlement
+        },
+        &mut random,
+    )
+    .unwrap();
+    assert_eq!(saved.cards.round, failed.cards.round);
+    assert!(saved.runtime.settlement_published);
+    assert!(saved.packets.iter().any(|p| p.opcode == 35));
+    assert!(!pending_story_clear(&saved.runtime, 42));
+    let mut committed = snapshot.clone();
+    committed.characters[0] = saved.character.clone();
+    committed.globals = saved.globals;
+    let again = plan46(
+        &committed,
+        &saved.character,
+        &[],
+        &OrdinarySettlementContext {
+            runtime: &saved.runtime,
+            cards: &saved.cards,
+            ..*settlement
+        },
+        &mut random,
+    )
+    .unwrap();
+    assert!(again.packets.is_empty() && again.candidate.is_none());
+
+    let claim = CardClaimContext {
+        runtime: &saved.runtime,
+        cards: &saved.cards,
+        current_owner: true,
+        now: settlement.now,
+        now_ticks: settlement.now_ticks,
+        mailbox: None,
+        persisted_mailbox: None,
+        asset_store_ok: true,
+        reserve_store_ok: true,
+        mail_store_ok: true,
+        confirm_store_ok: true,
+    };
+    assert!(!saved.cards.card_layout_ready);
+    let choice = plan72(&committed, &saved.character, &[1, 0], &claim, &mut random).unwrap();
+    assert!(!choice.town_exit_requested && !choice.attempted);
+    let free = plan_exit_free(&committed, &saved.character, &claim, &mut random).unwrap();
+    assert!(free.claim_succeeded && free.grant.cards.free_card_claimed);
+    committed.characters[0] = free.grant.character.clone();
+    let replay = CardClaimContext {
+        runtime: &free.grant.runtime,
+        cards: &free.grant.cards,
+        ..claim
+    };
+    let repeat = plan_exit_free(&committed, &free.grant.character, &replay, &mut random).unwrap();
+    assert!(!repeat.attempted && repeat.grant.asset_candidate.is_none());
+    let choice = plan72(
+        &committed,
+        &free.grant.character,
+        &[1, 0],
+        &replay,
+        &mut random,
+    )
+    .unwrap();
+    assert!(choice.town_exit_requested && !choice.attempted);
+}
+
+#[cfg(test)]
+mod campaign86_exit_tests {
+    use super::*;
+
+    #[test]
+    fn exits_only_settle_after_terminal_before_first_publication() {
+        let mut r = crate::room_loading::RoomRuntime {
+            campaign86: true,
+            phase: "Dungeon".into(),
+            ..Default::default()
+        };
+        for opcode in [42, 72] {
+            assert!(!pending_story_clear(&r, opcode));
+            r.settlement_started = true;
+            assert!(pending_story_clear(&r, opcode));
+            assert!(!pending_story_clear(&r, 71));
+            r.settlement_published = true;
+            assert!(!pending_story_clear(&r, opcode));
+            r.settlement_published = false;
+            r.campaign86 = false;
+            assert!(!pending_story_clear(&r, opcode));
+            r.campaign86 = true;
+            r.settlement_started = false;
+        }
+        assert_eq!(pending_clear_rejection(42, &[]).body, [0, 20, 0]);
+        assert_eq!(pending_clear_rejection(72, &[1, 2]).body, [0, 20, 0, 2]);
+        assert_eq!(pending_clear_rejection(72, &[]).body, [0, 20, 0, 0]);
+    }
 }

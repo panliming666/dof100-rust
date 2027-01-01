@@ -1,6 +1,6 @@
 //! Original direct C33 arrival for a limited set of already-open ordinary story objectives.
-//! Also records plain ordinary town NPC meetings; no quest completion, reward,
-//! movement retry, or scenario admission is added.
+//! Town meetings record readiness and can commit an earned campaign child
+//! together with its item changes. Parent retries never create NPC readiness.
 use crate::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, accepted_ids, ids},
@@ -185,9 +185,17 @@ fn npc_target(body: &[u8]) -> Option<u32> {
     npc_locations(id).map(|_| id)
 }
 
+fn parent_request(body: &[u8]) -> Option<u32> {
+    let [33, 0, low, high, 0, 0] = body else {
+        return None;
+    };
+    let parent = u32::from(u16::from_le_bytes([*low, *high]));
+    crate::quest_complete::event_parent(parent).then_some(parent)
+}
+
 /// Preserve other C33 requests and the source outer malformed-length silence.
 pub(crate) fn request(body: &[u8]) -> bool {
-    target(body).is_some() || npc_target(body).is_some()
+    target(body).is_some() || npc_target(body).is_some() || parent_request(body).is_some()
 }
 
 /// The original ordinary material and direct hunt objective requests are
@@ -381,7 +389,8 @@ fn plan_npc_current(
     // requires actual completed 3148, not a detached accepted ID.
     if id == 4875
         && (!catalog.requirements_state(id, &done.iter().copied().collect())
-            || !crate::story3148_archive::meeting_current(snapshot, row, false)?)
+            || !(crate::quests::starter_history(row, id)?
+                || crate::story3148_archive::meeting_current(snapshot, row, false)?))
     {
         return Ok(None);
     }
@@ -436,6 +445,61 @@ fn plan_npc_current(
     Ok(Some(Some(next)))
 }
 
+fn story_updates(
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    next: &CharacterRecord,
+    now: i64,
+) -> Result<Vec<crate::town_entry::EntryPacket>, StoreError> {
+    if before.state()?["completed_quests"] == next.state()?["completed_quests"] {
+        return Ok(Vec::new());
+    }
+    let mut changes = crate::quest_complete::quest_item_changes(before, next, now)?;
+    changes.extend(
+        crate::quest_accept::snapshot_packets(snapshot, next, now)?
+            .into_iter()
+            .filter(|p| matches!(p.opcode, 342 | 21)),
+    );
+    Ok(changes)
+}
+
+pub(crate) fn plan_story_arrival(
+    snapshot: &NativeAccountSnapshot,
+    before: &CharacterRecord,
+    runtime: &RoomRuntime,
+    body: &[u8],
+    now: i64,
+) -> Result<Option<CharacterRecord>, StoreError> {
+    if let Some(parent) = parent_request(body) {
+        if !runtime.accepted_quests.contains(&parent) {
+            return Ok(None);
+        }
+        return crate::quest_complete::resume_story_event(
+            snapshot,
+            before,
+            parent,
+            &runtime.phase,
+            now,
+        );
+    }
+    let Some(next) = plan_npc_current(before, runtime, body, Some(snapshot))? else {
+        return Ok(None);
+    };
+    let candidate = if let Some(next) = next {
+        crate::selection_switch::commit_projection(snapshot, before, &next, now)?
+    } else {
+        before.clone()
+    };
+    if let Some(id) = npc_target(body)
+        && let Some(parent) = NativeQuestCatalog::pinned()?.parent_id(id)
+        && let Some(child) =
+            crate::quest_complete::advance_story_step(snapshot, &candidate, parent, now)?
+    {
+        return Ok(Some(child));
+    }
+    Ok(Some(candidate))
+}
+
 fn execute_npc(
     store: &NativeMysqlStore,
     scope: &Scope<'_>,
@@ -459,34 +523,28 @@ fn execute_npc(
             .iter()
             .find(|r| r.id == row.id && r.account_id == account)
             .ok_or(StoreError::RevisionConflict)?;
-        use crate::selection_switch::{commit_projection, source_selected_physical};
+        use crate::selection_switch::source_selected_physical;
         if source_selected_physical(&snapshot, &authority.row)? != *before
             || (row != before && source_selected_physical(&snapshot, row)? != *before)
         {
             return Err(StoreError::RevisionConflict);
         }
-        match plan_npc_current(before, scope.runtime, scope.body, Some(&snapshot))? {
-            None => Ok(None),
-            Some(None) => Ok(Some(PreparedSessionCommand {
+        let Some(candidate) =
+            plan_story_arrival(&snapshot, before, scope.runtime, scope.body, scope.now)?
+        else {
+            return Ok(None);
+        };
+        if candidate == *before {
+            return Ok(Some(PreparedSessionCommand {
                 snapshot: snapshot.clone(),
                 character: before.clone(),
                 packets: Vec::new(),
-            })),
-            Some(Some(next)) => {
-                let mut candidate = commit_projection(&snapshot, before, &next, scope.now)?;
-                if let Some(id) = npc_target(scope.body)
-                    && let Some(parent) = NativeQuestCatalog::pinned()?.parent_id(id)
-                    && let Some(child) = crate::quest_complete::advance_story_step(
-                        &snapshot, &candidate, parent, scope.now,
-                    )?
-                {
-                    candidate = child
-                }
-                store
-                    .save_native_character_no_cera_delta_stage(&snapshot, &candidate)
-                    .map(Some)
-            }
+            }));
         }
+        let changes = story_updates(&snapshot, before, &candidate, scope.now)?;
+        let mut saved = store.save_native_character_no_cera_delta_stage(&snapshot, &candidate)?;
+        saved.packets = changes;
+        Ok(Some(saved))
     })();
     match attempt {
         Err(StoreError::RevisionConflict | StoreError::Unavailable) => Ok(None),
@@ -588,7 +646,7 @@ pub(crate) fn execute(
     store: &NativeMysqlStore,
     scope: Scope<'_>,
 ) -> Result<Option<PreparedSessionCommand>, StoreError> {
-    if let Some(id) = npc_target(scope.body) {
+    if let Some(id) = npc_target(scope.body).or_else(|| parent_request(scope.body)) {
         if id == crate::mia_faction_prereq::QUEST {
             return Ok(None);
         }
@@ -700,9 +758,11 @@ pub(crate) fn execute(
         } else {
             candidate
         };
-        store
-            .save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true)
-            .map(Some)
+        let changes = story_updates(&snapshot, before, &candidate, scope.now)?;
+        let mut saved =
+            store.save_native_world_stage(&snapshot, &candidate, &snapshot.globals, true)?;
+        saved.packets = changes;
+        Ok(Some(saved))
     })();
     match attempt {
         Err(StoreError::RevisionConflict | StoreError::Unavailable) => Ok(None),
@@ -719,12 +779,17 @@ pub(crate) fn ack(
     let quest = target(body)
         .map(|t| t.id)
         .or_else(|| npc_target(body))
+        .or_else(|| parent_request(body))
         .expect("scoped ordinary quest dialogue or arrival");
     let mut remaining = 0;
     // Preserve the existing direct arrival and plain meeting acknowledgments.
     // Material meetings report the source remaining count from authoritative
     // inventory (locked/expired instances do not count). They do not consume.
-    if matches!(quest, 3173 | 3193 | 3269 | 3345)
+    if ids(&row.state()?, "completed_quests")?.contains(&quest) {
+        return Ok(progress_ack(quest, 0));
+    }
+    if parent_request(body).is_some()
+        || matches!(quest, 3173 | 3193 | 3269 | 3345)
         || crate::campaign86::configured()?
             .and_then(|b| b.nodes.get(&quest))
             .is_some_and(|n| n.kind == "[seek n meet npc]")

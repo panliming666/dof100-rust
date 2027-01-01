@@ -409,7 +409,6 @@ pub(crate) fn growth_welcome_packet_account(
         || row.slot != 0
         || !crate::growth_welcome_first::welcome_role(row)
         || row.job != 2
-        || state.get("grow_type").and_then(Value::as_u64) != Some(1)
         || state.get("blade_song").is_some()
         || state.get("cera").is_some_and(|v| v.as_i64() != Some(0))
     {
@@ -1059,6 +1058,171 @@ fn guild_packets(
     out.push(packet(1606, vec![0; 12]));
     out.push(packet(1, channel1_body(99, 14, now)?));
     Ok(out)
+}
+
+#[cfg(test)]
+mod campaign_reselection_tests {
+    use super::*;
+
+    #[test]
+    fn campaign_reselect_ordinary_roster_builds_each_town_burst() {
+        use dof100_domain::{
+            native_fresh_role::plan_native_fresh_role,
+            native_level_progression::experience_for_level,
+        };
+        use serde_json::json;
+        let now = 1_800_000_000;
+        let mailbox = TownMailbox {
+            before: 0,
+            after: 0,
+            created: false,
+            festival: None,
+            grave: None,
+        };
+        let mut snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({"AccountCera":{"fixture":0},"AccountFixedMaterials":{"fixture":{
+                "Version":1,"Revision":0,"Counts":[0,0,0,0,0,0,0,0,0,0,0,0]
+            }}}),
+            account: crate::store::AccountRecord {
+                id: "fixture".into(),
+                created: now - 240,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![],
+        };
+        for (slot, job) in [(0, 2), (1, 9)] {
+            let plan = plan_native_fresh_role(job, 1, now - 120).unwrap();
+            let skills: Vec<_> = plan
+                .career()
+                .skills()
+                .iter()
+                .map(|s| json!([s.id, s.rank, s.slot]))
+                .collect();
+            let equipment: Vec<_> = plan
+                .starter_equipment()
+                .rows()
+                .iter()
+                .map(|r| json!([r.metadata.slot.internal_slot(), r.metadata.template]))
+                .collect();
+            let mut state = json!({
+                "job":job, "grow_type":plan.career().branch(), "level":1,
+                "exp":0, "gold":5000, "cera":0, "fatigue":128,
+                "fatigue_day":crate::store::fatigue_day(plan.fatigue_day().ordinal()),
+                "tutorial_finished":true, "accepted_quests":[3152],
+                "completed_quests":[3145,4873,3157,3054,3146,3147,3148,4875,3149,3150,3151],
+                "npc_quest_ready":{}, "wisdom_map_ready":{},
+                "skills":skills,"sp_spent":0,"equipment":equipment,
+                "inventory":[[9,10401,1]],"avatar_inventory":[],"created":now-120,
+                "dungeon_reward_receipts":{"pickup:70:1":true, "card:70":true, "paid-card:70":true}
+            });
+            // The generic campaign writes ordinary card/pickup receipts.
+            // Only the specialised job 9 route writes story_clear_entry.
+            for visit in [10, 20, 30, 40, 50, 60] {
+                state["dungeon_reward_receipts"][format!("card:{visit}")] = json!(true);
+            }
+            if job == 9 && crate::campaign86::configured().unwrap().is_some() {
+                state["story_clear_entry"] = json!(60);
+            }
+            snapshot.characters.push(CharacterRecord {
+                id: slot + 1,
+                account_id: "fixture".into(),
+                slot,
+                favorite_slot: 0,
+                name: format!("role{job}"),
+                level: 1,
+                job,
+                state_json: state.to_string(),
+                other: Default::default(),
+            });
+        }
+        for level in [20, 50, 70, 86] {
+            for row in &mut snapshot.characters {
+                *row = crate::premium_reconcile::grant_growth_experience(
+                    row,
+                    experience_for_level(level).unwrap(),
+                    level,
+                )
+                .unwrap();
+            }
+            let catalog = AradCatalog::pinned().unwrap();
+            let mut arad = crate::arad_roster::synchronize_owned(
+                &AradAccountState::default(),
+                &snapshot.characters,
+                catalog,
+                now,
+            )
+            .unwrap();
+            arad.campaign =
+                crate::arad_progress::advance_campaign(&arad.campaign, catalog, now, false)
+                    .unwrap();
+            let mut account = crate::adventure_account::note_login(None, now).unwrap();
+            account["AradState"] = json!(arad.write_native().unwrap());
+            snapshot.globals["AdventureAccounts"] = json!({"fixture":account});
+            for row in &snapshot.characters {
+                let before = row.clone();
+                if row.job == 2 {
+                    let mut wrong_route = row.clone();
+                    let mut state = row.state().unwrap();
+                    state["story_clear_entry"] = json!(60);
+                    wrong_route.state_json = state.to_string();
+                    assert!(validate_ordinary_entry_character(&wrong_route).is_err());
+                }
+                let session = crate::selection_session::SelectionSessionState {
+                    snapshot: snapshot.clone(),
+                    selected: None,
+                    runtime: Default::default(),
+                    adventure: None,
+                    auction: None,
+                    guild_circles: json!({}),
+                    scene_guild: 0,
+                    scene_circle: 0,
+                    arad_refresh_at: 0,
+                    entry_quest_sync_pending: false,
+                };
+                let context = crate::selection_session::SelectionContext {
+                    target: row.id,
+                    legacy_room: true,
+                    black_diamond: false,
+                    account_options_due: true,
+                    channel_reconnect: false,
+                    room_type: 128,
+                    all_characters: &snapshot.characters,
+                    guild_runtime: &GuildRuntime::default(),
+                };
+                crate::selection_session::validate_admission(&session, row, &context, now)
+                    .unwrap_or_else(|e| panic!("admit job {} level {level}: {e}", row.job));
+                let guild = NativeGuildEntry::prepare(
+                    &snapshot.globals,
+                    row,
+                    &snapshot.characters,
+                    now,
+                    &GuildRuntime::default(),
+                )
+                .unwrap();
+                let packets = source_entry_packets_with_switch_guild(
+                    &snapshot, row, now, true, true, &mailbox, guild,
+                )
+                .unwrap_or_else(|e| panic!("job {} level {level}: {e}", row.job));
+                assert_eq!((packets[0].class, packets[0].opcode), (1, 4));
+                for opcode in [23, 24, 19, 561, 342] {
+                    assert!(packets.iter().any(|p| p.class == 0 && p.opcode == opcode));
+                }
+                assert!(
+                    packets
+                        .iter()
+                        .any(|p| p.opcode == 1370 && p.body == u32::from(level).to_le_bytes())
+                );
+                assert!(
+                    packets
+                        .iter()
+                        .any(|p| p.opcode == 124 && p.body == u32::from(row.id).to_le_bytes())
+                );
+                assert!(*row == before);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

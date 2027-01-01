@@ -1140,7 +1140,7 @@ pub(super) fn retreat_plan_matches(
 /// disconnect remains independent. No combat or rewards.
 pub(super) fn first_slice_active(runtime: &RoomRuntime) -> bool {
     runtime.dungeon_id == 8
-        && runtime.siroco_chain_quest == 3150
+        && runtime.legacy_story(3150)
         && matches!(runtime.phase.as_str(), "DungeonSelect" | "Dungeon")
 }
 

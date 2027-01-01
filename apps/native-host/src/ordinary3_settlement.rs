@@ -690,7 +690,12 @@ fn plan46_inner(
     }
     out.runtime.settlement_published = true;
     let award = if out.runtime.campaign86 {
-        crate::campaign86::award(&out.runtime, selected, context.boosts)?
+        crate::campaign86::award(
+            &out.runtime,
+            selected,
+            context.adventure_level,
+            context.boosts,
+        )?
     } else {
         clear_experience_for_dungeon(
             out.runtime.dungeon_id,
@@ -749,6 +754,9 @@ fn plan46_inner(
     out.candidate = Some(candidate.clone());
     out.candidate_globals = Some(globals.clone());
     if out.requires_save && !context.store_ok {
+        if out.runtime.campaign86 {
+            out.runtime.settlement_published = false;
+        }
         out.save_failed = true;
         return Ok(out.synchronized());
     }

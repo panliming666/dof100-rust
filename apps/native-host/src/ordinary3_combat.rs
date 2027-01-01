@@ -1453,7 +1453,22 @@ pub fn combat_supported(
     runtime: &RoomRuntime,
 ) -> Result<bool, StoreError> {
     if runtime.campaign86 {
-        return Ok(crate::campaign86::boss(runtime)?
+        let Some(persisted) = snapshot
+            .characters
+            .iter()
+            .find(|c| c.id == row.id && c.account_id == row.account_id)
+        else {
+            return Ok(false);
+        };
+        return Ok(snapshot.account.id == row.account_id
+            && runtime.dungeon_entered_at_ticks > 0
+            && runtime.pending_room.is_none()
+            && crate::campaign86::boss(runtime)?
+            && (row == persisted
+                || crate::selection_switch::source_selected_runtime(snapshot, persisted)?
+                    == *row)
+            && crate::quests::accepted_ids(&persisted.state()?)?
+                .contains(&runtime.siroco_chain_quest)
             && runtime
                 .accepted_quests
                 .contains(&runtime.siroco_chain_quest)

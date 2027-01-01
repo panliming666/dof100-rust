@@ -501,7 +501,7 @@ pub fn plan(
             .ok_or_else(invalid)?
             .select(row, runtime.town, runtime.area, dungeon, body[4])?
             .filter(|(l, _)| {
-                l.quest >= 3151
+                crate::campaign86::Campaign::handles_job(l.quest, row.job)
                     && runtime.accepted_quests.contains(&l.quest)
                     && context.actor.guild_id == 0
                     && context.actor.guild_group == 0
@@ -514,16 +514,35 @@ pub fn plan(
     } else {
         None
     };
+    if let Some((layout, _)) = campaign
+        && layout.quest <= 3150
+    {
+        let state = row.state()?;
+        let accepted = crate::quests::accepted_ids(&state)?;
+        let done = crate::quests::ids(&state, "completed_quests")?
+            .into_iter()
+            .collect();
+        let next =
+            crate::quests::NativeQuestCatalog::pinned()?.next_accept_step(layout.quest, &done);
+        if !crate::quests::starter_history(row, layout.quest)?
+            || next.is_some_and(|step| {
+                !accepted.contains(&step) || !runtime.accepted_quests.contains(&step)
+            })
+        {
+            packets.push(packet(1, 16, vec![0, 20, 0]));
+            return Ok(finish(row.clone(), runtime, packets, false));
+        }
+    }
     if !story && let Some(reason) = admission_feedback(dungeon, row, &runtime, body[4])? {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
-    let story3147 = crate::story3147_entry::requested(row, &runtime, dungeon)?;
-    let story3148 = crate::story3148_entry::requested(row, &runtime, dungeon)?;
-    let story3149 = crate::story3149_entry::requested(row, &runtime, dungeon)?;
-    let story3150 = crate::story3150_entry::requested(row, &runtime, dungeon)?;
-    let story3151 = crate::story3151_entry::requested(row, &runtime, dungeon)?;
+    let story3147 = !story && crate::story3147_entry::requested(row, &runtime, dungeon)?;
+    let story3148 = !story && crate::story3148_entry::requested(row, &runtime, dungeon)?;
+    let story3149 = !story && crate::story3149_entry::requested(row, &runtime, dungeon)?;
+    let story3150 = !story && crate::story3150_entry::requested(row, &runtime, dungeon)?;
+    let story3151 = !story && crate::story3151_entry::requested(row, &runtime, dungeon)?;
     let supported = if story {
         campaign.is_some()
     } else if story3151 {
@@ -599,6 +618,14 @@ pub fn plan(
         if crate::ordinary_catalog::district(dungeon).is_some() {
             feedback(&mut packets, "入场 · 当前任务路线尚未支持。")?;
         }
+        return Ok(finish(row.clone(), runtime, packets, false));
+    }
+    if story && !crate::pet_growth_ordinary::can_settle_story(snapshot, row)? {
+        packets.push(packet(1, 16, vec![0, 20, 0]));
+        feedback(
+            &mut packets,
+            "当前宠物或宠物装备暂不支持剧情结算，请先卸下宠物再进入。疲劳值未扣除。",
+        )?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
     let data = catalog()?;
@@ -746,7 +773,7 @@ pub fn plan(
     runtime.story3149_settled = None;
     runtime.story3149_pickup_ledger = None;
     runtime.story3151_entry = None;
-    if story3151 {
+    if story || story3151 {
         // A newly committed visit may never reuse obsolete 3150 live tokens.
         runtime.story3150_event = None;
         runtime.story3150_terminal = None;
@@ -856,6 +883,11 @@ fn ordinary_bodies(
     route: Option<&Ordinary3Layout>,
     data: &Catalog,
 ) -> Result<(Vec<u8>, Vec<u8>), StoreError> {
+    // Indexed campaigns always use Campaign::info/packet above, never the
+    // historical job-9 room publishers sharing the same quest numbers.
+    if runtime.campaign86 {
+        return Err(invalid());
+    }
     let entry = entry(dungeon)?;
     let story3147 = runtime.siroco_chain_quest == 3147;
     let story3148 = runtime.siroco_chain_quest == 3148;

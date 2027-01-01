@@ -157,6 +157,9 @@ fn handle_connection<R: AccountRepository>(
     service: &AuthService<R>,
     clock: &dyn HostClock,
 ) -> io::Result<()> {
+    // Windows accepts may inherit nonblocking mode. A split header/body
+    // must wait for the remaining bytes under the existing timeout.
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(5)))?;
     let (method, path, body) = read_request(stream)?;

@@ -1,4 +1,4 @@
-//! Original paid ordinary dungeon-3 pet growth, only in the natural hosted
+//! Paid ordinary dungeon-3 and campaign pet growth, only in the natural hosted
 //! settlement stage. No EXP command, donor, artifact bonus or form evolution.
 use crate::{
     room_loading::RoomRuntime,
@@ -239,7 +239,28 @@ struct PetChange {
     new: Growth,
     automatic_evolution: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PetVisit {
+    campaign: bool,
+    dungeon: u32,
+    quest: u32,
+    map: u32,
+    entered: i64,
+}
+impl PetVisit {
+    fn from_runtime(r: &RoomRuntime) -> Self {
+        Self {
+            campaign: r.campaign86,
+            dungeon: r.dungeon_id,
+            quest: r.siroco_chain_quest,
+            map: r.map_id,
+            entered: r.dungeon_entered_at_ticks,
+        }
+    }
+}
+
 pub(crate) struct Pending {
+    visit: PetVisit,
     owner: String,
     role: u16,
     serial: u32,
@@ -248,6 +269,7 @@ pub(crate) struct Pending {
 /// Only core46 may consume a pending, which was built from the selected role
 /// and real entry ledger, with the original non-pet guards already accepted.
 pub(crate) struct Resolved {
+    visit: PetVisit,
     owner: String,
     role: u16,
     serial: u32,
@@ -256,7 +278,7 @@ impl Resolved {
     pub(crate) fn matches(&self, row: &CharacterRecord, r: &RoomRuntime) -> bool {
         row.account_id == self.owner
             && row.id == self.role
-            && r.dungeon_id == 3
+            && self.visit == PetVisit::from_runtime(r)
             && r.entry_pet_serial == self.serial
             && r.pet_fatigue_paid == 1
             && r.material_run_paid
@@ -486,6 +508,30 @@ fn plan_current_owned_change(
     }
     plan_change(row, serial, worn)
 }
+/// Reject an unsupported pet setup before C16 debits fatigue. Re-run the
+/// ownership and growth checks on the committed row at the real clear.
+pub(crate) fn can_settle_story(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+) -> Result<bool, StoreError> {
+    let serial = crate::ordinary3_entry::pet_serial(row)?;
+    if serial == 0 {
+        return Ok(true);
+    }
+    let physical = snapshot
+        .characters
+        .iter()
+        .find(|v| v.id == row.id && v.account_id == row.account_id)
+        .ok_or_else(invalid)?;
+    if crate::selection_switch::source_selected_physical(snapshot, row)? != *physical {
+        return Err(invalid());
+    }
+    match plan_current_owned_change(snapshot, row, physical, serial) {
+        Ok(_) => Ok(true),
+        Err(StoreError::InvalidRecord) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
 pub(crate) fn prepare(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -494,19 +540,28 @@ pub(crate) fn prepare(
     if r.entry_pet_serial == 0 {
         return Ok(None);
     }
-    if r.dungeon_id != 3
-        || r.phase != "Dungeon"
+    if r.phase != "Dungeon"
         || !r.settlement_started
         || r.settlement_published
         || r.player_dead
-        || r.active_dungeon_route.is_some()
-        || r.siroco_chain_quest != 0
         || !r.material_run_paid
         || r.pet_fatigue_paid != 1
+        || snapshot.account.id != row.account_id
+    {
+        return Err(invalid());
+    }
+    if r.campaign86 {
+        // This verifies the server-selected quest, terminal room, N31,
+        // persisted owner and current character before any pet mutation.
+        if !crate::ordinary3_combat::combat_supported(snapshot, row, r)? {
+            return Err(invalid());
+        }
+    } else if r.dungeon_id != 3
+        || r.active_dungeon_route.is_some()
+        || r.siroco_chain_quest != 0
         || !crate::campaign86::boss(r)?
         || !r.accepted_quests.is_empty()
         || !crate::quests::accepted_ids(&row.state()?)?.is_empty()
-        || snapshot.account.id != row.account_id
     {
         return Err(invalid());
     }
@@ -520,6 +575,7 @@ pub(crate) fn prepare(
     }
     let changed = plan_current_owned_change(snapshot, row, physical, r.entry_pet_serial)?;
     Ok(Some(Pending {
+        visit: PetVisit::from_runtime(r),
         owner: row.account_id.clone(),
         role: row.id,
         serial: r.entry_pet_serial,
@@ -580,6 +636,7 @@ pub(crate) fn apply(
         return Err(invalid());
     }
     let token = Resolved {
+        visit: pending.visit,
         owner: pending.owner,
         role: pending.role,
         serial: pending.serial,
@@ -1423,5 +1480,98 @@ mod tests {
             }
             assert!(plan_change(&row, 102, 0).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod campaign86_pet_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires private AradForge story86 index"]
+    fn equipped_pet_is_bound_to_paid_terminal_and_visit() {
+        let book = crate::campaign86::configured().unwrap().unwrap();
+        let layout = book.layout(3151).unwrap();
+        let terminal = layout
+            .rooms
+            .iter()
+            .position(|c| c.id == layout.boss || c.id == layout.target)
+            .unwrap();
+        let map = layout.rooms[terminal].id;
+        let mut r = RoomRuntime {
+            campaign86: true,
+            phase: "Dungeon".into(),
+            dungeon_id: layout.dungeon,
+            map_id: map,
+            room: terminal as i32,
+            dungeon_entered_at_ticks: 638000000000000000,
+            siroco_chain_quest: layout.quest,
+            accepted_quests: vec![layout.quest],
+            material_run_paid: true,
+            entry_pet_serial: 101,
+            pet_fatigue_paid: 1,
+            settlement_started: true,
+            op31_sent: true,
+            ..Default::default()
+        };
+        r.killed_by_map
+            .insert(map, book.rooms[&map].enemies.clone());
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 15,
+            job: 2,
+            state_json: json!({
+                "accepted_quests":[3151], "completed_quests":[3150],
+                "pet_inventory": [{
+                    "Slot": 1000, "Item": 63008, "Serial": 101, "Name": "",
+                    "Level": 1, "Exp": 0, "Satiety": 100,
+                    "EnchantCard": 0, "EnchantStage": 0
+                }]
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        let snapshot = NativeAccountSnapshot {
+            revision: 1,
+            globals: json!({}),
+            account: crate::store::AccountRecord {
+                id: row.account_id.clone(),
+                created: 1,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row.clone()],
+        };
+        assert!(can_settle_story(&snapshot, &row).unwrap());
+        let mut unsupported = row.clone();
+        let mut state = row.state().unwrap();
+        state["pet_inventory"][0]["Item"] = json!(63036);
+        unsupported.state_json = state.to_string();
+        let mut other = snapshot.clone();
+        other.characters[0] = unsupported.clone();
+        assert!(!can_settle_story(&other, &unsupported).unwrap());
+        let pending = prepare(&snapshot, &row, &r).unwrap().unwrap();
+        assert_eq!(pending.changed.unwrap().new.exp, 1);
+        let token = Resolved {
+            owner: pending.owner,
+            role: pending.role,
+            serial: pending.serial,
+            visit: pending.visit,
+        };
+        assert!(token.matches(&row, &r));
+        r.dungeon_entered_at_ticks += 1;
+        assert!(!token.matches(&row, &r));
+        r.pet_fatigue_paid = 0;
+        assert!(prepare(&snapshot, &row, &r).is_err());
+        r.pet_fatigue_paid = 1;
+        r.op31_sent = false;
+        assert!(prepare(&snapshot, &row, &r).is_err());
+        r.op31_sent = true;
+        r.accepted_quests.clear();
+        assert!(prepare(&snapshot, &row, &r).is_err());
     }
 }

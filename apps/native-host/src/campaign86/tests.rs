@@ -577,6 +577,7 @@ fn native_entry_to_terminal_and_handin() {
         guild_solo: false,
         store_ok: true,
     };
+    crate::ordinary3_card_dispatch::assert_story_exit_cards(&snapshot(&row), &row, &settlement);
     let cleared = plan46(
         &snapshot(&row),
         &row,
@@ -649,4 +650,250 @@ fn native_entry_to_terminal_and_handin() {
             .unwrap()
             .contains(&3151)
     );
+}
+
+fn accept(row: &CharacterRecord, id: u32) -> Option<CharacterRecord> {
+    let state = row.state().unwrap();
+    let active = quests::accepted_ids(&state).unwrap();
+    let done = quests::ids(&state, "completed_quests")
+        .unwrap()
+        .into_iter()
+        .collect();
+    let env = quests::QuestEnvironment {
+        visible_events: &BTreeSet::new(),
+        sanctuary_week: -1,
+    };
+    let next = crate::quest_accept::plan_acceptance(row, id, &active, &done, &env).unwrap()?;
+    let mut state = state;
+    state["accepted_quests"] = json!(next);
+    let mut out = row.clone();
+    out.state_json = state.to_string();
+    Some(out)
+}
+
+#[test]
+#[ignore = "requires private AradForge story86 index"]
+fn story_parent_retry_and_continuous_handin() {
+    const NOW: i64 = 1798300000;
+    let _book = configured().unwrap().unwrap();
+    let arrive = |row: &CharacterRecord, id: u32, town, area, phase: &str| {
+        let runtime = RoomRuntime {
+            town,
+            area,
+            phase: phase.into(),
+            accepted_quests: quests::accepted_ids(&row.state().unwrap()).unwrap(),
+            ..Default::default()
+        };
+        let body = [33, 0, id as u8, (id >> 8) as u8, 0, 0];
+        assert!(crate::quest_arrival::request(&body), "C33 {id}");
+        crate::quest_arrival::plan_story_arrival(&snapshot(row), row, &runtime, &body, NOW).unwrap()
+    };
+    let finish = |r: &CharacterRecord, id| {
+        crate::quest_complete::campaign_handin(&snapshot(r), r, id).unwrap()
+    };
+    let row = fixture(
+        35,
+        json!({"job":2,"level":35,"grow_type":1,"tutorial_finished":true,"accepted_quests":[],"completed_quests":[3248],"inventory":[]}),
+    );
+    assert!(accept(&row, 3250).is_none());
+    let first = accept(&row, 3249).expect("C31 parent");
+    assert_eq!(
+        quests::accepted_ids(&first.state().unwrap()).unwrap(),
+        [3249, 3609]
+    );
+    assert!(arrive(&first, 3249, 42, 2, "Town").is_none());
+    assert!(arrive(&first, 3609, 41, 1, "Town").is_none());
+    let first_met = arrive(&first, 3609, 42, 2, "Town").expect("first meeting");
+    assert_eq!(
+        quests::accepted_ids(&first_met.state().unwrap()).unwrap(),
+        [3249, 3610]
+    );
+    let waiting = arrive(&first_met, 3610, 42, 2, "Town").expect("second meeting");
+    assert!(arrive(&waiting, 3249, 42, 2, "Town").is_none());
+    assert!(finish(&waiting, 3249).is_none());
+    // Return the material from quest 3226 to the character's inventory.
+    // Neither the meeting flags nor any completion flags are fixture writes.
+    let mut state = waiting.state().unwrap();
+    state["inventory"] = json!([[177, 10164786, 1]]);
+    let mut stocked = waiting;
+    stocked.state_json = state.to_string();
+    assert!(arrive(&stocked, 3249, 42, 2, "Dungeon").is_none());
+    let resumed = arrive(&stocked, 3249, 42, 2, "Town").expect("C33 earned child");
+    assert!(
+        resumed.state().unwrap()["inventory"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(arrive(&resumed, 3249, 42, 2, "Town").is_none());
+    let changes = crate::quest_complete::quest_item_changes(&stocked, &resumed, NOW).unwrap();
+    assert_eq!(changes.len(), 2, "item removal and gold reward");
+    assert!(changes.iter().all(|p| p.class == 0 && p.opcode == 14));
+    assert!(resumed.state().unwrap()["gold"].as_i64() > stocked.state().unwrap()["gold"].as_i64());
+    let saved = finish(&resumed, 3249).expect("C34 parent");
+    let direct = finish(&stocked, 3249).expect("C34 child and parent");
+    assert_eq!(saved.state().unwrap(), direct.state().unwrap());
+    // Unrelated fixed materials may be projected for progress only. They
+    // must neither prevent payment nor become physical bag rows.
+    let mut funded = snapshot(&stocked);
+    funded.globals["AccountFixedMaterials"][&stocked.account_id]["Counts"][0] = json!(7);
+    let with_pool = crate::quest_complete::campaign_handin(&funded, &stocked, 3249)
+        .unwrap()
+        .expect("C34 with nonempty account materials");
+    assert_eq!(saved.state().unwrap(), with_pool.state().unwrap());
+    assert!(finish(&saved, 3249).is_none());
+    let next = accept(&saved, 3250).expect("C31 successor");
+    let ready = arrive(&next, 3250, 41, 1, "Town").expect("successor meeting");
+    let end = finish(&ready, 3250).expect("C34 successor");
+    let done = quests::ids(&end.state().unwrap(), "completed_quests").unwrap();
+    for id in [3609, 3610, 3249, 3250] {
+        assert_eq!(done.iter().filter(|&&q| q == id).count(), 1, "{id}");
+    }
+}
+
+#[test]
+#[ignore = "requires private AradForge story86 index"]
+fn northmyre_branch_awakens_before_successor() {
+    let book = configured().unwrap().unwrap();
+    let row = fixture(
+        50,
+        json!({"job":2,"level":50,"grow_type":1,"tutorial_finished":true,"accepted_quests":[],"completed_quests":[3356],"inventory":[]}),
+    );
+    assert!(accept(&row, 3357).is_none());
+    assert!(accept(&row, 3427).is_none());
+    let mut active = accept(&row, 3378).expect("gunner branch");
+    let l = book.layout(3378).unwrap();
+    let mut room = runtime(l);
+    room.map_id = l.target;
+    room.room = l.rooms.iter().position(|c| c.id == l.target).unwrap() as i32;
+    for uid in book.rooms[&room.map_id].enemies.clone() {
+        active = book.record(&mut room, &active, Some(uid)).unwrap().unwrap();
+    }
+    if !room.settlement_started {
+        active = book.record(&mut room, &active, None).unwrap().unwrap();
+    }
+    assert!(boss(&room).unwrap());
+    let saved = crate::quest_complete::campaign_handin(&snapshot(&active), &active, 3378)
+        .unwrap()
+        .expect("C34 awakening");
+    assert_eq!(crate::completion_projection::grow(&saved).unwrap(), 0x11);
+    let packets =
+        crate::quest_complete::packets(&active, &snapshot(&saved), &saved, 3378, 123, 1798300000)
+            .unwrap();
+    let ack = packets
+        .iter()
+        .find(|p| p.class == 1 && p.opcode == 34)
+        .unwrap();
+    assert_eq!(&ack.body[4..8], &123u32.to_le_bytes());
+    assert_eq!(&ack.body[8..11], &[0, 2, 1]);
+    assert!(packets.iter().any(|p| p.opcode == 19));
+    assert!(accept(&saved, 3378).is_none_or(|r| {
+        !quests::accepted_ids(&r.state().unwrap())
+            .unwrap()
+            .contains(&3378)
+    }));
+    assert!(accept(&saved, 3427).is_some());
+}
+
+#[test]
+#[ignore = "requires private AradForge story86 index"]
+fn starter_gunner_3145_to_3151_continuous_handins() {
+    const NOW: i64 = 1798300000;
+    let book = configured().unwrap().unwrap();
+    let mut row = fixture(
+        1,
+        json!({
+            "tutorial_finished":true, "job":2, "level":1,"grow_type":1,
+            "accepted_quests":[],"completed_quests":[],"inventory":[],"equipment":[],
+            "gold":0,"created":1700000000,"fatigue":156,
+            "skills":dof100_domain::native_initial_career::initial_career(2,1).unwrap().skills().iter().map(|s|json!([s.id,s.rank,s.slot])).collect::<Vec<_>>()
+        }),
+    );
+    assert!(accept(&row, 4873).is_none());
+    let mut expected: Vec<u32> = vec![];
+    for id in [3145, 4873, 3146, 3147, 3148, 4875, 3149, 3150, 3151] {
+        row = accept(&row, id).unwrap_or_else(|| panic!("C31 {id} level {}", row.level));
+        let finish = |r: &CharacterRecord| {
+            crate::quest_complete::campaign_handin(&snapshot(r), r, id).unwrap()
+        };
+        assert!(finish(&row).is_none(), "premature C34 {id}");
+        let accepted = quests::accepted_ids(&row.state().unwrap()).unwrap();
+        if matches!(id, 4873 | 4875) {
+            let town = RoomRuntime {
+                phase: "Town".into(),
+                town: 38,
+                area: 0,
+                accepted_quests: accepted,
+                ..Default::default()
+            };
+            let body = [33, 0, id as u8, (id >> 8) as u8, 0, 0];
+            row =
+                crate::quest_arrival::plan_story_arrival(&snapshot(&row), &row, &town, &body, NOW)
+                    .unwrap()
+                    .unwrap_or_else(|| panic!("C33 {id}"));
+        } else {
+            // Objective fixture: use the first-room object and actual
+            // terminal enemies, without writing ready or completion flags.
+            let layout = book.layout(id).unwrap();
+            let mut room = runtime(layout);
+            room.accepted_quests = accepted;
+            if id == 3146 {
+                assert_eq!(room.accepted_quests, [3146, 3157]);
+                room.active_dungeon_route = Some(serde_json::to_value(layout).unwrap());
+                let mut object = [0u8; 70];
+                object[..4].copy_from_slice(&13099u32.to_le_bytes());
+                object[4..6].fill(255);
+                object[37] = 1;
+                let result = crate::ordinary3_object::plan39(
+                    &snapshot(&row),
+                    &row,
+                    &object,
+                    &crate::ordinary3_object::Ordinary3ObjectContext {
+                        runtime: &room,
+                        now: NOW,
+                        selected: true,
+                        current_owner: true,
+                        store_ok: true,
+                        siroco_chain_quest: id,
+                    },
+                )
+                .unwrap();
+                assert_eq!(result.runtime.accepted_quests, [3146, 3054]);
+                row = result.character;
+                room = result.runtime;
+                assert!(finish(&row).is_none());
+                assert!(
+                    crate::quest_complete::advance_story_step(&snapshot(&row), &row, id, NOW)
+                        .unwrap()
+                        .is_none()
+                );
+                expected.push(3157);
+            }
+            room.map_id = if id == 3146 { 76136 } else { layout.target };
+            room.room = layout
+                .rooms
+                .iter()
+                .position(|c| c.id == room.map_id)
+                .unwrap() as i32;
+            for uid in book.rooms[&room.map_id].enemies.clone() {
+                row = book.record(&mut room, &row, Some(uid)).unwrap().unwrap();
+            }
+            assert!(boss(&room).unwrap(), "terminal {id}");
+            if id == 3146 {
+                row = crate::quest_complete::advance_story_step(&snapshot(&row), &row, id, NOW)
+                    .unwrap()
+                    .expect("3054 earned after Toby");
+                expected.push(3054);
+            }
+        }
+        row = finish(&row).unwrap_or_else(|| panic!("C34 {id} level {}", row.level));
+        expected.push(id);
+        assert_eq!(
+            quests::ids(&row.state().unwrap(), "completed_quests").unwrap(),
+            expected
+        );
+        assert!(finish(&row).is_none(), "duplicate C34 {id}");
+    }
+    assert!(row.level >= 15);
+    assert!(accept(&row, 3152).is_some());
 }
