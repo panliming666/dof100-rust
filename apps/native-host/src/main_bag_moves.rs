@@ -25,7 +25,9 @@ fn ordinary_recovery_move(item: i64) -> bool {
 // Existing ordinary standalone cargo tools are positional stacks only;
 // their use/eligibility remains in the independent C44 handler.
 fn ordinary_custody_stack(item: i64) -> bool {
-    ordinary_recovery_move(item) || matches!(item, 110 | 68)
+    ordinary_recovery_move(item)
+        || matches!(item, 110 | 68)
+        || (item == 51 && crate::starter86::enabled())
 }
 fn plain_range(item: i64) -> Option<i32> {
     match item {
@@ -54,7 +56,7 @@ pub(crate) const DURABLE_CHARM_IDS: [i64; 13] = [
     400360023, 400360024, 400360025, 400360026, 400360027,
 ];
 pub(crate) fn durable_charm(item: i64) -> bool {
-    DURABLE_CHARM_IDS.contains(&item)
+    DURABLE_CHARM_IDS.contains(&item) || (item == 498100002 && crate::starter86::enabled())
 }
 fn bag_instance(item: i64) -> bool {
     ordinary_gear(item)
@@ -239,7 +241,7 @@ fn supported(item: i64) -> bool {
 }
 fn stack_cap(item: i64) -> i64 {
     match item {
-        PROTOTYPE => 1,
+        PROTOTYPE | 51 => 1,
         // Verified source wedding materials: a finite stack limit, non-plain
         // binding; count-zero drag retains a swap rather than merging.
         10002610 | 10002617 => 1000,
@@ -1191,6 +1193,75 @@ mod remy_move_tests {
             count,
             target,
             second,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private staged 86 index"]
+    fn starter86_owl_charm_quickbar_relog() {
+        if !crate::starter86::enabled() {
+            return;
+        }
+        let now = 1798300000;
+        for (item, start, max) in [(51u32, 65u16, 0u16), (498100002, 16, 100)] {
+            assert_eq!(crate::repair_catalog::max_durability(item).unwrap(), max);
+            for target in 3u16..=8 {
+                let mut s = fixture(json!([
+                    [start, item, 1],
+                    [17, 498100001, 1],
+                    [69, 498000109, 1]
+                ]));
+                let row = &mut s.characters[0];
+                row.level = 3;
+                let mut state = row.state().unwrap();
+                state["equipment"] = json!([]);
+                state["adventure_item_expiry"] = json!({"69":[498000109,1798390000]});
+                if max > 0 {
+                    state["durability"] = json!({(start.to_string()):37});
+                }
+                row.state_json = state.to_string();
+                let go = |r: &CharacterRecord, req| plan(&s, r, req, "Town", now).unwrap();
+                let Plan::Changed {
+                    character: held, ..
+                } = go(&s.characters[0], request(start, item, target, u32::MAX, 1))
+                else {
+                    panic!("cannot move {item} to {target}")
+                };
+                let quick = crate::inventory::quickbar_updates(&s, &held, now).unwrap();
+                assert_eq!(quick.len(), 1);
+                assert_eq!(&quick[0][3..5], &target.to_le_bytes());
+                assert_eq!(&quick[0][5..9], &item.to_le_bytes());
+                assert_eq!(&quick[0][14..16], &max.to_le_bytes());
+                if max > 0 {
+                    assert_eq!(held.state().unwrap()["durability"][target.to_string()], 37);
+                }
+                assert!(!matches!(
+                    go(&held, request(target, item, 121, 0, 0)),
+                    Plan::Changed { .. }
+                ));
+                let mut after = s.clone();
+                after.characters[0] = held;
+                let Plan::Changed {
+                    character: restored,
+                    ..
+                } = plan(
+                    &after,
+                    &after.characters[0],
+                    request(target, item, start, 0, 0),
+                    "Town",
+                    now,
+                )
+                .unwrap()
+                else {
+                    panic!()
+                };
+                let mut actual = crate::tutorial_flags::inventory(&restored.state().unwrap(), now);
+                let mut expected = crate::tutorial_flags::inventory(&state, now);
+                actual.sort_unstable();
+                expected.sort_unstable();
+                assert_eq!(actual, expected);
+                assert_eq!(restored.state().unwrap()["durability"], state["durability"]);
+            }
         }
     }
 

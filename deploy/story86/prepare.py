@@ -14,9 +14,10 @@ import subprocess
 BASE = "D174AEB07627D7F8A012E4E32D57169586E4624A754C87E033E899B7B9CB164C"
 RADIO = "E3E50D5E769FC4363C5317002B6CA9535B139543A12A0A186EF7B14114C9FA04"
 J_PVF = "9ED0EC04E15ACAC395CCC868A1AFFFA7EEB4663849DE44B3D586B33DCB39C2E1"
+K_PVF = "C6DCA0B2B10E2CA803654BD198CE451FE68C3E667FDE4B5AB951E2DE40C6E427"
 
 
-def prepare(root, name, bind, port, anton=False, j_profile=False):
+def prepare(root, name, bind, port, anton=False, j_profile=False, k_profile=False):
     if os.geteuid() != 0:
         raise SystemExit("Run as root on the new Linux host to set file owners for UID 10001")
     if not (1024 <= port <= 65535) or port in {3306, 7001, 10019, 20181, *range(20000, 20019)}:
@@ -47,8 +48,8 @@ def prepare(root, name, bind, port, anton=False, j_profile=False):
     for item in indexes:
         if item.is_symlink() or not item.is_file():
             raise SystemExit(f"Missing regular index file: {item}")
-    anton = anton or j_profile
-    pvf = J_PVF if j_profile else RADIO if anton else BASE
+    anton = anton or j_profile or k_profile
+    pvf = K_PVF if k_profile else J_PVF if j_profile else RADIO if anton else BASE
     os.umask(0o077)
     private = Path("private")
     private.mkdir(mode=0o700)
@@ -87,6 +88,8 @@ if __name__ == "__main__":
     parser.add_argument("--bind", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--anton", action="store_true", help="Use radio I client, single-stage awakenings and Anton")
-    parser.add_argument("--j", action="store_true", help="Use radio J (includes Anton, first-room Hell and Operation Hope)")
+    profiles = parser.add_mutually_exclusive_group()
+    profiles.add_argument("--j", action="store_true", help="Use radio J (includes Anton, first-room Hell and Operation Hope)")
+    profiles.add_argument("--k", action="store_true", help="Use starter K (J campaign with native rentals, jars and raid shops)")
     args = parser.parse_args()
-    prepare(Path(__file__).resolve().parent, args.host, args.bind, args.port, args.anton, args.j)
+    prepare(Path(__file__).resolve().parent, args.host, args.bind, args.port, args.anton, args.j, args.k)

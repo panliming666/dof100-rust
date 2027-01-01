@@ -10,6 +10,7 @@ import subprocess
 from build_story86 import decode, field, lookup, native
 
 J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
+K_SHA = "c6dca0b2b10e2ca803654bd198ce451fe68c3e667fde4b5ab951e2de40c6e427"
 I_SHA = "e3e50d5e769fc4363c5317002b6ca9535b139543a12a0a186ef7b14114c9fa04"
 POOLS_SHA = "bbd0a20f4ee7f51df73c3e108908bead67ac69279d72c2f2b06393e06662b3df"
 JOBS = ("swordman", "fighter", "gunner", "mage", "priest", "at gunner", "thief",
@@ -56,7 +57,7 @@ def main():
         parser.add_argument("--" + flag, type=Path, required=True)
     args = parser.parse_args()
     pools = args.pools.read_bytes()
-    if (hashlib.sha256(args.pvf.read_bytes()).hexdigest() not in (I_SHA, J_SHA)
+    if (hashlib.sha256(args.pvf.read_bytes()).hexdigest() not in (I_SHA, J_SHA, K_SHA)
             or hashlib.sha256(pools).hexdigest() != POOLS_SHA):
         raise ValueError("Expected I or J PVF and pinned legacy-epic-pools.json")
     source = json.loads(pools)["sources"]["95"]["equipmentById"]

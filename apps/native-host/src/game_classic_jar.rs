@@ -2,7 +2,36 @@
 //! adopts only the successful current role; sibling roster tokens stay old.
 use super::*;
 use crate::classic_jar::session::{self as classic, Callbacks, Context, Stage, State};
-use std::cell::RefCell;
+use crate::{activity_control::ActivitySnapshot, journey_schedule::JourneySchedule};
+use std::{cell::RefCell, path::Path};
+
+/// N108 must advertise the same jar that C1956 accepts. Keep a configured
+/// file live (including an absent or invalid file), and respect overrides.
+pub(super) fn startup_schedule(
+    k_profile: bool,
+    file: Option<&Path>,
+    configured: Option<JourneySchedule>,
+) -> Option<JourneySchedule> {
+    configured.or_else(|| {
+        (k_profile && file.is_none()).then(|| JourneySchedule {
+            classic_enabled: true,
+            ..JourneySchedule::default()
+        })
+    })
+}
+
+/// Only the jar command gets this local default. The normal initial snapshot
+/// also contains other dormant switches that must not become active.
+fn jar_defaults(k_profile: bool, visible: bool) -> ActivitySnapshot {
+    let mut snapshot = ActivitySnapshot::initial();
+    if k_profile && visible {
+        snapshot.master_enabled = true;
+        for event in &mut snapshot.events {
+            event.enabled = event.id == crate::classic_jar::EVENT;
+        }
+    }
+    snapshot
+}
 
 pub(super) fn apply(
     writer: &mut SharedWriter,
@@ -71,7 +100,10 @@ pub(super) fn apply(
                         *io_error.borrow_mut() = Some(e);
                         StoreError::Unavailable
                     }),
-                None => Ok(crate::activity_control::ActivitySnapshot::initial()),
+                None => Ok(jar_defaults(
+                    crate::campaign86::k_profile(),
+                    services.journey_schedule.current().classic_enabled,
+                )),
             },
             mark_reply: || {
                 crate::classic_jar::transport::available(socket).map_err(|e| {
@@ -182,4 +214,90 @@ pub(super) fn remind(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{jar_defaults, startup_schedule};
+    use crate::{
+        classic_jar::{self, EVENT, JAR},
+        journey_schedule::JourneySchedule,
+        ordinary3_combat::{DrawKind, LootRandom},
+        store::{CharacterRecord, StoreError},
+    };
+    use flate2::read::ZlibDecoder;
+    use std::{io::Read, path::Path};
+
+    #[test]
+    fn starter86_k_jar_visibility_and_command_match_without_global_activation() {
+        assert!(startup_schedule(false, None, None).is_none());
+        assert!(startup_schedule(true, Some(Path::new("activities.json")), None).is_none());
+        let closed = JourneySchedule::default();
+        assert_eq!(
+            startup_schedule(true, None, Some(closed.clone())),
+            Some(closed)
+        );
+        for (k, visible) in [(true, false), (false, false), (false, true)] {
+            assert!(!jar_defaults(k, visible).enabled(EVENT));
+        }
+        let schedule = startup_schedule(true, None, None).unwrap();
+        let body = crate::live_activity_schedule::visibility_body(&schedule).unwrap();
+        let mut raw = Vec::new();
+        ZlibDecoder::new(body.as_slice())
+            .read_to_end(&mut raw)
+            .unwrap();
+        let events: Vec<_> = raw[2..raw.len() - 1]
+            .chunks_exact(15)
+            .map(|row| u16::from_le_bytes([row[0], row[1]]))
+            .collect();
+        assert_eq!(events, [414, 462, 482, 2449, EVENT]);
+        let snapshot = jar_defaults(true, schedule.classic_enabled);
+        assert!(snapshot.enabled(EVENT));
+        assert!(snapshot.events.iter().all(|e| !e.enabled || e.id == EVENT));
+        assert!(!crate::activity_control::ActivitySnapshot::initial().enabled(EVENT));
+    }
+
+    #[test]
+    fn starter86_k_jar_sixty_consumables_single_and_ten() {
+        struct First;
+        impl LootRandom for First {
+            fn draw(&mut self, _: DrawKind, _: i64, _: i64) -> Result<i64, StoreError> {
+                Ok(0)
+            }
+        }
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "jar".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "jar".into(),
+            level: 1,
+            job: 0,
+            state_json: serde_json::json!({"inventory":[[65,JAR,60]]}).to_string(),
+            other: Default::default(),
+        };
+        let mut body = [0u8; 20];
+        body[14..16].copy_from_slice(&65u16.to_le_bytes());
+        body[16..20].copy_from_slice(&(JAR as u32).to_le_bytes());
+        for (mode, count) in [(0, 1), (1, 10)] {
+            body[13] = mode;
+            let request = classic_jar::read(&body).unwrap();
+            assert_eq!(request.count(), count);
+            let paid = classic_jar::debit(&row, request, 1).unwrap().unwrap();
+            let draws = classic_jar::roll_with_random(count, &mut First).unwrap();
+            let rewards = classic_jar::distribute(&paid, &draws, 1).unwrap();
+            assert_eq!(rewards.bag_rewards, count * 2);
+            let state = rewards.character.state().unwrap();
+            let bag = crate::period_inventory::effective_inventory(&state, 1);
+            assert!(bag.contains(&(65, JAR, 60 - count as i64)));
+            assert!(bag.iter().all(|i| matches!(i.1, JAR | 490711018 | 44)));
+            assert_eq!(classic_jar::reply(mode, &draws).unwrap().len(), 176);
+        }
+        body[14..16].copy_from_slice(&121u16.to_le_bytes());
+        assert!(
+            classic_jar::debit(&row, classic_jar::read(&body).unwrap(), 1)
+                .unwrap()
+                .is_none()
+        );
+    }
 }

@@ -200,6 +200,69 @@ impl StarterCatalog {
         }
         Some(plan)
     }
+    /// GiftCatalog.ReadSelection. The category and the complete product list
+    /// must agree. This also applies the per-piece PVF job restrictions,
+    /// including classes which share an avatar model.
+    pub(crate) fn appearance_choice(
+        &self,
+        id: u32,
+        expires_at: Option<i64>,
+        job: u8,
+        now: i64,
+        category: [u8; 2],
+        ids: &[u32],
+    ) -> Option<OpenPlan> {
+        let node = self.nodes.get(&id)?;
+        let mut pools = node.pools.iter().filter(|p| p.category == Some(category));
+        let pool = pools.next()?;
+        if pools.next().is_some() || node.kind != "[booster selection]" {
+            return None;
+        }
+        let choice = match (id, pool.mode.as_str(), ids) {
+            (498000102, "choose_one", [pet]) if pool.items.len() == 2 => {
+                Choice::One(category, pool.items.iter().position(|i| i.id == *pet)?)
+            }
+            (498000101, "category_bundle", _) if ids.len() == 8 => Choice::Category(category),
+            _ => return None,
+        };
+        let source = Grant {
+            id,
+            count: 1,
+            binding: node.attach_type,
+            expires_at,
+            upgrade: 0,
+            separate: 0,
+            extra: vec![],
+            flag: 0,
+        };
+        let mut plan = self.open(&source, job, choice, now, &mut |_| 0)?;
+        if plan.material.is_some() || plan.grants.len() != ids.len() {
+            return None;
+        }
+        // Match one-to-one while preserving the order sent by the client.
+        for (index, selected) in ids.iter().enumerate() {
+            let offset = plan.grants[index..]
+                .iter()
+                .position(|g| g.id == *selected)?;
+            plan.grants.swap(index, index + offset);
+            let grant = &plan.grants[index];
+            let kind = &self.nodes.get(selected)?.kind;
+            if ids[..index].contains(selected)
+                || grant.count != 1
+                || grant.expires_at.is_some()
+                || grant.upgrade != 0
+                || grant.separate != 0
+                || if id == 498000101 {
+                    !kind.ends_with(" avatar]") || grant.extra != [3, 0]
+                } else {
+                    kind != "[creature]" || !grant.extra.is_empty()
+                }
+            {
+                return None;
+            }
+        }
+        Some(plan)
+    }
     pub(crate) fn open_fixed(
         &self,
         id: u32,

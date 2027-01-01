@@ -9,8 +9,8 @@ use std::{collections::BTreeSet, sync::OnceLock};
 
 const FIRST: i64 = 490017043;
 mod receipt;
-pub(crate) use receipt::preview_inventory;
 pub use receipt::received_candidate;
+pub(crate) use receipt::{preview_inventory, summer_pet};
 mod service;
 pub use service::{Context, Outcome, execute, publish, recognizes};
 pub(crate) use service::{commit_received, rejected};

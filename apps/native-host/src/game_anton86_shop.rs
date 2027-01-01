@@ -8,13 +8,16 @@ use dof100_domain::anton86::TICKET;
 use serde_json::json;
 
 const SHOP: u32 = 257;
+const K_RAID_SHOP: u32 = 274;
 const HIRAM: u32 = 330;
 const STONE: u32 = 3341;
 const PRICE: i64 = 1000;
 const STONES_PER_TICKET: i64 = 50;
 
 pub(super) fn routed(body: &[u8]) -> bool {
-    body.get(8..12) == Some(SHOP.to_le_bytes().as_slice())
+    (body.get(8..12) == Some(SHOP.to_le_bytes().as_slice())
+        || crate::campaign86::k_profile()
+            && body.get(8..12) == Some(K_RAID_SHOP.to_le_bytes().as_slice()))
         && matches!(
             u32::from_le_bytes(body[..4].try_into().unwrap()),
             STONE | TICKET
@@ -22,7 +25,13 @@ pub(super) fn routed(body: &[u8]) -> bool {
 }
 
 fn parse(body: &[u8]) -> Option<(u32, i64)> {
-    if body.len() != 17 || !routed(body) || body[12..16] != HIRAM.to_le_bytes() || body[16] != 0 {
+    if body.len() != 17 || !routed(body) || body[16] != 0 {
+        return None;
+    }
+    // The native raid window is not attached to an NPC. Keep the lobby,
+    // level, quest, team and payment checks shared with the NPC path.
+    let window = body[8..12] == K_RAID_SHOP.to_le_bytes();
+    if body[12..16] != HIRAM.to_le_bytes() && !(window && body[12..16] == [0; 4]) {
         return None;
     }
     let item = u32::from_le_bytes(body[..4].try_into().ok()?);
@@ -175,6 +184,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn starter86_raid_shop_alias_keeps_npc_and_price_scope() {
+        let mut req = [STONE, 1, K_RAID_SHOP, 0]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .chain([0])
+            .collect::<Vec<_>>();
+        assert_eq!(
+            parse(&req),
+            crate::campaign86::k_profile().then_some((STONE, 1))
+        );
+        req[12] = 5;
+        assert_eq!(parse(&req), None);
+        req[12] = 0;
+        req[8..12].copy_from_slice(&SHOP.to_le_bytes());
+        assert_eq!(parse(&req), None);
+    }
     #[test]
     fn offer_and_ticket_require_the_expected_shop_and_unlocked_materials() {
         let mut b = [TICKET, 1, SHOP, HIRAM]

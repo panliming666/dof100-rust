@@ -66,11 +66,25 @@ impl NativeRoomLoadingCatalog {
     }
 }
 
+/// A successful C34 may retire this visit's quest before C46 or the card exit.
+/// Never reconstruct a visit from a character's historical completion list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CampaignHandin {
+    account: String,
+    character: u16,
+    quest: u32,
+    dungeon: u32,
+    map: u32,
+    entered: i64,
+}
+
 #[derive(Clone, Default, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "PascalCase")]
 pub struct RoomRuntime {
     #[serde(skip)]
     pub campaign86: bool,
+    #[serde(skip)]
+    pub campaign_handin: Option<CampaignHandin>,
     #[serde(skip)]
     pub tournament_choices: Option<[u8; 2]>,
     /// Only assigned on a paid, single-player C16 from the live 86 stage.
@@ -189,6 +203,53 @@ pub struct RoomRuntime {
 }
 
 impl RoomRuntime {
+    pub(crate) fn adopt_quest_handin(
+        &mut self,
+        quest: u32,
+        saved: &CharacterRecord,
+    ) -> Result<(), StoreError> {
+        let state = saved.state()?;
+        let accepted = crate::quests::accepted_ids(&state)?;
+        if self.campaign86
+            && self.phase == "Dungeon"
+            && self.siroco_chain_quest == quest
+            && self.dungeon_entered_at_ticks > 0
+            && self.pending_room.is_none()
+            && self.accepted_quests.contains(&quest)
+            && !accepted.contains(&quest)
+            && crate::quests::ids(&state, "completed_quests")?.contains(&quest)
+            && crate::campaign86::boss(self)?
+        {
+            self.campaign_handin = Some(CampaignHandin {
+                account: saved.account_id.clone(),
+                character: saved.id,
+                quest,
+                dungeon: self.dungeon_id,
+                map: self.map_id,
+                entered: self.dungeon_entered_at_ticks,
+            });
+        }
+        self.accepted_quests = accepted;
+        Ok(())
+    }
+
+    pub(crate) fn handed_in_this_clear(&self, row: &CharacterRecord) -> Result<bool, StoreError> {
+        let Some(proof) = &self.campaign_handin else {
+            return Ok(false);
+        };
+        Ok(self.campaign86
+            && self.phase == "Dungeon"
+            && self.pending_room.is_none()
+            && proof.account == row.account_id
+            && proof.character == row.id
+            && proof.quest == self.siroco_chain_quest
+            && proof.dungeon == self.dungeon_id
+            && proof.map == self.map_id
+            && proof.entered == self.dungeon_entered_at_ticks
+            && !self.accepted_quests.contains(&proof.quest)
+            && crate::quests::ids(&row.state()?, "completed_quests")?.contains(&proof.quest))
+    }
+
     // PVF routes reuse the early quest numbers, but never carry the
     // specialized career's visit proofs, combat ledger or settlement tokens.
     pub(crate) fn legacy_story(&self, quest: u32) -> bool {

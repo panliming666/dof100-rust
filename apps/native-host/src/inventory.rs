@@ -255,7 +255,8 @@ pub fn quickbar_updates(
             // check. Preserve this serializer's original Result on any
             // catalog lookup failure (the strict main bag already checks
             // its source catalog in both actual entry packet callers).
-            if matches!(item, 10401 | 400080184 | 400080187)
+            if (matches!(item, 10401 | 400080184 | 400080187)
+                || (item == 498100002 && crate::starter86::enabled()))
                 && count == 1
                 && let Ok(maximum) = max_durability(template)
             {
