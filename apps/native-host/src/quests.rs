@@ -320,7 +320,23 @@ impl NativeQuestCatalog {
         })
     }
     pub fn effective_completed(&self, row: &CharacterRecord) -> Result<Vec<u32>, StoreError> {
-        let mut result = ids(&row.state()?, "completed_quests")?;
+        let state = row.state()?;
+        let mut result = ids(&state, "completed_quests")?;
+        // Older starter tickets persisted only the two unlock quests. Leave an
+        // already accepted optional hand-in alone so its progress is preserved.
+        if crate::starter86::enabled() {
+            let slots = crate::growth_equip_ticket::slot_stat(&state);
+            for (bit, first, last, follow) in [(1, 674, 649, 676), (2, 675, 650, 677)] {
+                if slots & bit != 0
+                    && result.contains(&first)
+                    && result.contains(&last)
+                    && !result.contains(&follow)
+                    && !accepted_ids(&state)?.contains(&follow)
+                {
+                    result.push(follow);
+                }
+            }
+        }
         for (parent, flag) in [(6211, 6218), (6308, 6315), (6352, 6380)] {
             if result.contains(&parent) && !result.contains(&flag) {
                 result.push(flag);

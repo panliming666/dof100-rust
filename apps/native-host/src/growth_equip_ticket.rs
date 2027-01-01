@@ -220,7 +220,12 @@ pub fn plan(
         }
         ids
     } else {
-        rule.quests.to_vec()
+        // The starter voucher also skips the optional item quest after the slot unlock.
+        match ticket {
+            498000004 => vec![674, 649, 676],
+            498000005 => vec![675, 650, 677],
+            _ => rule.quests.to_vec(),
+        }
     };
     if rule.slot_bit != 0 && (old_completed.contains(&rule.quests[1]) || flags & rule.slot_bit != 0)
     {

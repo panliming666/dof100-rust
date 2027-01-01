@@ -75,7 +75,7 @@ fn slot(body: &[u8]) -> Result<u16, Option<&'static str>> {
 /// WriteReceivedItems rejects duplicate projected positions and WithInventory
 /// emits sorted triples. This exact source fixture may not consume a legal
 /// target while silently retaining a malformed/hidden sibling row.
-fn canonical_inventory(state: &Value, now: i64, campaign: bool) -> bool {
+pub(crate) fn canonical_inventory(state: &Value, now: i64, campaign: bool) -> bool {
     use dof100_domain::native_shared_materials::SharedMaterialKind;
     let Some(rows) = state.get("inventory").and_then(Value::as_array) else {
         return false;
@@ -130,7 +130,7 @@ fn canonical_inventory(state: &Value, now: i64, campaign: bool) -> bool {
 /// affect the actual target while remaining invisible to literal removal.
 /// Refuse any noncanonical key in these known maps and all fixed-cell keys;
 /// never normalize aliases or erase them as part of this narrow operation.
-fn canonical_position_metadata(state: &Value) -> bool {
+pub(crate) fn canonical_position_metadata(state: &Value) -> bool {
     for name in [
         "equipment_lock",
         "inventory_locks",

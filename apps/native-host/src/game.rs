@@ -7379,6 +7379,19 @@ fn connection(
             )? {
                 continue;
             }
+            if packet.key.opcode == 160
+                && crate::campaign86::k_profile()
+                && jar_contract_delivery::apply(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?
+            {
+                continue;
+            }
             if jar_gifts_delivery::apply(
                 &mut writer,
                 &mut session,
@@ -10382,6 +10395,11 @@ fn connection(
                                 )?;
                             }
                         }
+                    } else if session.selected.is_some()
+                        && let Some(reply) =
+                            crate::ordinary_gear_wear::unhandled_wear_reply(&packet.body)
+                    {
+                        send(&mut writer, 1, 19, &reply)?;
                     }
                 }
                 9 => {
@@ -15052,6 +15070,7 @@ fn connection(
                         &mut writer,
                         &mut session,
                         services,
+                        packet.key.opcode,
                         &packet.body,
                         now,
                     )? {
@@ -15902,11 +15921,10 @@ fn connection(
                 81 => {
                     let context = crate::ordinary_quality81::Context {
                         current: story3147_current_town_owner(&session, services)?,
-                        // Exact source #495 current normal selected Seria
-                        // room. No new room or owner admission.
+                        // C81 is a town action in the independent campaign.
                         original_town: session.room_runtime.phase == "Town"
-                            && session.room_runtime.town == 38
-                            && session.room_runtime.area == 1
+                            && ((session.room_runtime.town == 38 && session.room_runtime.area == 1)
+                                || crate::campaign86::configured().map_err(db)?.is_some())
                             && session.room_runtime.backpack_init_sent
                             && !session.entry_quest_pending
                             && session.room_runtime.active_dungeon_route.is_none()

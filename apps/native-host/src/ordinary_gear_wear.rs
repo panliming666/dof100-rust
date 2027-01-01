@@ -76,8 +76,39 @@ pub(crate) fn earned_coat_scope(row: &CharacterRecord, state: &Value) -> Result<
         && crate::period_inventory::classify(EARNED_COAT) == 0)
 }
 
+// Stage quest rewards include low-level CN armor outside the historical
+// four/six-digit move catalog. Require matching slot, level and category in
+// both source catalogs. This rule is for wear only, not storage or grants.
+fn stage_ordinary_armor(item: i64) -> Option<ArmorRule> {
+    if !crate::campaign86::k_profile() || item < 100_000_000 {
+        return None;
+    }
+    let [internal @ 12..=16, level, 9, 64, 0] =
+        crate::skill_switch_projection::SkillSwitchCatalog::pinned()
+            .ok()?
+            .known_equipment_rule(item)?
+    else {
+        return None;
+    };
+    let template = u32::try_from(item).ok()?;
+    let meta = dof100_domain::native_low_nonweapon_metadata::metadata(
+        u8::try_from(level).ok()?,
+        template,
+    )?;
+    if meta.raw_rarity > 1
+        || i32::from(meta.source_slot) != internal
+        || level == 0
+        || crate::period_inventory::classify(item) != 0
+        || crate::repair_catalog::max_durability(template).ok()? == 0
+    {
+        return None;
+    }
+    let actor = (14..=18).find(|&a| ordinary_armor_catalog::by_actor(a) == Some(internal))?;
+    Some(ArmorRule { internal, actor })
+}
 fn wearable(item: i64) -> Option<ArmorRule> {
     ordinary_armor_catalog::lookup(item)
+        .or_else(|| stage_ordinary_armor(item))
         .or_else(|| crate::hope_gear::wear(item))
         .or_else(|| epic::lookup(item, None))
         .or_else(|| crate::starter86::wear_rule(item, None))
@@ -97,11 +128,11 @@ pub(crate) fn unsupported_options(craft: &Value) -> bool {
 fn ordinary_or_empty(item: u32) -> bool {
     code(item) == 0 || wearable(code(item)).is_some()
 }
-pub(crate) fn parse(body: &[u8]) -> Option<Request> {
+fn wear_request(body: &[u8]) -> Option<Request> {
     if body.len() != 28 || !matches!((body[0], body[11]), (0, 3 | 17) | (3 | 17, 0)) {
         return None;
     }
-    let r = Request {
+    Some(Request {
         first_list: body[0],
         first: u16::from_le_bytes(body[1..3].try_into().ok()?),
         first_code: u32::from_le_bytes(body[3..7].try_into().ok()?),
@@ -109,7 +140,10 @@ pub(crate) fn parse(body: &[u8]) -> Option<Request> {
         second_list: body[11],
         second: u16::from_le_bytes(body[12..14].try_into().ok()?),
         second_code: u32::from_le_bytes(body[14..18].try_into().ok()?),
-    };
+    })
+}
+pub(crate) fn parse(body: &[u8]) -> Option<Request> {
+    let r = wear_request(body)?;
     // Leave all unknown/specialized equipment routes to their existing
     // independent guards. An auto destination has no client snapshot.
     (earned_coat_request(r)
@@ -140,13 +174,26 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn failure(r: Request) -> Outcome {
+fn rejection_body(r: Request) -> Vec<u8> {
     let mut body = vec![0, 2, 0, r.first_list, r.second_list];
     body.extend(r.first_code.to_le_bytes());
+    body
+}
+
+// A missing C19 result leaves the native client waiting for the inventory
+// operation and blocks subsequent C44 uses. Only call after every specialized
+// route has declined this packet; do not authorize a move here.
+pub(crate) fn unhandled_wear_reply(body: &[u8]) -> Option<Vec<u8>> {
+    if !crate::campaign86::k_profile() {
+        return None;
+    }
+    wear_request(body).map(rejection_body)
+}
+fn failure(r: Request) -> Outcome {
     Outcome {
         prepared: None,
         committed_before: None,
-        packets: vec![packet(1, 19, body)],
+        packets: vec![packet(1, 19, rejection_body(r))],
     }
 }
 fn resync(
@@ -448,7 +495,7 @@ fn plan(
     if code(request.first_code) != first || (!auto && code(request.second_code) != second) {
         return Ok(Plan::Reject(true));
     }
-    let earned_coat = earned_coat_request(request);
+    let earned_coat = earned_coat_request(request) && !crate::campaign86::k_profile();
     let admitted = if earned_coat {
         incoming.1 == EARNED_COAT
             && outgoing == STARTER_COAT
@@ -465,7 +512,9 @@ fn plan(
                 if let Some(rule) = crate::hope_gear::wear(i) {
                     return rule.internal == internal;
                 }
-                if let Some(rule) = ordinary_armor_catalog::lookup(i) {
+                if let Some(rule) =
+                    ordinary_armor_catalog::lookup(i).or_else(|| stage_ordinary_armor(i))
+                {
                     return rule.internal == internal;
                 }
                 if let Some(rule) = epic::lookup(i, (location == position).then_some(row.job)) {
@@ -734,6 +783,80 @@ mod hero_suffix_scope_tests {
             },
             characters: vec![row.clone()],
         }
+    }
+
+    #[test]
+    #[ignore = "requires private 86 K or later indices"]
+    fn starter86_c19_quest_and_rental_pants_with_fifteen_day_avatars() {
+        assert!(crate::campaign86::k_profile());
+        let now = 1798300000;
+        let mut owner = row(json!([]));
+        owner.level = 86;
+        let state = json!({
+            "job":0,"level":86,"grow_type":1,"skills":[[38,1,1]],
+            "worn_avatars":[[0,106501054,15,now,0]],
+            "equipment":[[15,400130181]],
+            "inventory":[[12,400130184,1],[16,400130089,1],[65,30,1]],
+            "equipment_craft":{"16":{"Item":400130089,"GrowthUntil":now+30*86400}},
+            "durability":{"12":31,"16":34,"65551":32}
+        });
+        owner.state_json = state.to_string();
+        let mut body = [0u8; 28];
+        body[7] = 1;
+        body[11] = 3;
+        body[12] = 16;
+        body[14..18].copy_from_slice(&400130181u32.to_le_bytes());
+        body[22..26].fill(255);
+        for (position, id) in [(16, 400130089u32), (12, 400130184u32)] {
+            body[1] = position;
+            body[3..7].copy_from_slice(&id.to_le_bytes());
+            let req = parse(&body).expect("right click must get a C19 response");
+            let Plan::Changed {
+                row: updated,
+                result,
+            } = plan(&snapshot(&owner), &owner, req, now).unwrap()
+            else {
+                panic!("pants rejected");
+            };
+            assert_eq!(result.destination, 16);
+            let next = updated.state().unwrap();
+            assert_eq!(next["equipment"], json!([[15, id]]));
+            assert!(exact_bag(&next, i32::from(position), 400130181));
+            assert!(exact_bag(&next, 65, 30));
+            assert_eq!(next["durability"][position.to_string()], 32);
+            assert_eq!(
+                next["durability"]["65551"],
+                state["durability"][position.to_string()]
+            );
+            assert_eq!(next["worn_avatars"], state["worn_avatars"]);
+            if position == 16 {
+                assert_eq!(
+                    next["equipment_craft"]["65551"],
+                    state["equipment_craft"]["16"]
+                );
+                assert!(next["equipment_craft"]["16"].is_null());
+            }
+            assert!(matches!(
+                plan(&snapshot(&updated), &updated, req, now).unwrap(),
+                Plan::Reject(true)
+            ));
+            let mut wrong = req;
+            wrong.second = 15;
+            assert!(matches!(
+                plan(&snapshot(&owner), &owner, wrong, now).unwrap(),
+                Plan::Reject(_)
+            ));
+        }
+        // Unknown template reaches only the final denial, no state mutations.
+        body[3..7].copy_from_slice(&0x12345678u32.to_le_bytes());
+        assert!(parse(&body).is_none());
+        assert_eq!(
+            unhandled_wear_reply(&body).unwrap(),
+            [0, 2, 0, 0, 3, 0x78, 0x56, 0x34, 0x12]
+        );
+        assert!(unhandled_wear_reply(&body[..27]).is_none());
+        body[11] = 0;
+        assert!(unhandled_wear_reply(&body).is_none());
     }
 
     #[test]

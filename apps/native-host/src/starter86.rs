@@ -640,11 +640,24 @@ mod tests {
         assert_eq!(state["ex_equip_slot_stat"], 3);
         let done = crate::quests::ids(&state, "completed_quests").unwrap();
         assert!(
-            [674, 649, 675, 650, 3944, 6577]
+            [674, 649, 676, 675, 650, 677, 3944, 6577]
                 .iter()
                 .all(|q| done.contains(q))
         );
         assert!(done.iter().all(|q| !(60001..=60012).contains(q)));
+        let mut old = high.clone();
+        let mut legacy = state.clone();
+        legacy["completed_quests"] = json!([674, 649, 675, 650]);
+        old.state_json = legacy.to_string();
+        let catalog = crate::quests::NativeQuestCatalog::pinned().unwrap();
+        let flags = catalog.completed342_plain(&old).unwrap();
+        assert_eq!(&flags[680..682], &[1, 1]);
+        legacy["ex_equip_slot_stat"] = json!(0);
+        old.state_json = legacy.to_string();
+        assert_eq!(
+            &catalog.completed342_plain(&old).unwrap()[680..682],
+            &[0, 0]
+        );
         assert_eq!(state["gold"], 999);
         assert_eq!(state["grow_type"], 1);
         for id in 498000007..=498000008 {

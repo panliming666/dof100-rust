@@ -1,5 +1,6 @@
-//! Exact source #495 owned ordinary 31001 and one existing paid tool15.
-//! No acquisition, generic adjustment catalog, event or extra asset effect.
+//! C81. The 86 campaign supports the ordinary quality box on owned gear.
+//! Outside that campaign retain the exact #495 paid source fixture.
+use crate::ordinary_starter_disassembly::{canonical_inventory, canonical_position_metadata};
 use crate::{
     craft::CraftState,
     ordinary3_combat::{DrawKind, LootRandom, TrustedLootRandom},
@@ -9,24 +10,29 @@ use crate::{
     },
     town_entry::EntryPacket,
 };
-use dof100_domain::native_shared_materials::SharedMaterialKind;
 use serde_json::{Value, json};
 const GEAR: u32 = 31001;
 const TOOL: u32 = 15;
 struct Request {
     target: u16,
+    item: u32,
     material: u16,
 }
 fn request(body: &[u8]) -> Option<Request> {
-    if body.len() != 10 || u32::from_le_bytes(body[2..6].try_into().ok()?) != GEAR {
+    if body.len() != 10 {
         return None;
     }
     let target = u16::from_le_bytes(body[..2].try_into().ok()?);
+    let item = u32::from_le_bytes(body[2..6].try_into().ok()?);
     let material = u16::try_from(u32::from_le_bytes(body[6..10].try_into().ok()?)).ok()?;
-    ((9..=40).contains(&target)
-        && ((3..=8).contains(&material) || (65..=96).contains(&material))
+    ((9..=64).contains(&target)
+        && ((3..=8).contains(&material) || (65..=120).contains(&material))
         && target != material)
-        .then_some(Request { target, material })
+        .then_some(Request {
+            target,
+            item,
+            material,
+        })
 }
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
@@ -50,74 +56,6 @@ fn denied() -> Outcome {
     }
 }
 
-// Original GetInventory empties on overflow; WriteReceivedItems requires
-// unique slots and WithInventory emits sorted triples. No hidden sibling.
-fn canonical_inventory(state: &Value, now: i64) -> bool {
-    let Some(rows) = state["inventory"].as_array() else {
-        return false;
-    };
-    let mut canonical = Vec::with_capacity(rows.len());
-    let mut last = 0;
-    for raw in rows {
-        let Some(r) = raw.as_array().filter(|r| r.len() == 3) else {
-            return false;
-        };
-        let Some(slot) = r[0].as_i64().and_then(|n| i32::try_from(n).ok()) else {
-            return false;
-        };
-        let Some(item) = r[1]
-            .as_i64()
-            .filter(|n| *n > 0 && *n <= i64::from(u32::MAX))
-        else {
-            return false;
-        };
-        let Some(count) = r[2]
-            .as_i64()
-            .filter(|n| *n > 0 && *n <= i64::from(i32::MAX))
-        else {
-            return false;
-        };
-        if !(slot == 1 && item == 1 || matches!(slot,3..=8|9..=40|65..=96|121..=152))
-            || slot <= last
-            || SharedMaterialKind::ALL
-                .iter()
-                .any(|kind| i64::from(kind.item()) == item)
-        {
-            return false;
-        }
-        last = slot;
-        canonical.push((slot, item, count));
-    }
-    crate::period_inventory::effective_inventory(state, now) == canonical
-        && crate::inventory::rows_at(state, now).is_ok_and(|rows| rows == canonical)
-}
-fn canonical_position_metadata(state: &Value) -> bool {
-    for key in [
-        "equipment_lock",
-        "inventory_locks",
-        "sort_lock",
-        "unsealed",
-        "durability",
-        "equipment_craft",
-        "change_ability",
-        "adventure_item_expiry",
-    ] {
-        let Some(v) = state.get(key).filter(|v| !v.is_null()) else {
-            continue;
-        };
-        let Some(map) = v.as_object() else {
-            return false;
-        };
-        if map.keys().any(|s| {
-            s.parse::<i32>()
-                .ok()
-                .is_none_or(|n| n < 0 || s != &n.to_string() || (363..=374).contains(&n))
-        }) {
-            return false;
-        }
-    }
-    true
-}
 fn quality(random: &mut impl LootRandom) -> Result<u32, StoreError> {
     // fd72 Quality15 Kind0: RandomNumberGenerator.GetInt32(101).
     // equipment-adjustments.json deb935625f826763dc43afc0d6f159b835682735
@@ -142,7 +80,8 @@ fn plan(
     now: i64,
     random: &mut impl LootRandom,
 ) -> Result<Option<Plan>, StoreError> {
-    if row.job != 2
+    if r.item != GEAR
+        || row.job != 2
         || row.level != 1
         || row.account_id != snapshot.account.id
         || !snapshot.characters.iter().any(|v| v == row)
@@ -160,7 +99,7 @@ fn plan(
         || state
             .get("inventory_expansion_stage")
             .is_some_and(|v| !v.is_null() && v.as_i64() != Some(0))
-        || !canonical_inventory(&state, now)
+        || !canonical_inventory(&state, now, false)
         || !canonical_position_metadata(&state)
     {
         return Ok(None);
@@ -248,18 +187,40 @@ fn plan(
     if crate::selection_switch::commit_projection(snapshot, row, &candidate, now)? != candidate {
         return Ok(None);
     }
+    receipt(candidate, &state, r, GEAR, 0)
+}
+
+fn receipt(
+    candidate: CharacterRecord,
+    state: &Value,
+    r: Request,
+    gear: u32,
+    remaining: u32,
+) -> Result<Option<Plan>, StoreError> {
     let mut ack = vec![1];
     ack.extend(r.material.to_le_bytes());
-    ack.extend(0u32.to_le_bytes());
+    ack.extend(remaining.to_le_bytes());
     ack.extend(2u16.to_le_bytes());
-    let mut deltas = vec![
+    let mut deltas = [
         (
             r.target,
-            crate::ordinary3_pickup::item_update(&state, target, i64::from(GEAR), 1, 45)?,
+            crate::ordinary3_pickup::item_update(
+                state,
+                i32::from(r.target),
+                i64::from(gear),
+                1,
+                crate::repair_catalog::max_durability(gear)?,
+            )?,
         ),
         (
             r.material,
-            crate::ordinary3_pickup::item_update(&state, material, i64::from(u32::MAX), 0, 0)?,
+            crate::ordinary3_pickup::item_update(
+                state,
+                i32::from(r.material),
+                i64::from(if remaining == 0 { u32::MAX } else { TOOL }),
+                i64::from(remaining),
+                0,
+            )?,
         ),
     ];
     deltas.sort_by_key(|x| x.0);
@@ -269,6 +230,112 @@ fn plan(
         row: candidate,
         packets,
     }))
+}
+
+// CharStore.Adjustments.cs / equipment-adjustments.json, tool 15: any
+// job, level >= 1, no rarity restriction. Resolve both slots from the
+// authoritative physical inventory. Only the selected stack is charged.
+fn story_plan(
+    snapshot: &NativeAccountSnapshot,
+    row: &CharacterRecord,
+    r: Request,
+    now: i64,
+    random: &mut impl LootRandom,
+) -> Result<Option<Plan>, StoreError> {
+    let mut state = row.state()?;
+    let target = i32::from(r.target);
+    let material = i32::from(r.material);
+    let extra = crate::tutorial_flags::expansion(&state);
+    if row.level < 1
+        || row.account_id != snapshot.account.id
+        || !snapshot.characters.contains(row)
+        || crate::legacy_fixed::blocked(&snapshot.globals, &row.account_id)
+        || !canonical_inventory(&state, now, true)
+        || !canonical_position_metadata(&state)
+        || state
+            .get("inventory_expansion_stage")
+            .is_some_and(|v| !v.is_null() && !matches!(v.as_i64(), Some(0..=3)))
+        || !(9..=40 + extra).contains(&target)
+        || !((3..=8).contains(&material) || (65..=96 + extra).contains(&material))
+        || crate::tutorial_flags::locked(&state, target)
+        || crate::tutorial_flags::locked(&state, material)
+        || !crate::main_bag_moves::gear_positions_known(&state, &[target, material])
+    {
+        return Ok(None);
+    }
+    let items = crate::tutorial_flags::inventory(&state, now);
+    let Some(&(_, item, _)) = items.iter().find(|t| t.0 == target && t.2 == 1) else {
+        return Ok(None);
+    };
+    let Some((index, &(_, _, count))) = items
+        .iter()
+        .enumerate()
+        .find(|(_, t)| t.0 == material && t.1 == i64::from(TOOL))
+    else {
+        return Ok(None);
+    };
+    let gear = u32::try_from(item).map_err(|_| invalid())?;
+    if (r.item != 0 && r.item != gear)
+        || !matches!(
+            crate::skill_switch_projection::SkillSwitchCatalog::pinned()?
+                .known_equipment_rule(item),
+            Some([11..=16 | 18..=23, _, 9, 64, _])
+        )
+        || crate::period_inventory::classify(item) != 0
+        || crate::main_bag_moves::durable_charm(item)
+        || !state["adventure_item_expiry"][target.to_string()].is_null()
+        || [
+            "unsealed",
+            "equipment_craft",
+            "durability",
+            "change_ability",
+            "adventure_item_expiry",
+        ]
+        .iter()
+        .any(|f| !state[*f][material.to_string()].is_null())
+    {
+        return Ok(None);
+    }
+    crate::selection_switch::commit_view(snapshot, row)?;
+    let existing = crate::craft::NativeCraftView::read(&state)?;
+    if existing
+        .states
+        .get(&target)
+        .is_some_and(|c| c.item != item || c.growth_until != 0 || c.privilege_lease != 0)
+    {
+        return Ok(None);
+    }
+    let remaining = u32::try_from(count - 1).map_err(|_| invalid())?;
+    let bag = state["inventory"].as_array_mut().ok_or_else(invalid)?;
+    if bag.get(index) != Some(&json!([material, TOOL, count])) {
+        return Ok(None);
+    }
+    if remaining == 0 {
+        bag.remove(index);
+    } else {
+        bag[index][2] = json!(remaining);
+    }
+    if state["equipment_craft"].is_null() {
+        state["equipment_craft"] = json!({});
+    }
+    let key = target.to_string();
+    let value = quality(random)?;
+    if existing.states.contains_key(&target) {
+        state["equipment_craft"][key]["Quality"] = json!(value);
+    } else {
+        state["equipment_craft"][key] = serde_json::to_value(CraftState {
+            item,
+            quality: value,
+            ..Default::default()
+        })
+        .map_err(|_| invalid())?;
+    }
+    let mut candidate = row.clone();
+    candidate.state_json = state.to_string();
+    if crate::selection_switch::commit_projection(snapshot, row, &candidate, now)? != candidate {
+        return Ok(None);
+    }
+    receipt(candidate, &state, r, gear, remaining)
 }
 pub(crate) struct Context {
     pub(crate) current: bool,
@@ -306,7 +373,12 @@ pub(crate) fn execute(
     {
         return Ok(denied());
     }
-    let planned = match plan(&snapshot, physical, request, c.now, &mut TrustedLootRandom) {
+    let candidate = if crate::campaign86::configured()?.is_some() {
+        story_plan(&snapshot, physical, request, c.now, &mut TrustedLootRandom)
+    } else {
+        plan(&snapshot, physical, request, c.now, &mut TrustedLootRandom)
+    };
+    let planned = match candidate {
         Ok(Some(plan)) => plan,
         Ok(None) | Err(StoreError::InvalidRecord) => return Ok(denied()),
         Err(e) => return Err(e),
@@ -341,6 +413,118 @@ mod tests {
         fn draw(&mut self, k: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
             assert_eq!((k.name(), min, max), ("NextMax", 0, 101));
             Ok(self.0)
+        }
+    }
+    fn fixture(state: Value) -> NativeAccountSnapshot {
+        let row = CharacterRecord {
+            id: 7,
+            account_id: "synthetic".into(),
+            slot: 0,
+            name: "Synthetic".into(),
+            level: 86,
+            job: 0,
+            state_json: state.to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        };
+        NativeAccountSnapshot {
+            revision: 1,
+            account: AccountRecord {
+                id: row.account_id.clone(),
+                created: 0,
+                password_hash: None,
+                other: Default::default(),
+            },
+            characters: vec![row],
+            globals: json!({"AccountFixedMaterials":{"synthetic":{"Version":1,"Revision":12,"Counts":[3,4,0,0,95,0,0,0,8,0,0,0]}}}),
+        }
+    }
+    #[test]
+    fn c81_stage_repeated_adjustments_use_one_box_and_keep_other_fields() {
+        const NOW: i64 = 1_798_300_800;
+        let mut s = fixture(
+            json!({"inventory":[[10,101030473,1],[11,400080187,1],[65,15,12]],"durability":{"10":23,"11":40},"equipment_craft":{"10":{"Item":101030473,"Quality":5,"Upgrade":7,"Extra":9}},"worn_avatars":[[0,106501054,15,NOW,0]]}),
+        );
+        let weapon = [10, 0, 73, 154, 5, 6, 65, 0, 0, 0];
+        let coat = [11, 0, 59, 189, 216, 23, 65, 0, 0, 0];
+        for remaining in (0..12u32).rev() {
+            let body = if remaining % 2 == 1 { weapon } else { coat };
+            let p = story_plan(
+                &s,
+                &s.characters[0],
+                request(&body).unwrap(),
+                NOW,
+                &mut Fixed(100),
+            )
+            .unwrap()
+            .unwrap();
+            let next = p.row.state().unwrap();
+            let craft = &next["equipment_craft"];
+            assert_eq!(craft[body[0].to_string()]["Quality"], 999999998);
+            assert_eq!(craft["10"]["Upgrade"], 7);
+            assert_eq!(craft["10"]["Extra"], 9);
+            assert_eq!(next["durability"]["10"], 23);
+            assert_eq!(
+                next["inventory"].as_array().unwrap().len(),
+                if remaining == 0 { 2 } else { 3 }
+            );
+            if remaining > 0 {
+                assert_eq!(next["inventory"][2], json!([65, 15, remaining]));
+            }
+            assert_eq!(
+                p.packets[0].body,
+                vec![1, 65, 0, remaining as u8, 0, 0, 0, 2, 0]
+            );
+            assert_eq!(&p.packets[1].body[9..13], &999999998u32.to_le_bytes());
+            assert_eq!(
+                &p.packets[2].body[5..9],
+                &if remaining == 0 { u32::MAX } else { 15 }.to_le_bytes()
+            );
+            assert_eq!(&p.packets[2].body[9..13], &remaining.to_le_bytes());
+            s.characters[0] = p.row;
+        }
+        assert!(
+            story_plan(
+                &s,
+                &s.characters[0],
+                request(&weapon).unwrap(),
+                NOW,
+                &mut NoDraw
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    #[test]
+    fn c81_stage_rejects_invalid_target_or_tool_before_draw() {
+        let body = [10, 0, 73, 154, 5, 6, 65, 0, 0, 0];
+        for delta in [
+            json!({"inventory":[[10,400080187,1],[65,15,1]]}),
+            json!({"inventory":[[10,101030473,1],[65,16,1]]}),
+            json!({"equipment_craft":{"10":{"Item":400080187}}}),
+            json!({"equipment_craft":{"10":{"Item":101030473,"GrowthUntil":2000000000}}}),
+            json!({"sort_lock":{"65":true}}),
+            json!({"equipment_lock":{"10":true}}),
+            json!({"durability":{"010":45}}),
+        ] {
+            let mut state = json!({"inventory":[[10,101030473,1],[65,15,12]]});
+            state
+                .as_object_mut()
+                .unwrap()
+                .extend(delta.as_object().unwrap().clone());
+            let s = fixture(state.clone());
+            assert!(
+                story_plan(
+                    &s,
+                    &s.characters[0],
+                    request(&body).unwrap(),
+                    1_798_300_800,
+                    &mut NoDraw
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(s.characters[0].state().unwrap(), state);
         }
     }
     #[test]
@@ -380,7 +564,7 @@ mod tests {
         let body = STANDARD.decode(case["Body"].as_str().unwrap()).unwrap();
         let r = request(&body).unwrap();
         let actual = row.state().unwrap();
-        assert!(canonical_inventory(&actual, now) && canonical_position_metadata(&actual));
+        assert!(canonical_inventory(&actual, now, false) && canonical_position_metadata(&actual));
         let snapshot = |row: &CharacterRecord| NativeAccountSnapshot {
             revision: before["Revision"].as_i64().unwrap(),
             globals: globals.clone(),

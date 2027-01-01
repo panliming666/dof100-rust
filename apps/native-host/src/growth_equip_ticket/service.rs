@@ -26,9 +26,24 @@ struct Request {
     shape: bool,
     body: Vec<u8>,
 }
+fn bulk_coupon(held: Option<i64>) -> bool {
+    matches!(held, Some(498000002 | 498000003))
+}
 impl Request {
     fn read(opcode: u16, body: &[u8]) -> Option<Self> {
         let slot = u16::from_le_bytes(body.get(..2)?.try_into().ok()?);
+        if opcode == 160 {
+            // The growth client opens one fixed coupon without asking it to
+            // render the entire server-owned quest catalog. No choice payload.
+            return Some(Self {
+                opcode,
+                slot,
+                instance: 0,
+                code: 0,
+                shape: matches!(&body[2..], [1, 0, 0, 0] | [1, 0, 0, 0, 0, 0]),
+                body: vec![],
+            });
+        }
         if opcode == 507 {
             if body.get(7..11)? != 130u32.to_le_bytes() {
                 return None;
@@ -71,7 +86,9 @@ impl Request {
         })
     }
     fn rejection(&self) -> EntryPacket {
-        let body = if self.opcode == 507 {
+        let body = if self.opcode == 160 {
+            vec![0, 4, 0]
+        } else if self.opcode == 507 {
             let mut body = vec![0, 19, 0];
             body.extend(self.slot.to_le_bytes());
             body.push(0);
@@ -83,6 +100,17 @@ impl Request {
         packet(1, self.opcode, body, false)
     }
     fn ack(&self, ticket: i64) -> EntryPacket {
+        if self.opcode == 160 {
+            let opened = crate::dark_remodel::opened(&crate::dark_remodel::GiftPlan {
+                slot: self.slot,
+                source: ticket,
+                open_count: 1,
+                inventory: vec![],
+                rewards: vec![],
+                new_avatar_slots: vec![],
+            });
+            return packet(1, 160, opened, false);
+        }
         let mut body = vec![1];
         body.extend(self.slot.to_le_bytes());
         body.push(0);
@@ -122,7 +150,7 @@ fn rejected(request: Request, silent: bool) -> Outcome {
         silent,
     }
 }
-/// C44 keeps its old Selected/raw/hidden authority. The action130 C507 path
+/// C160 shares C44's Selected/raw/hidden authority. The action130 C507 path
 /// deliberately calls fresh FindCharacter after the Town and body guards.
 pub fn execute(
     store: &NativeMysqlStore,
@@ -135,7 +163,7 @@ pub fn execute(
         return Ok(None);
     };
     let now = context.now_millis.div_euclid(1000);
-    if opcode == 44 {
+    if matches!(opcode, 44 | 160) {
         let held = selected
             .map(|row| row.state())
             .transpose()?
@@ -145,7 +173,11 @@ pub fn execute(
                     .find(|item| item.0 == i32::from(request.slot))
                     .map(|item| item.1)
             });
-        if rule(request.code)?.is_none() && held.map(rule).transpose()?.flatten().is_none() {
+        if opcode == 160 {
+            if !crate::campaign86::k_profile() || !bulk_coupon(held) {
+                return Ok(None);
+            }
+        } else if rule(request.code)?.is_none() && held.map(rule).transpose()?.flatten().is_none() {
             return Ok(None);
         }
     }
@@ -237,7 +269,7 @@ pub fn execute(
         now,
     )?;
     let saved = (|| {
-        if opcode == 44
+        if matches!(opcode, 44 | 160)
             && (crate::selection_session::fixed_view_revision(&snapshot, &source_row.account_id)?
                 != context.fixed_revision
                 || !crate::ordinary3_card_session::selected_matches_current(
@@ -449,4 +481,64 @@ pub(crate) fn publish_projection<'a>(
         false,
     ))?;
     Ok(true)
+}
+
+#[cfg(test)]
+#[test]
+fn starter86_bulk_coupon_fixed_booster_keeps_action130_and_quest_projection() {
+    for id in [498000002i64, 498000003] {
+        assert!(bulk_coupon(Some(id)));
+        for body in [&[86, 0, 1, 0, 0, 0][..], &[86, 0, 1, 0, 0, 0, 0, 0]] {
+            let req = Request::read(160, body).unwrap();
+            assert!(req.shape);
+            let ack = req.ack(id);
+            assert_eq!((ack.class, ack.opcode, ack.body.len()), (1, 160, 18));
+            assert_eq!(&ack.body[2..6], &(id as u32).to_le_bytes());
+            assert_eq!(&ack.body[6..], &[86, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            if crate::campaign86::k_profile() {
+                let row = crate::ordinary_hell::tests::fixture(serde_json::json!([[86, id, 1]]))
+                    .characters
+                    .remove(0);
+                let old = crate::quests::ids(&row.state().unwrap(), "completed_quests").unwrap();
+                let expected = crate::starter86::coupon(&row, id, &old).unwrap();
+                let spent = plan(&row, i32::from(req.slot), id, 1_800_000_000)
+                    .unwrap()
+                    .unwrap();
+                let done =
+                    crate::quests::ids(&spent.character.state().unwrap(), "completed_quests")
+                        .unwrap();
+                assert!(!expected.is_empty());
+                assert_eq!(spent.newly_completed as usize, expected.len());
+                assert!(expected.iter().all(|q| done.contains(q)));
+                assert_eq!(spent.remaining, 0);
+                assert!(
+                    plan(&spent.character, i32::from(req.slot), id, 1_800_000_000)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        let mut action = [0u8; 19];
+        action[0] = 86;
+        action[7] = 130;
+        let req = Request::read(507, &action).unwrap();
+        assert!(req.shape);
+        assert_eq!(req.ack(id).body, [1, 86, 0, 0, 130, 0, 0, 0]);
+    }
+    for held in [None, Some(498000004), Some(498000005), Some(31)] {
+        assert!(!bulk_coupon(held));
+    }
+    for body in [
+        &[86, 0][..],
+        &[86, 0, 0, 0, 0, 0],
+        &[86, 0, 2, 0, 0, 0],
+        &[86, 0, 1, 0, 0, 0, 1, 0],
+        &[86, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
+    ] {
+        let req = Request::read(160, body).unwrap();
+        assert!(!req.shape);
+        let rejection = req.rejection();
+        assert_eq!((rejection.class, rejection.opcode), (1, 160));
+        assert_eq!(rejection.body, [0, 4, 0]);
+    }
 }

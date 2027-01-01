@@ -21,6 +21,7 @@ pub(super) fn apply(
     writer: &mut SharedWriter,
     session: &mut Session,
     services: &Services,
+    opcode: u16,
     body: &[u8],
     now_ms: u64,
 ) -> io::Result<bool> {
@@ -33,7 +34,14 @@ pub(super) fn apply(
         epic: true,
     };
     let context = crate::jar_contract::Context {
-        current_owner: current_town_owner(session, services)?,
+        current_owner: current_town_owner(session, services)?
+            && (opcode == 44
+                || (!session.anton_channel
+                    && session.anton86.is_none()
+                    && session.ordinary_run.is_none()
+                    && session.hope86.is_none()
+                    && session.room_runtime.siroco_chain_quest == 0
+                    && services.journey_schedule.current().classic_enabled)),
         phase: &phase,
         now: (now_ms / 1000) as i64,
         fixed_revision: selected
@@ -42,9 +50,12 @@ pub(super) fn apply(
             .and_then(|view| view.fixed_revision),
         perks,
     };
-    let Some(outcome) =
-        crate::jar_contract::execute(&services.store, selected.as_ref(), body, &context)
-            .map_err(db)?
+    let execute = match opcode {
+        44 => crate::jar_contract::execute,
+        160 => crate::jar_contract::execute_booster,
+        _ => return Ok(false),
+    };
+    let Some(outcome) = execute(&services.store, selected.as_ref(), body, &context).map_err(db)?
     else {
         return Ok(false);
     };

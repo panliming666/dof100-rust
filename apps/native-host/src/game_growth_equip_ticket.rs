@@ -9,7 +9,7 @@ pub(super) fn apply(
     opcode: u16,
     body: &[u8],
 ) -> io::Result<bool> {
-    if !matches!(opcode, 44 | 507) {
+    if !(matches!(opcode, 44 | 507) || opcode == 160 && crate::campaign86::k_profile()) {
         return Ok(false);
     };
     let selected = command_selected_view(session).map_err(db)?;
@@ -182,7 +182,7 @@ pub(super) fn post(
             )?;
         }
     }
-    if opcode != 507 {
+    if !matches!(opcode, 160 | 507) {
         return Ok(());
     };
     let events =
