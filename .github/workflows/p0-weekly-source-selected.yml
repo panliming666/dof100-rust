@@ -1,0 +1,39 @@
+name: P0 weekly source selected tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  selected:
+    if: github.head_ref == 'test-p0-weekly-source-metadata-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Rust 1.88
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Exact read-only weekly source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_one() {
+            local target="$1" test_name="$2"
+            cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib "$test_name" -- --exact 2>&1 | tee "/tmp/p0-weekly-${target}.log"
+            grep -F '1 passed; 0 failed' "/tmp/p0-weekly-${target}.log"
+            echo "P0_WEEKLY_PASS ${target}"
+          }
+          run_one 1 weekly_mission_cycle::observed_tier_metadata_tests::original_point_threshold_and_exact_only_metadata_comparison
+          run_one 2 weekly_mission_cycle::observed_tier_metadata_tests::original_key_cap_zero_mask_and_existing_key_name_order
+          run_one 3 weekly_mission_cycle::observed_tier_metadata_tests::all_five_fixed_thresholds_use_observed_points
+          run_one 4 weekly_mission_cycle::observed_publish_boundary_tests::failed_source_publish_keeps_all_observed_values
+          run_one 5 weekly_mission_cycle::observed_publish_boundary_tests::known_source_success_cache_only_catches_published_cursor
+          run_one 6 weekly_mission_cycle::observed_publish_boundary_tests::unknown_outcome_or_pending_does_not_infer_publication
+          echo P0_WEEKLY_ALL_PASS

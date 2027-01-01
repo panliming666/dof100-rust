@@ -837,3 +837,386 @@ mod tests {
         }
     }
 }
+
+/// Read-only descriptor of a separately observed successful source
+/// delivery result. The values are comparison inputs, not an entitlement,
+/// current-owner witness, receipt, or request to perform a claim.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ObservedWeeklyTierMetadata<'a> {
+    pub(crate) week: i32,
+    pub(crate) role: i32,
+    pub(crate) role_name: &'a str,
+    pub(crate) tier: usize,
+}
+
+/// Compare only observed before/after binding metadata against the fixed
+/// source ClaimWeeklyAsync successful result shape. No state is returned,
+/// no mail/reward/final edit is modeled, and a match establishes no actual
+/// delivery, permission, ownership, eligibility or ability to write.
+pub(crate) fn matches_observed_weekly_tier_metadata(
+    before: &WeeklyBook,
+    after: &WeeklyBook,
+    observed: ObservedWeeklyTierMetadata<'_>,
+) -> Result<bool, UnsupportedBook> {
+    validate_book(before)?;
+    validate_book(after)?;
+    const THRESHOLDS: [i32; 5] = [20, 40, 60, 80, 100];
+    let Some(&threshold) = THRESHOLDS.get(observed.tier) else {
+        return Ok(false);
+    };
+    if observed.week <= 0
+        || observed.role <= 0
+        || before.week != observed.week
+        || after.week != observed.week
+        || earned_points(before.counts).ok_or(UnsupportedBook)? < threshold
+    {
+        return Ok(false);
+    }
+
+    let bit = 1u32 << observed.tier;
+    let mask = get(&before.claimed, observed.role);
+    // Source counts dictionary keys, including keys with an observed zero
+    // mask, rather than the number of eventually visible bound roles.
+    if mask.unwrap_or(0) & bit != 0 || (mask.is_none() && before.claimed.len() >= 3) {
+        return Ok(false);
+    }
+
+    // Local expected comparison image only; never expose it as new state.
+    let mut expected = before.clone();
+    put(
+        &mut expected.claimed,
+        observed.role,
+        mask.unwrap_or(0) | bit,
+    );
+    put(
+        &mut expected.claim_names,
+        observed.role,
+        observed.role_name.to_owned(),
+    );
+    Ok(&expected == after)
+}
+
+#[cfg(test)]
+mod observed_tier_metadata_tests {
+    use super::*;
+
+    // Synthetic independent value pairs, not actual claim/owner evidence.
+    fn observed(role: i32, tier: usize) -> ObservedWeeklyTierMetadata<'static> {
+        ObservedWeeklyTierMetadata {
+            week: 1000,
+            role,
+            role_name: "display name",
+            tier,
+        }
+    }
+
+    #[test]
+    fn original_point_threshold_and_exact_only_metadata_comparison() {
+        let mut before = WeeklyBook::empty(1000);
+        before.counts[0] = 12;
+        before.last_login = 7003;
+        before.receipts = vec![(7, [9, 10])];
+        before.last_clear = vec![(7, 1)];
+        let mut after = before.clone();
+        after.claimed = vec![(7, 1)];
+        after.claim_names = vec![(7, "display name".to_owned())];
+        assert!(matches_observed_weekly_tier_metadata(&before, &after, observed(7, 0)).unwrap());
+        assert!(!matches_observed_weekly_tier_metadata(&before, &after, observed(7, 1)).unwrap());
+        let mut insufficient = before.clone();
+        insufficient.counts[0] = 11;
+        let mut insufficient_after = after.clone();
+        insufficient_after.counts = insufficient.counts;
+        assert!(
+            !matches_observed_weekly_tier_metadata(
+                &insufficient,
+                &insufficient_after,
+                observed(7, 0)
+            )
+            .unwrap()
+        );
+
+        let mut changed = after.clone();
+        changed.last_login += 1;
+        assert!(!matches_observed_weekly_tier_metadata(&before, &changed, observed(7, 0)).unwrap());
+        changed = after.clone();
+        changed.claim_names[0].1 = "different".to_owned();
+        assert!(!matches_observed_weekly_tier_metadata(&before, &changed, observed(7, 0)).unwrap());
+        changed = after.clone();
+        changed.receipts[0].1[0] += 1;
+        assert!(!matches_observed_weekly_tier_metadata(&before, &changed, observed(7, 0)).unwrap());
+        assert!(!matches_observed_weekly_tier_metadata(&after, &after, observed(7, 0)).unwrap());
+    }
+
+    #[test]
+    fn original_key_cap_zero_mask_and_existing_key_name_order() {
+        let mut before = WeeklyBook::empty(1000);
+        before.counts = GOALS;
+        before.claimed = vec![(2, 1), (5, 0), (3, 4)];
+        before.claim_names = vec![(3, "third".into()), (5, "old".into()), (2, "first".into())];
+        let mut after = before.clone();
+        after.claimed = vec![(2, 1), (5, 16), (3, 4)];
+        after.claim_names = vec![
+            (3, "third".into()),
+            (5, "display name".into()),
+            (2, "first".into()),
+        ];
+        assert_eq!(earned_points(before.counts), Some(100));
+        assert!(matches_observed_weekly_tier_metadata(&before, &after, observed(5, 4)).unwrap());
+        let mut reordered = after.clone();
+        reordered.claim_names.swap(0, 1);
+        assert!(
+            !matches_observed_weekly_tier_metadata(&before, &reordered, observed(5, 4)).unwrap()
+        );
+        let mut fourth = before.clone();
+        fourth.claimed.push((4, 16));
+        fourth.claim_names.push((4, "display name".into()));
+        assert!(!matches_observed_weekly_tier_metadata(&before, &fourth, observed(4, 4)).unwrap());
+
+        let mut wrong_week = after.clone();
+        wrong_week.week += 1;
+        assert!(
+            !matches_observed_weekly_tier_metadata(&before, &wrong_week, observed(5, 4)).unwrap()
+        );
+        assert!(!matches_observed_weekly_tier_metadata(&before, &after, observed(5, 5)).unwrap());
+        assert!(
+            matches_observed_weekly_tier_metadata(
+                &before,
+                &after,
+                ObservedWeeklyTierMetadata {
+                    week: 1001,
+                    ..observed(5, 4)
+                }
+            )
+            .is_ok_and(|matched| !matched)
+        );
+    }
+
+    #[test]
+    fn all_five_fixed_thresholds_use_observed_points() {
+        let choices: [&[usize]; 5] = [&[0], &[0, 1], &[0, 1, 3], &[0, 1, 3, 7], &[0, 1, 2, 4]];
+        for (tier, completed) in choices.into_iter().enumerate() {
+            let mut before = WeeklyBook::empty(1000);
+            for &index in completed {
+                before.counts[index] = GOALS[index];
+            }
+            assert_eq!(earned_points(before.counts), Some((tier as i32 + 1) * 20));
+            let mut after = before.clone();
+            after.claimed = vec![(7, 1 << tier)];
+            after.claim_names = vec![(7, "display name".into())];
+            assert!(
+                matches_observed_weekly_tier_metadata(&before, &after, observed(7, tier)).unwrap()
+            );
+            before.counts[0] -= 1;
+            after.counts = before.counts;
+            assert!(
+                !matches_observed_weekly_tier_metadata(&before, &after, observed(7, tier)).unwrap()
+            );
+        }
+    }
+}
+
+/// Published in-process weekly book and cursor plus the independently
+/// observed volatile acknowledgement cache. These are observations only,
+/// not a receipt, a persistable image, or a command.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ObservedWeeklyPublishBoundary<'a> {
+    pub(crate) book: &'a WeeklyBook,
+    pub(crate) cursor: i64,
+    pub(crate) cached_ack: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ObservedWeeklyPublishOutcome {
+    Unknown,
+    SaveFailedBeforePublish,
+    PublishedOrUnchanged,
+}
+
+/// Only the original weekly-only document publication boundary is
+/// compared here. A reported save failure does not imply anything about
+/// an unobserved disk image. A successful observation checks cursor/cache
+/// invariants, not whether the newly consumed receipts themselves are
+/// valid, complete, or authorize any action. No acknowledgement, state,
+/// recovery plan, durable write, or receipt is returned.
+pub(crate) fn matches_observed_weekly_publish_boundary(
+    before: ObservedWeeklyPublishBoundary<'_>,
+    after: ObservedWeeklyPublishBoundary<'_>,
+    outcome: ObservedWeeklyPublishOutcome,
+    pending_observed: Option<bool>,
+) -> Result<Option<bool>, UnsupportedBook> {
+    use ObservedWeeklyPublishOutcome::*;
+    validate_book(before.book)?;
+    validate_book(after.book)?;
+    if before.cursor < 0
+        || after.cursor < 0
+        || before.cached_ack < 0
+        || after.cached_ack < 0
+        || before.cached_ack > before.cursor
+        || after.cached_ack > after.cursor
+    {
+        return Err(UnsupportedBook);
+    }
+    let Some(pending) = pending_observed else {
+        return Ok(None);
+    };
+    let unchanged = before.book == after.book && before.cursor == after.cursor;
+    match outcome {
+        Unknown => Ok(None),
+        // Source returns before PublishMarket and before the acknowledgement
+        // update; weekly-only failure requires a pending observed input.
+        SaveFailedBeforePublish => Ok(Some(
+            pending && unchanged && before.cached_ack == after.cached_ack,
+        )),
+        PublishedOrUnchanged if !pending => {
+            // The source weekly-only path returns early without a pending
+            // receipt. There is no direct weekly clear in this branch.
+            Ok(Some(unchanged && before.cached_ack == after.cached_ack))
+        }
+        PublishedOrUnchanged => Ok(Some(
+            after.cursor >= before.cursor
+                && (after.cursor != before.cursor || before.book == after.book)
+                && after.cached_ack == before.cached_ack.max(after.cursor),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod observed_publish_boundary_tests {
+    use super::*;
+    use ObservedWeeklyPublishOutcome::*;
+
+    fn observation(
+        book: &WeeklyBook,
+        cursor: i64,
+        cached_ack: i64,
+    ) -> ObservedWeeklyPublishBoundary<'_> {
+        ObservedWeeklyPublishBoundary {
+            book,
+            cursor,
+            cached_ack,
+        }
+    }
+
+    #[test]
+    fn failed_source_publish_keeps_all_observed_values() {
+        let book = WeeklyBook::empty(1000);
+        let before = observation(&book, 7, 5);
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                before,
+                SaveFailedBeforePublish,
+                Some(true)
+            )
+            .unwrap(),
+            Some(true)
+        );
+        let mut changed = book.clone();
+        changed.counts[3] = 1;
+        for after in [
+            observation(&changed, 7, 5),
+            observation(&book, 8, 5),
+            observation(&book, 7, 7),
+        ] {
+            assert_eq!(
+                matches_observed_weekly_publish_boundary(
+                    before,
+                    after,
+                    SaveFailedBeforePublish,
+                    Some(true)
+                )
+                .unwrap(),
+                Some(false)
+            );
+        }
+    }
+
+    #[test]
+    fn known_source_success_cache_only_catches_published_cursor() {
+        let book = WeeklyBook::empty(1000);
+        let before = observation(&book, 7, 5);
+        // Pending entries can already be covered by the observed cursor.
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                observation(&book, 7, 7),
+                PublishedOrUnchanged,
+                Some(true)
+            )
+            .unwrap(),
+            Some(true)
+        );
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                before,
+                PublishedOrUnchanged,
+                Some(false)
+            )
+            .unwrap(),
+            Some(true)
+        );
+        let mut after_book = book.clone();
+        after_book.counts[3] = 1;
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                observation(&after_book, 8, 8),
+                PublishedOrUnchanged,
+                Some(true)
+            )
+            .unwrap(),
+            Some(true)
+        );
+        for after in [
+            observation(&after_book, 7, 7),
+            observation(&after_book, 8, 7),
+            observation(&book, 6, 6),
+        ] {
+            assert_eq!(
+                matches_observed_weekly_publish_boundary(
+                    before,
+                    after,
+                    PublishedOrUnchanged,
+                    Some(true)
+                )
+                .unwrap(),
+                Some(false)
+            );
+        }
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                observation(&book, 7, 7),
+                PublishedOrUnchanged,
+                Some(false)
+            )
+            .unwrap(),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn unknown_outcome_or_pending_does_not_infer_publication() {
+        let book = WeeklyBook::empty(1000);
+        let before = observation(&book, 7, 5);
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(before, before, Unknown, Some(true)).unwrap(),
+            None
+        );
+        assert_eq!(
+            matches_observed_weekly_publish_boundary(before, before, PublishedOrUnchanged, None)
+                .unwrap(),
+            None
+        );
+        assert!(
+            matches_observed_weekly_publish_boundary(
+                before,
+                observation(&book, 7, 8),
+                PublishedOrUnchanged,
+                Some(true)
+            )
+            .is_err()
+        );
+    }
+}
