@@ -374,6 +374,12 @@ impl NativeCraftView {
             row[18] = if c.r#type >= 128 { 128 } else { c.r#type as u8 };
             row[19..21]
                 .copy_from_slice(&(if c.r#type >= 128 { 0 } else { c.value as u16 }).to_le_bytes());
+            // Fixed fd72 Mode1WithEquipment repeats ordinary amplification
+            // Type/Value here in the same already-matched actor record.
+            if (1..=4).contains(&c.r#type) {
+                row[27] = c.r#type as u8;
+                row[28..30].copy_from_slice(&(c.value as u16).to_le_bytes());
+            }
             if c.purified_soul {
                 row[83] |= 1;
             }
@@ -577,6 +583,82 @@ mod inventory_quality_reader_tests {
         row[6..10].copy_from_slice(&template_quality.to_le_bytes());
         let original = row;
         view.apply_core(&mut row, 12).unwrap();
+        assert_eq!(row, original);
+    }
+}
+
+#[cfg(test)]
+mod actor_amplification_display_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn existing_actor_renderer_matches_original_nondefault_amplification_bytes() {
+        // Detached existing record display only; not an applied
+        // amplification effect, item ownership or a real character.
+        let item = 100050017u32;
+        let key = 65548;
+        for (kind, value, first_kind, first_value, duplicate) in [
+            (1, 1, 1u8, 1u16, Some((1u8, 1u16))),
+            (2, 257, 2, 257, Some((2, 257))),
+            (3, -1, 3, 65535, Some((3, 65535))),
+            (4, 65536, 4, 0, Some((4, 0))),
+            (0, 42, 0, 42, None),
+            (5, 42, 5, 42, None),
+            (128, 42, 128, 0, None),
+            (-1, 42, 255, 42, None),
+        ] {
+            let mut state = json!({"equipment_craft":{}});
+            state["equipment_craft"][key.to_string()] = serde_json::to_value(CraftState {
+                item: i64::from(item),
+                r#type: kind,
+                value,
+                ..Default::default()
+            })
+            .unwrap();
+            let unchanged = state.clone();
+            let view = NativeCraftView::read(&state).unwrap();
+            let mut row = [0u8; 115];
+            row[1..5].copy_from_slice(&item.to_le_bytes());
+            // Non-amplification source branch leaves these template bytes.
+            row[27..30].copy_from_slice(&[11, 22, 33]);
+            row[7] = 45;
+            row[110] = 67;
+            let mut expected = row;
+            expected[18] = first_kind;
+            expected[19..21].copy_from_slice(&first_value.to_le_bytes());
+            if let Some((kind, value)) = duplicate {
+                expected[27] = kind;
+                expected[28..30].copy_from_slice(&value.to_le_bytes());
+            }
+            view.apply_actor(&mut row, key, item).unwrap();
+            assert_eq!(row, expected);
+            assert_eq!(state, unchanged);
+        }
+    }
+
+    #[test]
+    fn absent_nonmatching_and_malformed_craft_keep_existing_reader_boundaries() {
+        let item = 100050017u32;
+        let key = 65548;
+        let mut row = [0u8; 115];
+        row[1..5].copy_from_slice(&item.to_le_bytes());
+        row[27..30].copy_from_slice(&[11, 22, 33]);
+        let original = row;
+        for state in [
+            json!({}),
+            json!({"equipment_craft":{"65548":{"Item":item+1,"Type":3,"Value":100}}}),
+        ] {
+            let unchanged = state.clone();
+            let view = NativeCraftView::read(&state).unwrap();
+            view.apply_actor(&mut row, key, item).unwrap();
+            assert_eq!(row, original);
+            assert_eq!(state, unchanged);
+        }
+        let malformed = json!({"equipment_craft":{"65548":{"Item":item,"Type":"3","Value":100}}});
+        assert!(NativeCraftView::read(&malformed).is_err());
+        let view = NativeCraftView::read(&json!({})).unwrap();
+        assert!(view.apply_actor(&mut row[..114], key, item).is_err());
         assert_eq!(row, original);
     }
 }

@@ -174,7 +174,7 @@ pub(crate) fn collection_progress_target(body: &[u8]) -> Option<u32> {
         return None;
     }
     let id = u32::from(u16::from_le_bytes([body[2], body[3]]));
-    matches!(id, 3229 | 3233 | 3203 | 3182 | 3209 | 3291).then_some(id)
+    matches!(id, 3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270).then_some(id)
 }
 
 fn progress_ack(quest: u32, remaining: u32) -> [u8; 7] {
@@ -197,7 +197,7 @@ pub(crate) fn collection_progress_response(
     quest: u32,
     now: i64,
 ) -> Result<Vec<u8>, StoreError> {
-    if !matches!(quest, 3229 | 3233 | 3203 | 3182 | 3209 | 3291)
+    if !matches!(quest, 3229 | 3233 | 3203 | 3182 | 3209 | 3291 | 3270)
         || !current_owner
         || runtime.phase != "Town"
         || snapshot.account.id != selected.account_id
@@ -238,6 +238,42 @@ pub(crate) fn collection_progress_response(
         || !catalog.effective_accepted(row, false)?.contains(&quest)
     {
         return Ok(collection_progress_rejected());
+    }
+    // 3270 is the original ordinary Lv38 collection objective (prior
+    // 3269, 3037 x20). The observed count is the existing canonical
+    // account-fixed material projection, never a caller-supplied amount.
+    // Keep the previous scopes' readers and rejection behavior unchanged.
+    if quest == 3270 {
+        if row.level < 38
+            || !completed.contains(&3269)
+            || !catalog.manual_acceptance_scope(quest)
+            || !crate::ordinary_kept_potion::canonical_position_metadata(&state)
+            // A blocked physical material archive is not an ordinary
+            // current pool, even if a contradictory pool also exists.
+            || snapshot
+                .globals
+                .get("AccountFixedMaterialBlocks")
+                .filter(|value| !value.is_null())
+                .is_some_and(|value| {
+                    value.as_object().is_none_or(|blocks| blocks.contains_key(&row.account_id))
+                })
+            || crate::legacy_fixed::eligible_row(snapshot, row)?
+        {
+            return Ok(collection_progress_rejected());
+        }
+        let rows = crate::inventory::rows(&state)?;
+        if state
+            .get("inventory")
+            .is_some_and(|raw| raw.as_array().is_none_or(|items| items.len() != rows.len()))
+            || rows
+                .iter()
+                .map(|r| r.0)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+                != rows.len()
+        {
+            return Ok(collection_progress_rejected());
+        }
     }
     let logical = crate::inventory::runtime_row(snapshot, row, now)?;
     let remaining = NativeQuestProgressView::new(
@@ -967,6 +1003,161 @@ mod npc_tests {
             "NATIVE_ORDINARY_KNOWN_COLLECTION_TRIGGER_BATCH_PASS cases={cases} rejects={rejects} quests=3 shared={shared} multi={multi} locked={locked} sha256={:x} read-only=true no-db=true no-grant=true",
             digest.finalize()
         );
+    }
+
+    #[test]
+    fn ordinary_3270_source_collection_read_only_existing_pool_and_scope() {
+        use crate::store::AccountRecord;
+
+        // Detached read-only fixture values, not an observed real role or
+        // a grant, acceptance, quest completion, or lifecycle receipt.
+        let quest = 3270;
+        assert_eq!(
+            dof100_domain::native_collection_quests::definition(3270)
+                .unwrap()
+                .requirements,
+            &[(3037, 20)]
+        );
+        let runtime = RoomRuntime {
+            phase: "Town".into(),
+            accepted_quests: vec![quest],
+            ..RoomRuntime::default()
+        };
+        let mut row = character(quest);
+        row.level = 38;
+        row.job = 9;
+        row.state_json = json!({
+            "level":38,"grow_type":0,"accepted_quests":[3270],
+            "completed_quests":[3269],"inventory":[]
+        })
+        .to_string();
+        let now = 1_750_000_000;
+        for (amount, remaining) in [(19, 1), (20, 0), (21, 0)] {
+            let globals = json!({"AccountFixedMaterials":{
+                (row.account_id.clone()): {"Version":1,"Revision":1,
+                    "Counts":[0,0,0,0,amount,0,0,0,0,0,0,0]}
+            }});
+            let snapshot = NativeAccountSnapshot {
+                revision: 1,
+                globals: globals.clone(),
+                account: AccountRecord {
+                    id: row.account_id.clone(),
+                    created: 1,
+                    password_hash: None,
+                    other: BTreeMap::new(),
+                },
+                characters: vec![row.clone()],
+            };
+            let selected =
+                crate::selection_switch::source_selected_runtime(&snapshot, &row).unwrap();
+            let selected_before = selected.clone();
+            assert_eq!(
+                collection_progress_response(&snapshot, &selected, &runtime, true, quest, now)
+                    .unwrap(),
+                progress_ack(quest, remaining).to_vec()
+            );
+            assert_eq!(
+                collection_progress_response(&snapshot, &selected, &runtime, false, quest, now)
+                    .unwrap(),
+                collection_progress_rejected()
+            );
+            assert_eq!(
+                collection_progress_response(&snapshot, &selected, &runtime, true, 3271, now)
+                    .unwrap(),
+                collection_progress_rejected()
+            );
+            let no_current_task = RoomRuntime {
+                accepted_quests: vec![],
+                phase: "Town".into(),
+                ..RoomRuntime::default()
+            };
+            assert_eq!(
+                collection_progress_response(
+                    &snapshot,
+                    &selected,
+                    &no_current_task,
+                    true,
+                    quest,
+                    now
+                )
+                .unwrap(),
+                collection_progress_rejected()
+            );
+            for (level, accepted, done) in [
+                (37, json!([3270]), json!([3269])),
+                (38, json!([3270]), json!([])),
+                (38, json!([]), json!([3269])),
+                (38, json!([3270]), json!([3269, 3270])),
+            ] {
+                let mut outside = snapshot.clone();
+                let mut physical = row.clone();
+                physical.level = level;
+                let mut state = physical.state().unwrap();
+                state["level"] = json!(level);
+                state["accepted_quests"] = accepted;
+                state["completed_quests"] = done;
+                physical.state_json = state.to_string();
+                outside.characters[0] = physical.clone();
+                let selected =
+                    crate::selection_switch::source_selected_runtime(&outside, &physical).unwrap();
+                assert_eq!(
+                    collection_progress_response(&outside, &selected, &runtime, true, quest, now)
+                        .unwrap(),
+                    collection_progress_rejected()
+                );
+            }
+            let reader_rejects = |result: Result<Vec<u8>, StoreError>| match result {
+                Ok(value) => value == collection_progress_rejected(),
+                Err(StoreError::InvalidRecord | StoreError::RevisionConflict) => true,
+                Err(_) => false,
+            };
+            for blocked_value in [
+                json!({(row.account_id.clone()):true}),
+                json!({(row.account_id.clone()):null}),
+                json!("malformed"),
+            ] {
+                let mut blocked = snapshot.clone();
+                blocked.globals["AccountFixedMaterialBlocks"] = blocked_value;
+                // A legitimate selected view of the blocked record, if
+                // available, still cannot render a contradictory pool.
+                if let Ok(blocked_selected) =
+                    crate::selection_switch::source_selected_runtime(&blocked, &row)
+                {
+                    assert!(reader_rejects(collection_progress_response(
+                        &blocked,
+                        &blocked_selected,
+                        &runtime,
+                        true,
+                        quest,
+                        now
+                    )));
+                }
+                assert!(reader_rejects(collection_progress_response(
+                    &blocked, &selected, &runtime, true, quest, now
+                )));
+            }
+            let mut malformed = snapshot.clone();
+            malformed.globals["AccountFixedMaterials"][&row.account_id]["Counts"][4] =
+                json!("unknown");
+            assert!(crate::inventory::runtime_row(&malformed, &row, now).is_err());
+            assert!(reader_rejects(collection_progress_response(
+                &malformed, &selected, &runtime, true, quest, now
+            )));
+            // 3037 is in the existing fixed account pool. Locked physical
+            // fixed-cell metadata is invalid, not a second source balance.
+            let mut locked = snapshot.clone();
+            let mut state = row.state().unwrap();
+            state["inventory_locks"] = json!({"367":true});
+            locked.characters[0].state_json = state.to_string();
+            assert!(crate::inventory::runtime_row(&locked, &locked.characters[0], now).is_err());
+            assert!(reader_rejects(collection_progress_response(
+                &locked, &selected, &runtime, true, quest, now
+            )));
+            assert_eq!(snapshot.characters, vec![row.clone()]);
+            assert_eq!(snapshot.globals, globals);
+            assert_eq!(snapshot.revision, 1);
+            assert_eq!(selected, selected_before);
+        }
     }
 
     #[test]

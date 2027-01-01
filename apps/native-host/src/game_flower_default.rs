@@ -318,18 +318,22 @@ pub(super) fn publish_ready(
     let Some(saved) = fresh_owner(session, services, &identity) else {
         return Ok(());
     };
-    let Some(body) = flower_default_display::default_body(
-        saved.own_document.document.as_ref(),
-        &identity.binding.account,
-        identity.binding.character,
-        identity.day,
-    ) else {
-        return Ok(());
-    };
     let Some(fresh) = fresh_owner(session, services, &identity) else {
         return Ok(());
     };
     if fresh != saved || !current(session, services, &initial, &identity, false) {
+        return Ok(());
+    }
+    let Some(body) = flower_default_display::ready_body(
+        saved.own_document.document.as_ref(),
+        &identity.binding.account,
+        identity.binding.character,
+        saved.row.level,
+        identity.day,
+    ) else {
+        return Ok(());
+    };
+    if !current(session, services, &initial, &identity, false) {
         return Ok(());
     }
     writer.write_packet(
