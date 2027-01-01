@@ -1,0 +1,38 @@
+name: Ordinary source flower display lifecycle and avatar tint
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.head_ref == 'feat/ordinary-flower-first-display-avatar-part'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Focused ordinary display tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'flower_default_display::tests::' 2>&1 | tee /tmp/flower-tint-1.log
+          grep -F '4 passed; 0 failed;' /tmp/flower-tint-1.log
+          echo 'FLOWER_TINT_PASS_1_4'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'game::flower_default_delivery::successful_flower_display_tests::' 2>&1 | tee /tmp/flower-tint-2.log
+          grep -F '1 passed; 0 failed;' /tmp/flower-tint-2.log
+          echo 'FLOWER_TINT_PASS_2_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'game::flower_default_delivery::daily_refusal::tests::' 2>&1 | tee /tmp/flower-tint-3.log
+          grep -F '2 passed; 0 failed;' /tmp/flower-tint-3.log
+          echo 'FLOWER_TINT_PASS_3_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'avatar_inventory::tests::' 2>&1 | tee /tmp/flower-tint-4.log
+          grep -F '3 passed; 0 failed;' /tmp/flower-tint-4.log
+          echo 'FLOWER_TINT_PASS_4_3'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'avatar_inventory::scene_part_display_tests::' 2>&1 | tee /tmp/flower-tint-5.log
+          grep -F '1 passed; 0 failed;' /tmp/flower-tint-5.log
+          echo 'FLOWER_TINT_PASS_5_1'
+          echo 'FLOWER_TINT_ALL_PASS_11'

@@ -97,13 +97,13 @@ pub(crate) fn default_body(
 /// subset. The existing closed-ready current Lv1 caller and two fresh
 /// owner reads remain mandatory. No use by the daily refusal or any writer.
 /// Source fd72 GameServer.FlowerAttendance.cs 9c573885 (PublishFlower03Async).
-fn silent_nondefault_body(
+fn source_nondefault_panel(
     document: Option<&Value>,
     owner: &str,
     character: u16,
     level: u8,
     service_day: i32,
-) -> Option<[u8; 37]> {
+) -> Option<(StoredFlowerProgress, flower_panel::FlowerPanel, i32)> {
     if owner.is_empty() || character == 0 || level != 1 || service_day <= 0 {
         return None;
     }
@@ -188,6 +188,18 @@ fn silent_nondefault_body(
         },
         &progress,
     )?;
+    Some((progress, panel, recipient))
+}
+
+fn silent_nondefault_body(
+    document: Option<&Value>,
+    owner: &str,
+    character: u16,
+    level: u8,
+    service_day: i32,
+) -> Option<[u8; 37]> {
+    let (progress, panel, recipient) =
+        source_nondefault_panel(document, owner, character, level, service_day)?;
     // Always assume a first display; a subsequent display cannot cause
     // additional text. Lv1 excludes the level>=17 ordinary clear hint.
     // Guard every remaining source hint before rendering only the panel.
@@ -216,6 +228,59 @@ pub(crate) fn ready_body(
     }
     default_body(document, owner, character, service_day)
         .or_else(|| silent_nondefault_body(document, owner, character, level, service_day))
+}
+/// Source-ready read shape. The caller has already proved the same
+/// current owner/sole-role roster and derives first only from successful
+/// display memory, never from a client field or a gameplay receipt.
+pub(crate) struct ReadyDisplay {
+    pub(crate) body: [u8; 37],
+    pub(crate) hint: Option<String>,
+}
+
+pub(crate) fn ready_display(
+    document: Option<&Value>,
+    owner: &str,
+    character: u16,
+    level: u8,
+    service_day: i32,
+    first: bool,
+) -> Option<ReadyDisplay> {
+    if let Some(body) = ready_body(document, owner, character, level, service_day) {
+        return Some(ReadyDisplay { body, hint: None });
+    }
+    let (progress, panel, recipient) =
+        source_nondefault_panel(document, owner, character, level, service_day)?;
+    // Only the ordinary ready/Added read, where beforeClear is absent.
+    // Lv1 remains mandatory. No higher-level or real clear hint is inferred.
+    let mut hint = String::new();
+    if first {
+        if panel.daily_ready {
+            hint.push_str("今天已通关 2 次。请用想收奖励的角色回城打开花篮，已打开时请关掉再开。签到成功后奖励会寄到该角色邮箱。累计奖励请另点领取。");
+        }
+        if progress.flower_day == service_day
+            && progress.tasks_day == service_day
+            && recipient > 0
+            && recipient != i32::from(character)
+        {
+            // The existing source-proven current roster contains exactly
+            // this role, so another historical recipient is not in it.
+            // Source OnlineMailbox fallback, no new lookup or recipient.
+            hint.push_str("今天的签到奖励已寄至当时角色的邮箱。");
+        }
+        let due = [8, 16, 24, 32]
+            .into_iter()
+            .zip(panel.available_bouquets)
+            .filter(|(_, shown)| *shown)
+            .map(|(threshold, _)| threshold.to_string())
+            .collect::<Vec<_>>();
+        if !due.is_empty() {
+            hint.push_str(&format!("第 {} 格累计奖励可另领。", due.join("、")));
+        }
+    }
+    Some(ReadyDisplay {
+        body: panel.display_body(),
+        hint: (!hint.is_empty()).then(|| format!("赛丽亚的瑰丽花篮 · {hint}")),
+    })
 }
 
 #[cfg(test)]
@@ -328,5 +393,78 @@ mod tests {
         let mut bad = before.clone();
         bad["Festivals"]["other"] = json!({});
         assert_eq!(ready_body(Some(&bad), "owner", 1, 1, day), None);
+    }
+
+    #[test]
+    fn source_ready_display_first_text_and_subsequent_panel() {
+        let day = 739_979;
+        let mut account = NativeFestivalCatalog::pinned()
+            .unwrap()
+            .normalize_account(None)
+            .unwrap();
+        account["FlowerDay"] = json!(day - 1);
+        account["FlowerCount"] = json!(16);
+        account["Flower03"] = json!({
+            "Day": day, "Proper": 2, "Character": 1, "Entry": 1,
+            "Paid": 0, "LastStart": 16, "DailyRecipient": 0, "BouquetRecipients": null
+        });
+        let document = |account: &Value| json!({"Festivals":{"owner":account}});
+        // Synthetic observed source shape only; no actual gameplay fact.
+        let before = document(&account);
+        let first = ready_display(Some(&before), "owner", 1, 1, day, true).unwrap();
+        assert_eq!(
+            first.hint.as_deref(),
+            Some(concat!(
+                "赛丽亚的瑰丽花篮 · 今天已通关 2 次。请用想收奖励的角色回城打开花篮，",
+                "已打开时请关掉再开。签到成功后奖励会寄到该角色邮箱。累计奖励请另点领取。",
+                "第 8、16 格累计奖励可另领。"
+            ))
+        );
+        let next = ready_display(Some(&before), "owner", 1, 1, day, false).unwrap();
+        assert_eq!(next.body, first.body);
+        assert_eq!(next.hint, None);
+        assert_eq!(before, document(&account));
+        assert_eq!(
+            ready_display(None, "owner", 1, 1, day, true).unwrap().hint,
+            None
+        );
+
+        account["FlowerDay"] = json!(day);
+        account["Flower03"]["DailyRecipient"] = json!(2);
+        let observed = document(&account);
+        let display = ready_display(Some(&observed), "owner", 1, 1, day, true).unwrap();
+        assert_eq!(
+            display.hint.as_deref(),
+            Some(
+                "赛丽亚的瑰丽花篮 · 今天的签到奖励已寄至当时角色的邮箱。第 8、16 格累计奖励可另领。"
+            )
+        );
+        assert_eq!(
+            ready_display(Some(&observed), "owner", 1, 1, day, false)
+                .unwrap()
+                .hint,
+            None
+        );
+        assert!(ready_display(Some(&observed), "wrong", 1, 1, day, true).is_none());
+        assert!(ready_display(Some(&observed), "owner", 1, 17, day, true).is_none());
+
+        // Source At(day,count) clears DailyRecipient when Flower03.Day
+        // rolls forward, even if the independently stored FlowerDay is
+        // already today. Never leak the historical recipient hint.
+        account["FlowerCount"] = json!(3);
+        account["Flower03"]["Day"] = json!(day - 1);
+        account["Flower03"]["LastStart"] = json!(1);
+        let mixed = document(&account);
+        assert!(ready_body(Some(&mixed), "owner", 1, 1, day).is_none());
+        let projected = ready_display(Some(&mixed), "owner", 1, 1, day, true).unwrap();
+        assert_eq!(projected.hint, None);
+        let slots: [i32; 8] = std::array::from_fn(|i| {
+            i32::from_le_bytes(projected.body[5 + i * 4..9 + i * 4].try_into().unwrap())
+        });
+        assert_eq!(slots, [3, 0, 0, 0, 0, 0, 0, 3]);
+
+        account["Flower03"]["Entry"] = json!(null);
+        assert!(ready_display(Some(&document(&account)), "owner", 1, 1, day, true).is_none());
+        assert!(ready_display(Some(&document(&account)), "owner", 1, 1, day, false).is_none());
     }
 }
