@@ -17,9 +17,111 @@ fn adventurer(level: u8) -> CharacterRecord {
 }
 
 #[test]
+#[ignore = "requires private J index"]
+fn hope_market_keeps_harlem_closed() {
+    use crate::town_movement::resume::market_allowed;
+    let mut row = adventurer(86);
+    let mut state = row.state().unwrap();
+    state["completed_quests"] = json!([3427]);
+    row.state_json = state.to_string();
+    assert!(market_allowed(&row, 1).unwrap());
+    assert!(!market_allowed(&row, 4).unwrap());
+    state["completed_quests"] = json!([3427, 6170]);
+    row.state_json = state.to_string();
+    assert!(market_allowed(&row, 4).unwrap());
+    for area in [0, 2, 3, 5] {
+        assert!(!market_allowed(&row, area).unwrap());
+    }
+    row.level = 85;
+    for area in [1, 4] {
+        assert!(!market_allowed(&row, area).unwrap());
+    }
+}
+
+#[test]
 #[ignore = "requires private AradForge story86 index"]
 fn abyss_dialogues_require_an_eligible_accepted_character() {
     crate::campaign86::validate_release().unwrap();
+    if crate::campaign86::j_profile() {
+        for (id, level) in crate::campaign86::CUBE_GATES {
+            assert!(accept(&adventurer(level - 1), id).is_none(), "below {id}");
+            if level > 86 {
+                continue;
+            }
+            let mut r = adventurer(level);
+            let mut initial = r.state().unwrap();
+            initial["ex_equip_slot_stat"] = json!(3);
+            r.state_json = initial.to_string();
+            let row = accept(&r, id).expect("gate accept");
+            let mut s = snapshot(&row);
+            let key = &row.account_id;
+            let town = RoomRuntime {
+                phase: "Town".into(),
+                accepted_quests: vec![id],
+                ..Default::default()
+            };
+            let progress = |s: &crate::store::NativeAccountSnapshot| {
+                let selected = crate::selection_switch::source_selected_runtime(s, &row).unwrap();
+                crate::quest_arrival::collection_progress_response(
+                    s, &selected, &town, true, id, 1798300000,
+                )
+                .unwrap()
+            };
+            let body = [33, 0, id as u8, (id >> 8) as u8, 0, 0];
+            assert_eq!(
+                crate::quest_arrival::collection_progress_target(&body),
+                Some(id)
+            );
+            assert_eq!(
+                progress(&s),
+                [1, id as u8, (id >> 8) as u8, 1, 0, 0, 0],
+                "{id}"
+            );
+            assert!(
+                crate::quest_complete::campaign_handin(&s, &row, id)
+                    .unwrap()
+                    .is_none()
+            );
+            s.globals["AccountFixedMaterials"][key]["Counts"][4] = json!(1);
+            assert_eq!(progress(&s), [1, id as u8, (id >> 8) as u8, 0, 0, 0, 0]);
+            assert_eq!(
+                crate::quest_arrival::collection_progress_response(
+                    &s, &row, &town, true, id, 1798300000
+                )
+                .unwrap(),
+                progress(&s),
+                "post-accept saved row {id}"
+            );
+            let next = crate::quest_complete::campaign_handin(&s, &row, id)
+                .unwrap()
+                .unwrap_or_else(|| panic!("pay {id}"));
+            let state = next.state().unwrap();
+            assert_eq!(state["ex_equip_slot_stat"], if id == 6170 { 19 } else { 3 });
+            assert!(
+                quests::ids(&state, "completed_quests")
+                    .unwrap()
+                    .contains(&id)
+            );
+            s.globals = crate::quest_shared_cube::updated_globals(&s, key, id)
+                .unwrap()
+                .unwrap();
+            assert_eq!(s.globals["AccountFixedMaterials"][key]["Counts"][4], 0);
+            s.characters[0] = next.clone();
+            if let Some(after) = accept(&next, id) {
+                assert!(
+                    !quests::accepted_ids(&after.state().unwrap())
+                        .unwrap()
+                        .contains(&id)
+                );
+            }
+            assert!(
+                crate::quest_complete::campaign_handin(&s, &next, id)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        return;
+    }
     for (id, level) in [(4539u32, 81), (2002, 85)] {
         assert!(accept(&adventurer(level - 1), id).is_none());
         let row = accept(&adventurer(level), id).expect("accept");

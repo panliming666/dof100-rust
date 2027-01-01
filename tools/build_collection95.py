@@ -8,6 +8,7 @@ import subprocess
 
 from build_story86 import decode, field, numbers
 
+J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
 I_SHA = "e3e50d5e769fc4363c5317002b6ca9535b139543a12a0a186ef7b14114c9fa04"
 
 
@@ -229,8 +230,8 @@ def main():
     for key in ("forge", "pvf", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
     args = parser.parse_args()
-    if hashlib.sha256(args.pvf.read_bytes()).hexdigest() != I_SHA:
-        raise ValueError("expected I client")
+    if hashlib.sha256(args.pvf.read_bytes()).hexdigest() not in (I_SHA, J_SHA):
+        raise ValueError("expected I or J client")
     with subprocess.Popen([args.forge, "run", args.pvf, "--jsonl", "--quiet"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:

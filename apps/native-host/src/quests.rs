@@ -249,6 +249,12 @@ impl NativeQuestCatalog {
                 ))?;
                 if crate::campaign86::single_awakening() {
                     for q in &mut catalog.rows {
+                        if crate::campaign86::cube_gate(q.id) {
+                            if q.id == 6170 {
+                                q.min = 86;
+                            }
+                            q.previous.clear();
+                        }
                         match q.awakening {
                             1 if !northmyre(q.id) => q.previous = vec![3427],
                             2 => q.previous.clear(),

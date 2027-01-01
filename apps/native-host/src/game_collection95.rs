@@ -43,8 +43,13 @@ struct Rule {
     days: u8,
     avatar: Option<choices::Avatar>,
     pet: bool,
+    #[serde(skip)]
+    hope_equipment: bool,
 }
 pub(crate) fn validate() -> Result<(), StoreError> {
+    if crate::campaign86::j_profile() {
+        hope_catalog()?;
+    }
     catalog().map(|_| ())
 }
 
@@ -56,6 +61,95 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     })
     .as_ref()
     .ok_or(BAD)
+}
+
+const HOPE_BEFORE: u32 = 100000000;
+const HOPE_AFTER: u32 = 100000065;
+fn hope_goods(item: u32) -> bool {
+    item == crate::hope_gear::FRAGMENT || crate::hope_gear::BOXES.contains(&item)
+}
+
+// Preserve the pinned legacy catalog exactly. Both Black Market shops share
+// the same atomic purchase/open machinery but never enables unrelated stock.
+fn hope_catalog() -> Result<&'static Catalog, StoreError> {
+    use crate::hope_gear::{BOXES, BRIGHT, FRAGMENT, options};
+    static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let limit = i64::from(i32::MAX);
+        let mut rules = Catalog::new();
+        rules.insert(
+            BRIGHT,
+            Rule {
+                limit,
+                material: true,
+                ..Default::default()
+            },
+        );
+        rules.insert(
+            FRAGMENT,
+            Rule {
+                limit,
+                shop: HOPE_BEFORE,
+                material: true,
+                cost: [BRIGHT, 1],
+                ..Default::default()
+            },
+        );
+        for source in BOXES {
+            let mut groups = BTreeMap::<(u8, u8), Vec<[u32; 3]>>::new();
+            for (id, tab, sub) in options(source) {
+                groups.entry((tab, sub)).or_default().push([id, 1, 3]);
+                if rules
+                    .insert(
+                        id,
+                        Rule {
+                            limit: 1,
+                            hope_equipment: true,
+                            ..Default::default()
+                        },
+                    )
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            let choices = groups
+                .into_iter()
+                .map(|((tab, sub), items)| (tab, sub, items))
+                .collect();
+            rules.insert(
+                source,
+                Rule {
+                    shop: HOPE_BEFORE,
+                    level: 86,
+                    jobs: u16::MAX,
+                    limit,
+                    cost: [FRAGMENT, if source == 10307547 { 900 } else { 500 }],
+                    is_box: true,
+                    choices,
+                    choose: 1,
+                    ..Default::default()
+                },
+            );
+        }
+        (rules.len() == 1160).then_some(rules)
+    })
+    .as_ref()
+    .ok_or(BAD)
+}
+fn shop_rules(item: u32) -> Result<&'static Catalog, StoreError> {
+    if crate::campaign86::j_profile() && hope_goods(item) {
+        hope_catalog()
+    } else {
+        catalog()
+    }
+}
+fn durability(item: i64) -> Option<u16> {
+    if crate::campaign86::j_profile() && crate::hope_gear::is_gear(item) {
+        crate::repair_catalog::max_durability(item.try_into().ok()?).ok()
+    } else {
+        Some(0)
+    }
 }
 
 enum Action {
@@ -72,12 +166,19 @@ enum Action {
     },
 }
 fn purchase(body: &[u8], room: &crate::room_loading::RoomRuntime) -> Result<Action, StoreError> {
-    if body.len() != 17 || body[16] != 0 || (room.town, room.area) != (39, 0) {
+    if body.len() != 17 || body[16] != 0 {
         return Err(BAD);
     }
     let read = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
     let (item, count, shop, npc) = (read(0), read(4), read(8), read(12));
-    if !matches!((shop, npc), (10255, 200114) | (10256, 200115)) || !(1..=65535).contains(&count) {
+    let valid = match (room.town, room.area, shop, npc) {
+        (39, 0, 10255, 200114) | (39, 0, 10256, 200115) => !hope_goods(item),
+        (54, 0..=1, HOPE_BEFORE, 611) | (54, 1, HOPE_AFTER, 100000175) => {
+            crate::campaign86::j_profile() && hope_goods(item)
+        }
+        _ => false,
+    };
+    if !valid || !(1..=65535).contains(&count) {
         return Err(BAD);
     }
     Ok(Action::Buy { shop, item, count })
@@ -174,15 +275,21 @@ impl Stock<'_> {
             r.2 += count;
             return Ok((r.0, r.2));
         }
-        let slot = (65..=176)
-            .find(|&s| usable(s) && !self.bag.iter().any(|v| v.0 == s))
-            .ok_or(BAD)?;
+        let slot = (if rule.hope_equipment {
+            9..=64
+        } else {
+            65..=176
+        })
+        .find(|&s| usable(s) && !self.bag.iter().any(|v| v.0 == s))
+        .ok_or(BAD)?;
         self.bag.push((slot, i64::from(item), count));
         Ok((slot, count))
     }
 }
 fn position(state: &Value, rule: &Rule, slot: i32) -> bool {
-    if rule.material {
+    if rule.hope_equipment {
+        (9..=40 + crate::tutorial_flags::expansion(state)).contains(&slot)
+    } else if rule.material {
         crate::terranium_sale::material_slot(state, slot)
     } else {
         (65..=96 + crate::tutorial_flags::expansion(state)).contains(&slot)
@@ -203,6 +310,30 @@ fn plan(
     random: &mut impl LootRandom,
 ) -> Result<(CharacterRecord, Value, Receipt), StoreError> {
     let state = physical.state()?;
+    let (Action::Open { item, .. } | Action::Buy { item, .. }) = &action;
+    if hope_goods(*item) {
+        if !crate::campaign86::j_profile() || physical.level < 86 || physical.job >= 16 {
+            return Err(BAD);
+        }
+        let done = crate::quests::NativeQuestCatalog::pinned()?.effective_completed(physical)?;
+        let early = done.contains(&6170);
+        let original = physical.level >= 90 && done.contains(&5936);
+        if !early && !original {
+            return Err(BAD);
+        }
+        // The early unlock only introduces 611. Liberation changes both
+        // NPC and shop and must not synthesize any Black Market quests.
+        if let Action::Buy { shop, .. } = &action {
+            let allowed = if done.contains(&6356) {
+                *shop == HOPE_AFTER && done.contains(&5936) && done.contains(&6045)
+            } else {
+                *shop == HOPE_BEFORE
+            };
+            if !allowed {
+                return Err(BAD);
+            }
+        }
+    }
     let bag = crate::period_inventory::effective_inventory(&state, now);
     if bag.iter().map(|r| r.0).collect::<BTreeSet<_>>().len() != bag.len()
         || bag.iter().any(|r| r.2 <= 0)
@@ -220,7 +351,8 @@ fn plan(
         Action::Buy { shop, item, count } => {
             let rule = rules.get(&item).ok_or(BAD)?;
             if shop == 0
-                || shop != rule.shop
+                || (shop != rule.shop
+                    && !(shop == HOPE_AFTER && rule.shop == HOPE_BEFORE && hope_goods(item)))
                 || (rule.is_box && !rule.opens())
                 || count == 0
                 || (rule.price == 0 && rule.cost[0] == 0)
@@ -273,7 +405,7 @@ fn plan(
         u32::try_from(id)
             .ok()
             .filter(|i| rules.contains_key(i))
-            .map(|_| 0)
+            .and_then(|_| durability(id))
     })?
     .ok_or(BAD)?;
     let mut actual = crate::period_inventory::effective_inventory(&next.state()?, now);
@@ -312,8 +444,16 @@ fn commit(
     let before = crate::inventory::runtime_row(&live, &physical, now)?.state()?;
     let mut globals = live.globals.clone();
     let pool = &mut globals["AccountFixedMaterials"][&selected.account_id];
+    let (Action::Open { item, .. } | Action::Buy { item, .. }) = &action;
+    if hope_goods(*item)
+        && !s.endpoint.binding()?.is_some_and(|binding| {
+            binding.character == physical.id && binding.account == physical.account_id
+        })
+    {
+        return Err(BAD);
+    }
     let (candidate, updated, receipt) = plan(
-        catalog()?,
+        shop_rules(*item)?,
         &physical,
         pool.clone(),
         action,
@@ -352,8 +492,14 @@ fn publish_gift(
         let next = current.iter().find(|r| r.0 == slot);
         if prior != next {
             let (item, count) = next.map_or((i64::from(u32::MAX), 0), |r| (r.1, r.2));
-            let body =
-                crate::ordinary3_pickup::item_update(&after, slot, item, count, 0).map_err(db)?;
+            let body = crate::ordinary3_pickup::item_update(
+                &after,
+                slot,
+                item,
+                count,
+                durability(item).ok_or_else(|| db(BAD))?,
+            )
+            .map_err(db)?;
             send(w, 0, 14, &body)?;
         }
     }
@@ -391,12 +537,12 @@ pub(super) fn apply(
     }
     let now = millis.div_euclid(1000);
     let action = if opcode == 21 {
-        if body.len() < 12
-            || !matches!(
-                u32::from_le_bytes(body[8..12].try_into().unwrap()),
-                10255 | 10256
-            )
-        {
+        if body.len() < 12 {
+            return Ok(false);
+        }
+        let shop = u32::from_le_bytes(body[8..12].try_into().unwrap());
+        let item = u32::from_le_bytes(body[..4].try_into().unwrap());
+        if !(matches!(shop, 10255 | 10256) || crate::campaign86::j_profile() && hope_goods(item)) {
             return Ok(false);
         }
         purchase(body, &s.room_runtime)
@@ -413,7 +559,7 @@ pub(super) fn apply(
         else {
             return Ok(false);
         };
-        if !catalog().is_ok_and(|c| c.get(&item).is_some_and(|r| r.opens())) {
+        if !shop_rules(item).is_ok_and(|c| c.get(&item).is_some_and(|r| r.opens())) {
             return Ok(false);
         }
         opening(body, item)
@@ -506,6 +652,90 @@ mod tests {
         pick: i64,
     ) -> Result<(CharacterRecord, Value, Receipt), StoreError> {
         plan(catalog()?, row, pool, action, 1798300000, &mut Pick(pick))
+    }
+    #[test]
+    #[ignore = "private J profile"]
+    fn hope_conversion_exchange_and_native_choice() {
+        use crate::hope_gear::{BOXES, BRIGHT, FRAGMENT, options};
+        let apply = |r: &CharacterRecord, action: Action| {
+            plan(
+                hope_catalog().unwrap(),
+                r,
+                pool(),
+                action,
+                1798300000,
+                &mut Pick(0),
+            )
+        };
+        let mut row = user(json!([[121, BRIGHT, 900]]));
+        assert!(apply(&row, buy(HOPE_BEFORE, FRAGMENT, 900)).is_err());
+        let mut state = row.state().unwrap();
+        state["completed_quests"] = json!([6170]);
+        row.state_json = state.to_string();
+        assert!(apply(&row, buy(10256, FRAGMENT, 900)).is_err());
+        if !crate::campaign86::j_profile() {
+            assert!(apply(&row, buy(HOPE_BEFORE, FRAGMENT, 900)).is_err());
+            return;
+        }
+        let request = |town, area, shop, npc| {
+            let room = crate::room_loading::RoomRuntime {
+                town,
+                area,
+                ..Default::default()
+            };
+            let body = [FRAGMENT, 900, shop, npc]
+                .into_iter()
+                .flat_map(u32::to_le_bytes)
+                .chain([0])
+                .collect::<Vec<_>>();
+            purchase(&body, &room)
+        };
+        assert!(request(39, 0, 10255, 200114).is_err());
+        assert!(request(54, 1, HOPE_BEFORE, 100000175).is_err());
+        assert!(request(54, 2, HOPE_BEFORE, 611).is_err());
+        assert!(request(54, 0, HOPE_AFTER, 100000175).is_err());
+        let after = || request(54, 1, HOPE_AFTER, 100000175).unwrap();
+        assert!(apply(&row, after()).is_err());
+        let (base, _, _) = apply(&row, request(54, 1, HOPE_BEFORE, 611).unwrap()).unwrap();
+        assert_eq!(base.state().unwrap()["completed_quests"], json!([6170]));
+        for (ids, allowed) in [
+            (json!([6170, 6356]), false),
+            (json!([6170, 5936, 6356]), false),
+            (json!([6170, 5936, 6045, 6356]), true),
+        ] {
+            state["completed_quests"] = ids;
+            row.state_json = state.to_string();
+            assert!(apply(&row, buy(HOPE_BEFORE, FRAGMENT, 900)).is_err());
+            assert_eq!(apply(&row, after()).is_ok(), allowed);
+        }
+        row.level = 90;
+        state["completed_quests"] = json!([5936]);
+        row.state_json = state.to_string();
+        assert!(apply(&row, request(54, 0, HOPE_BEFORE, 611).unwrap()).is_ok());
+        state["completed_quests"] = json!([5936, 6045, 6356]);
+        row.state_json = state.to_string();
+        assert!(apply(&row, after()).is_ok());
+        assert_eq!(
+            base.state().unwrap()["inventory"],
+            json!([[121, FRAGMENT, 900]])
+        );
+        for b in BOXES {
+            let (held, _, _) = apply(&base, buy(HOPE_BEFORE, b, 1)).unwrap();
+            let cost = if b == 10307547 { 900 } else { 500 };
+            let expected = if cost == 900 {
+                json!([[65, b, 1]])
+            } else {
+                json!([[65, b, 1], [121, FRAGMENT, 400]])
+            };
+            assert_eq!(held.state().unwrap()["inventory"], expected);
+            assert!(apply(&held, choose(b, 0, 0, &[1], &[])).is_err());
+            for (id, tab, sub) in options(b) {
+                let open = || choose(b, tab, sub, &[id], &[]);
+                let (out, _, _) = apply(&held, open()).unwrap();
+                assert_eq!(out.state().unwrap()["inventory"][0], json!([9, id, 1]));
+                assert!(apply(&out, open()).is_err());
+            }
+        }
     }
     #[test]
     fn native_shop_and_gift_shapes() {

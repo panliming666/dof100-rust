@@ -63,6 +63,18 @@ pub struct TownResumeCatalog {
     exits: Vec<Exit>,
     blade_allowed_towns: Vec<u32>,
 }
+/// Early dock access is confined to Black Market street and the Hope gate.
+/// Unlocking Hope must not complete the Harlem campaign or open its dungeons.
+pub(crate) fn market_allowed(row: &CharacterRecord, area: u32) -> Result<bool, StoreError> {
+    let quests = NativeQuestCatalog::pinned()?.effective_completed(row)?;
+    Ok(match area {
+        1 => row.level >= 86 && quests.contains(&3427) || row.level >= 90 && quests.contains(&5936),
+        4 => row.level >= 86 && quests.contains(&6170),
+        0 | 2 | 3 => row.level >= 90 && quests.contains(&5936),
+        _ => false,
+    })
+}
+
 impl TownResumeCatalog {
     /// The verified, pinned Source metadata is part of native-host resources.
     /// Runtime neither executes C# nor reads oracle fixtures.
@@ -137,7 +149,8 @@ impl TownResumeCatalog {
         else {
             return Ok(false);
         };
-        if row.level < entry.rule.level
+        let market = position.town == 54 && crate::campaign86::j_profile();
+        if (!market && row.level < entry.rule.level)
             || !entry.rule.walkable.iter().any(|b| {
                 i64::from(position.x) >= i64::from(b.x)
                     && i64::from(position.x) <= i64::from(b.x) + i64::from(b.width)
@@ -146,6 +159,9 @@ impl TownResumeCatalog {
             })
         {
             return Ok(false);
+        }
+        if market {
+            return market_allowed(row, position.area);
         }
         Ok(entry.rule.quest == 0
             || NativeQuestCatalog::pinned()?

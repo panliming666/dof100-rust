@@ -288,7 +288,15 @@ impl NativeQuestProgressCatalog {
                     "../resources/native-entry/quest-progress.json"
                 ))?;
                 if crate::campaign86::single_awakening() {
-                    for (id, _) in crate::quests::NativeQuestCatalog::pinned()?.awakening_steps() {
+                    let gates = crate::campaign86::CUBE_GATES
+                        .into_iter()
+                        .filter(|_| crate::campaign86::j_profile())
+                        .map(|(id, _)| (id, 1));
+                    for (id, qty) in crate::quests::NativeQuestCatalog::pinned()?
+                        .awakening_steps()
+                        .map(|(id, _)| (id, 100))
+                        .chain(gates)
+                    {
                         catalog.kinds.insert(id, "collection".into());
                         catalog.npc.remove(&id);
                         catalog.clears.remove(&id);
@@ -296,7 +304,7 @@ impl NativeQuestProgressCatalog {
                         catalog.collections.insert(
                             id,
                             Collection {
-                                requirements: vec![crate::quest_shared_cube::ITEM, 100],
+                                requirements: vec![crate::quest_shared_cube::ITEM, qty],
                             },
                         );
                     }

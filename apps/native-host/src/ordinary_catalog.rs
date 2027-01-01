@@ -197,6 +197,7 @@ pub(crate) fn district(dungeon: u32) -> Option<OrdinaryDistrict> {
 /// admitted to the native ordinary gate selector synchronization.
 pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
     matches!((town, area), (38, 2) | (14, 2) | (22, 2))
+        || ((town, area) == (54, 4) && crate::campaign86::j_profile())
 }
 
 pub fn base_map(dungeon: u32, map: u32) -> Result<bool, StoreError> {

@@ -301,7 +301,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(invalid().into());
     }
     if campaign86::anton_enabled() && !campaign86::single_awakening() {
-        return Err("Anton requires the radio I client profile".into());
+        return Err("Anton requires the radio I or J client profile".into());
     }
     let certs = CertificateDer::pem_file_iter(setting("DNF100_TLS_CERT")?)?
         .collect::<Result<Vec<_>, _>>()?;

@@ -172,6 +172,15 @@ impl SkillSwitchCatalog {
                 return Ok(false);
             }
         }
+        if crate::campaign86::j_profile() {
+            if crate::hope_gear::is_gear(item) {
+                return Ok(crate::hope_gear::wearable(item, slot, row.job, row.level));
+            }
+            // J grants the ear slot early solely for the verified Hope set.
+            if slot == 20 && row.level < 90 {
+                return Ok(false);
+            }
+        }
         Ok(minimum <= i32::from(row.level) || minimum <= i32::from(row.level) + 10 && contract)
     }
     fn allowed_bag(&self, state: &Value, item: i64, slot: i32) -> bool {

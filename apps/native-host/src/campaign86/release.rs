@@ -68,6 +68,7 @@ fn registered(book: &Campaign, dungeon: u32) -> bool {
         9501 | 9502 | 9503 | 9507 | crate::wisdom_pillar::DUNGEON
     ) && (crate::ordinary_catalog::native_ordinary(dungeon)
         || matches!(dungeon, 123 | 124 | 5100)
+        || (super::j_profile() && dungeon == 8523)
         || book.directory.entries.iter().any(|e| e.dungeon == dungeon))
 }
 

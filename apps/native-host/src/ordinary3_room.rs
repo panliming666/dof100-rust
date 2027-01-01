@@ -271,12 +271,16 @@ fn doors_allow(
     at(here) & outgoing != 0 && at(next) & incoming != 0
 }
 /// Validate the pillar cell and reserve actor IDs after every original spawn.
-pub(crate) fn pillar_cell(dungeon: u32, x: u8, y: u8) -> Result<(u32, u16), StoreError> {
+pub(crate) fn pillar_cell(dungeon: u32, x: u8, y: u8) -> Result<([u32; 3], u16), StoreError> {
     let (cells, maps) = base_catalog(dungeon)?;
-    let cell = cells
-        .iter()
-        .find(|c| (c.x, c.y) == (x, y))
-        .ok_or_else(invalid)?;
+    // The legacy index still describes I. J moves its seal to the physical
+    // start cell, keeping ordinary actor IDs and the original routing grid.
+    let cell = if crate::campaign86::j_profile() {
+        cells.first()
+    } else {
+        cells.iter().skip(1).find(|c| (c.x, c.y) == (x, y))
+    }
+    .ok_or_else(invalid)?;
     let map = maps.iter().find(|m| m.map == cell.id).ok_or_else(invalid)?;
     let base = maps
         .iter()
@@ -284,10 +288,13 @@ pub(crate) fn pillar_cell(dungeon: u32, x: u8, y: u8) -> Result<(u32, u16), Stor
         .map(|a| a.id)
         .max()
         .ok_or_else(invalid)?;
-    if map.actors.len() > 200 || cells.first().is_some_and(|c| c.id == cell.id) {
+    if map.actors.len() > 200 || cells.iter().filter(|c| c.id == cell.id).count() != 1 {
         return Err(invalid());
     }
-    Ok((cell.id, u16::try_from(base + 1).map_err(|_| invalid())?))
+    Ok((
+        [cell.x.into(), cell.y.into(), cell.id],
+        u16::try_from(base + 1).map_err(|_| invalid())?,
+    ))
 }
 
 fn filtered(dungeon: u32, map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>, StoreError> {

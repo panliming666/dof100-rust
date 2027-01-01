@@ -126,11 +126,34 @@ pub struct Campaign {
 /// The independent client profile keeps original IDs and awakening rewards,
 /// but replaces the material and dungeon objectives with one shared payment.
 pub const SINGLE_PVF: &str = "E3E50D5E769FC4363C5317002B6CA9535B139543A12A0A186EF7B14114C9FA04";
+pub const J_PVF: &str = "9ED0EC04E15ACAC395CCC868A1AFFFA7EEB4663849DE44B3D586B33DCB39C2E1";
+pub fn j_profile() -> bool {
+    static PROFILE: OnceLock<bool> = OnceLock::new();
+    *PROFILE.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR").is_some()
+            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(J_PVF))
+    })
+}
+// Only the regional unlocks and Operation Hope. Region gates and ticket
+// charges still apply when selecting a dungeon.
+pub(crate) const CUBE_GATES: [(u32, u8); 7] = [
+    (6880, 71),
+    (4391, 77),
+    (4539, 81),
+    (2002, 85),
+    (2900, 86),
+    (6080, 90),
+    (6170, 86),
+];
+pub(crate) fn cube_gate(id: u32) -> bool {
+    j_profile() && CUBE_GATES.iter().any(|q| q.0 == id)
+}
 pub fn single_awakening() -> bool {
     static PROFILE: OnceLock<bool> = OnceLock::new();
     *PROFILE.get_or_init(|| {
         std::env::var_os("DNF100_STORY86_DIR").is_some()
-            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(SINGLE_PVF))
+            && std::env::var("DNF100_PVF_SHA256")
+                .is_ok_and(|v| v.eq_ignore_ascii_case(SINGLE_PVF) || v.eq_ignore_ascii_case(J_PVF))
     })
 }
 pub(crate) fn awakening_cost(id: u32) -> bool {

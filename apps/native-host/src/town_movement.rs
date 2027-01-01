@@ -767,6 +767,13 @@ fn plan_inner(
         } else {
             let target = u32_at(body, 0);
             let area = u32::from(body[4]);
+            if target == 54 && crate::campaign86::j_profile() && !resume::market_allowed(row, area)?
+            {
+                let mut fail = vec![0, 20, 0];
+                fail.extend(&body[..5]);
+                packets.push(packet(1, 36, fail, false));
+                return Ok(finish(Some(row), runtime, packets));
+            }
             if !supported_with_resume(target, area, authority) {
                 return Err(invalid());
             }

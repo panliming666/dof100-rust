@@ -21,7 +21,7 @@ pub struct Run {
     encounter: Encounter<'static>,
     cell: [u32; 3],
     first_actor: u16,
-    rewards: BTreeMap<u32, i64>,
+    rewards: BTreeMap<u32, (i64, i64)>,
 }
 
 pub(crate) fn requested(body: &[u8]) -> bool {
@@ -125,7 +125,7 @@ pub(crate) fn admit(
     let [x, y] = encounter.room.seal_door_pos[..] else {
         return Err(invalid());
     };
-    let (map, first_actor) = crate::ordinary3_room::pillar_cell(
+    let (cell, first_actor) = crate::ordinary3_room::pillar_cell(
         c.dungeon,
         x.try_into().map_err(|_| invalid())?,
         y.try_into().map_err(|_| invalid())?,
@@ -165,7 +165,7 @@ pub(crate) fn admit(
     Ok(Some((
         Run {
             encounter,
-            cell: [x, y, map],
+            cell,
             first_actor,
             rewards: BTreeMap::new(),
         },
@@ -188,6 +188,19 @@ fn apc_level(id: u32) -> Result<u8, StoreError> {
 }
 
 impl Run {
+    pub(crate) fn enter_first(
+        &self,
+        rt: &RoomRuntime,
+        map: &mut Vec<u8>,
+    ) -> Result<(), StoreError> {
+        if self.cell[2] != rt.map_id || rt.pending_room != Some(self.cell) {
+            return Err(invalid());
+        }
+        self.enter_room(rt, map)
+    }
+    pub(crate) fn reserves_trophy(&self, map: u32) -> bool {
+        map == self.cell[2] && crate::campaign86::j_profile()
+    }
     pub(crate) fn info(&self, info: &mut [u8]) -> Result<(), StoreError> {
         info.get_mut(10..13).ok_or_else(invalid)?.copy_from_slice(&[
             self.cell[0] as u8,
@@ -197,9 +210,7 @@ impl Run {
         Ok(())
     }
     pub(crate) fn owns(&self, drop: &RoomGroundDrop) -> bool {
-        drop.count == 1
-            && drop.map == self.cell[2]
-            && self.rewards.get(&drop.key) == Some(&drop.item)
+        drop.map == self.cell[2] && self.rewards.get(&drop.key) == Some(&(drop.item, drop.count))
     }
     fn actors(&self) -> impl Iterator<Item = (usize, u16, &crate::stage_resources::Entity)> {
         self.encounter
@@ -314,11 +325,25 @@ pub(crate) fn report(
                 },
                 &mut rng,
             )
-            .unwrap_or_default()
-            .to_vec()
+            .map(<[u32]>::to_vec)
     })?;
+    // Some(empty) is still a completed seal. A duplicate death or an early
+    // wave returns None and must never mint a second trophy stack.
+    let bonus = if rewards.is_some() && run.reserves_trophy(rt.map_id) {
+        Some((
+            crate::campaign86::expedition::ITEM,
+            crate::campaign86::expedition::seal_count(random)?,
+        ))
+    } else {
+        None
+    };
     let mut drops = vec![];
-    for item in rewards {
+    for (item, count) in rewards
+        .into_iter()
+        .flatten()
+        .map(|i| (i64::from(i), 1))
+        .chain(bonus)
+    {
         let scene = u16::try_from(2000 + rt.ground_drops.len()).map_err(|_| invalid())?;
         let key = 200000 + u32::from(scene);
         if rt.ground_drops.contains_key(&key) {
@@ -327,20 +352,24 @@ pub(crate) fn report(
         let drop = RoomGroundDrop {
             key,
             scene,
-            item: i64::from(item),
-            count: 1,
+            item,
+            count,
             map: rt.map_id,
             picked: false,
             slot: -1,
             raw: None,
             coin_source: None,
         };
-        run.rewards.insert(key, drop.item);
+        run.rewards.insert(key, (item, count));
         rt.ground_drops.insert(key, drop.clone());
         drops.push(drop);
     }
     let body = encode_ground_death(actor, &drops, |item| {
-        crate::repair_catalog::max_durability(item as u32).ok()
+        if item == crate::campaign86::expedition::ITEM {
+            Some(0)
+        } else {
+            crate::repair_catalog::max_durability(item as u32).ok()
+        }
     })?;
     dead.insert(id);
     rt.room_kills.insert(id);
@@ -527,6 +556,17 @@ pub(crate) mod tests {
     fn hit(s: &mut NativeAccountSnapshot, rt: &mut RoomRuntime, actor: u16) -> Vec<EntryPacket> {
         let mut body = [0; 74];
         body[..2].copy_from_slice(&actor.to_le_bytes());
+        // Inject a guaranteed ordinary roll to exercise the no-double-drop
+        // boundary even if the real 60% world roll would miss.
+        let guarantee = [crate::ordinary3_combat::LootItem {
+            item: crate::campaign86::expedition::ITEM,
+            count: 1,
+        }];
+        let drops = if rt.hell86.is_some() && crate::campaign86::j_profile() {
+            guarantee.as_slice()
+        } else {
+            &[]
+        };
         let plan = plan39_with_outcome(
             s,
             &s.characters[0],
@@ -540,7 +580,7 @@ pub(crate) mod tests {
                 equipment_percent: 100,
                 world_percent: 100,
             },
-            &[],
+            drops,
         )
         .unwrap();
         *rt = plan.runtime;
@@ -788,7 +828,18 @@ pub(crate) mod tests {
                 .find(|p| p.opcode == 29)
                 .unwrap()
                 .body;
-            for &to in path {
+            let j = crate::campaign86::j_profile();
+            if j {
+                let run = rt.hell86.as_ref().unwrap();
+                assert_eq!(rt.loaded_rooms.first(), Some(&run.cell));
+                assert_eq!(&n29[..2], &[run.cell[0] as u8, run.cell[1] as u8]);
+                assert_eq!(
+                    u32::from_le_bytes(n29[14..18].try_into().unwrap()),
+                    run.encounter.room.seal_map_id.unwrap()
+                );
+                assert_eq!(travel(&s, &rt, path[0]).runtime.map_id, rt.map_id);
+            }
+            for &to in if j { &[] } else { path } {
                 for actor in n29[19..n29.len() - 4].chunks_exact(22) {
                     hit(&mut s, &mut rt, u16::from_le_bytes([actor[6], actor[7]]));
                 }
@@ -822,6 +873,17 @@ pub(crate) mod tests {
                 );
             }
             assert!(run.encounter.fragments(5, &mut |_| 0).is_none());
+            if j {
+                let trophies: Vec<_> = rt
+                    .ground_drops
+                    .values()
+                    .filter(|drop| drop.item == crate::campaign86::expedition::ITEM)
+                    .collect();
+                assert_eq!(trophies.len(), 1);
+                assert!((4..=5).contains(&trophies[0].count));
+                assert!(run.owns(trophies[0]));
+                assert_ne!(travel(&s, &rt, path[0]).runtime.map_id, rt.map_id);
+            }
         }
     }
     #[test]
@@ -838,7 +900,11 @@ pub(crate) mod tests {
             .find(|p| p.opcode == 29)
             .unwrap()
             .body;
-        for to in [[1, 0], [2, 0], [2, 1]] {
+        let j = crate::campaign86::j_profile();
+        let next = if j { [1, 0] } else { [2, 0] };
+        let seal = if j { [0, 0] } else { [2, 1] };
+        let to_pillar: &[[u8; 2]] = if j { &[] } else { &[[1, 0], [2, 0], [2, 1]] };
+        for &to in to_pillar {
             for m in n29[19..n29.len() - 4].chunks_exact(22) {
                 let packets = hit(&mut s, &mut rt, u16::from_le_bytes([m[6], m[7]]));
                 assert!(packets.iter().any(|p| p.opcode == 38));
@@ -870,19 +936,27 @@ pub(crate) mod tests {
                 assert!(rt.ground_drops.is_empty())
             }
         }
-        assert_eq!(travel(&s, &rt, [2, 0]).runtime.map_id, rt.map_id);
+        assert_eq!(travel(&s, &rt, next).runtime.map_id, rt.map_id);
         let mut body = [0; 74];
         body[..2].copy_from_slice(&last.to_le_bytes());
         let before = rt.clone();
         let mut missed = rt.clone();
         assert!(report(&mut missed, &body, &mut Fixed(false), &mut vec![]).unwrap());
-        assert!(missed.ground_drops.is_empty());
+        assert_eq!(missed.ground_drops.len(), usize::from(j));
+        if j {
+            let trophy = missed.ground_drops.values().next().unwrap();
+            assert_eq!(
+                (trophy.item, trophy.count),
+                (crate::campaign86::expedition::ITEM, 5)
+            );
+        }
+        let prior = missed.ground_drops.clone();
         assert!(report(&mut missed, &body, &mut Fixed(true), &mut vec![]).unwrap());
-        assert!(missed.ground_drops.is_empty());
+        assert_eq!(missed.ground_drops, prior);
         let mut frames = vec![];
         assert!(report(&mut rt, &body, &mut Fixed(true), &mut frames).unwrap());
         assert_eq!(frames[0].opcode, 38);
-        assert_eq!(rt.ground_drops.len(), 8);
+        assert_eq!(rt.ground_drops.len(), 8 + usize::from(j));
         let drop = rt.ground_drops.values().next().unwrap().clone();
         assert!(rt.hell86.as_ref().unwrap().owns(&drop));
         assert_eq!(drop.item, 100050203);
@@ -902,7 +976,7 @@ pub(crate) mod tests {
         s.globals = grant.globals;
         assert!(credit(&s, &s.characters[0], &rt, NOW, &mut Fixed(true)).is_err());
         hit(&mut s, &mut rt, last);
-        assert_eq!(rt.ground_drops.len(), 8);
+        assert_eq!(rt.ground_drops.len(), 8 + usize::from(j));
         let pick = |s: &NativeAccountSnapshot, rt: &RoomRuntime, store_ok| {
             plan43(
                 s,
@@ -929,9 +1003,68 @@ pub(crate) mod tests {
         s.globals = picked.globals;
         rt = picked.runtime;
         assert_eq!(pick(&s, &rt, true).character, s.characters[0]);
-        let moved = travel(&s, &rt, [2, 0]);
+        if j {
+            use crate::campaign86::expedition::ITEM;
+            let trophy = rt
+                .ground_drops
+                .values()
+                .find(|d| d.item == ITEM)
+                .unwrap()
+                .clone();
+            assert_eq!(trophy.count, 4);
+            assert!(rt.hell86.as_ref().unwrap().owns(&trophy));
+            let mut tampered = trophy.clone();
+            tampered.count = 5;
+            assert!(!rt.hell86.as_ref().unwrap().owns(&tampered));
+            let pickup = |s: &NativeAccountSnapshot, rt: &RoomRuntime, store_ok| {
+                plan43(
+                    s,
+                    &s.characters[0],
+                    &trophy.key.to_le_bytes(),
+                    &OrdinaryPickupContext {
+                        runtime: rt,
+                        current_owner: true,
+                        now: NOW,
+                        journey_visible: false,
+                        pickup_rules: &json!([]),
+                        store_ok,
+                    },
+                )
+                .unwrap()
+            };
+            let failed = pickup(&s, &rt, false);
+            assert!(!failed.runtime.ground_drops[&trophy.key].picked);
+            assert_eq!(failed.character, s.characters[0]);
+            let accepted = pickup(&s, &rt, true);
+            assert!(accepted.runtime.ground_drops[&trophy.key].picked);
+            s.characters[0] = accepted.character;
+            s.globals = accepted.globals;
+            rt = accepted.runtime;
+            assert!(
+                crate::tutorial_flags::inventory(&s.characters[0].state().unwrap(), NOW)
+                    .contains(&(121, ITEM, 4))
+            );
+            assert!(pickup(&s, &rt, true).candidate.is_none());
+        }
+        let moved = travel(&s, &rt, next);
         assert_ne!(moved.runtime.map_id, rt.map_id);
-        let back = travel(&s, &loaded(&s, &moved.runtime), [2, 1]);
+        let mut rt2 = loaded(&s, &moved.runtime);
+        // Returning to I crosses a previously cleared cell. J exits into
+        // a fresh cell whose ordinary monsters must be cleared first.
+        if j {
+            let map = &moved.packets.iter().find(|p| p.opcode == 29).unwrap().body;
+            for actor in map[19..map.len() - 4].chunks_exact(22) {
+                hit(&mut s, &mut rt2, u16::from_le_bytes([actor[6], actor[7]]));
+            }
+        }
+        if j {
+            assert!(
+                !rt2.ground_drops
+                    .values()
+                    .any(|d| d.map == rt2.map_id && d.item == crate::campaign86::expedition::ITEM)
+            );
+        }
+        let back = travel(&s, &rt2, seal);
         assert_eq!(back.runtime.map_id, rt.map_id);
         assert_eq!(
             back.packets

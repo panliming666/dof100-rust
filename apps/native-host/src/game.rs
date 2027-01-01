@@ -37,6 +37,8 @@ mod adventure_warm_peer;
 mod airship_first_fleet_delivery;
 #[path = "game_anton86.rs"]
 mod anton86;
+#[path = "game_hope86.rs"]
+mod hope86;
 pub(crate) use airship_first_fleet_delivery::{
     FormationWrite, NavigationWrite, RumorWrite, TradeWrite,
 };
@@ -639,6 +641,7 @@ mod party_dungeon;
 struct Session {
     ordinary_run: Option<Arc<party_dungeon::Run>>,
     anton86: Option<anton86::Trial>,
+    hope86: Option<hope86::Run>,
     anton_channel: bool,
     peer: u32,
     account: Option<String>,
@@ -5929,6 +5932,7 @@ fn connection(
     let session = Session {
         ordinary_run: None,
         anton86: None,
+        hope86: None,
         anton_channel: local_anton && welcome[3] == 23,
         peer,
         account: authenticated,
@@ -6334,6 +6338,20 @@ fn connection(
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            if packet.key.class == 1
+                && crate::campaign86::j_profile()
+                && hope86::dispatch(
+                    &mut writer,
+                    &mut session,
+                    services,
+                    packet.key.opcode,
+                    &packet.body,
+                    now,
+                )?
+            {
+                drop(command_guard.take());
+                continue;
+            }
             if (remote_anton || local_anton)
                 && packet.key.class == 1
                 && anton86::dispatch(
@@ -12780,10 +12798,11 @@ fn connection(
                                 )
                             }
                             .map_err(db)?;
-                        if crate::quests::northmyre(result.quest)
-                            && crate::completion_projection::grow(before).map_err(db)?
-                                != crate::completion_projection::grow(&saved.character)
-                                    .map_err(db)?
+                        if (result.quest == 6170 && crate::campaign86::j_profile())
+                            || (crate::quests::northmyre(result.quest)
+                                && crate::completion_projection::grow(before).map_err(db)?
+                                    != crate::completion_projection::grow(&saved.character)
+                                        .map_err(db)?)
                         {
                             let seconds = (now / 1000) as i64;
                             let appearance =

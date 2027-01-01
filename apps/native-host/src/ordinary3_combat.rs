@@ -1810,6 +1810,14 @@ fn plan39_core(
     let loot = roll(monster)?;
     let mut ground = Vec::new();
     for item in loot {
+        // A J hell run grants a single stack on the last wave. Suppress
+        // the world roll throughout this run, including later rooms.
+        if item.item == crate::campaign86::expedition::ITEM
+            && runtime.hell86.is_some()
+            && crate::campaign86::j_profile()
+        {
+            continue;
+        }
         if item.item < 0 || item.count <= 0 {
             return Err(invalid());
         }

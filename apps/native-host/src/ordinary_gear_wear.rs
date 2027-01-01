@@ -78,11 +78,14 @@ pub(crate) fn earned_coat_scope(row: &CharacterRecord, state: &Value) -> Result<
 
 fn wearable(item: i64) -> Option<ArmorRule> {
     ordinary_armor_catalog::lookup(item)
+        .or_else(|| crate::hope_gear::wear(item))
         .or_else(|| epic::lookup(item, None))
         .or_else(|| crate::starter86::wear_rule(item, None))
 }
 pub(crate) fn staged_instance(item: i64) -> bool {
-    epic::lookup(item, None).is_some() || crate::starter86::wear_rule(item, None).is_some()
+    crate::hope_gear::wear(item).is_some()
+        || epic::lookup(item, None).is_some()
+        || crate::starter86::wear_rule(item, None).is_some()
 }
 
 // A serialized default CraftState has Myth = ""; this is not myth equipment.
@@ -415,6 +418,7 @@ fn plan(
             13 => Some(17),
             22 => Some(18),
             23 => Some(19),
+            25 if crate::campaign86::j_profile() => Some(20),
             _ => None,
         }
     }) else {
@@ -457,6 +461,9 @@ fn plan(
             .all(|(location, i)| {
                 if i == 0 {
                     return true;
+                }
+                if let Some(rule) = crate::hope_gear::wear(i) {
+                    return rule.internal == internal;
                 }
                 if let Some(rule) = ordinary_armor_catalog::lookup(i) {
                     return rule.internal == internal;
@@ -633,7 +640,10 @@ fn replies(
         ));
     }
     if crate::campaign86::single_awakening()
-        && epic::active_sets(&before.state()?, c.now)? != epic::active_sets(&state, c.now)?
+        && (epic::active_sets(&before.state()?, c.now)? != epic::active_sets(&state, c.now)?
+            || (crate::campaign86::j_profile()
+                && crate::hope_gear::set_tiers(&before.state()?, c.now)
+                    != crate::hope_gear::set_tiers(&state, c.now)))
     {
         out.push(packet(
             0,

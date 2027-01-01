@@ -260,6 +260,12 @@ pub(super) fn open_box(
                     added.push(append_avatar(&mut s.state, id, period, ability, now)?);
                 }
                 "avatar"
+            } else if product.hope_equipment {
+                if qty != 1 || option.is_some() {
+                    return Err(BAD);
+                }
+                s.credit(id, 1)?;
+                "equipment"
             } else if product.pet {
                 for _ in 0..qty {
                     append_pet(&mut s.state, id)?;
