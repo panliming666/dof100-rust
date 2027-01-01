@@ -137,11 +137,7 @@ fn worn_avatar_slots(state: &Value, now: i64) -> BTreeSet<i32> {
         let expired = avatar.period != 3
             && avatar
                 .started
-                .checked_add(if avatar.period == 1 {
-                    7 * 86400
-                } else {
-                    30 * 86400
-                })
+                .checked_add(crate::avatar_inventory::duration(avatar.period))
                 .is_none_or(|end| end <= now);
         if !expired {
             slots.insert(avatar.slot);

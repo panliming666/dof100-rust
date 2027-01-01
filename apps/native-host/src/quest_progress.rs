@@ -270,14 +270,14 @@ fn avatars(state: &Value, key: &str, worn: bool) -> Vec<Vec<i64>> {
                 .collect::<Vec<_>>();
             (values[0] >= 0
                 && values[1] > 0
-                && (1..=3).contains(&values[2])
+                && crate::avatar_inventory::valid_period(values[1], values[2])
                 && (worn || values[4] > 0))
                 .then_some(values)
         })
         .collect()
 }
 fn active_avatar(period: i64, bought: i64, now: i64) -> bool {
-    period == 3 || bought.wrapping_add(if period == 1 { 7 * 86400 } else { 30 * 86400 }) > now
+    period == 3 || bought.wrapping_add(crate::avatar_inventory::duration(period)) > now
 }
 
 impl NativeQuestProgressCatalog {

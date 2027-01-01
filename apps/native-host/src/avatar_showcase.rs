@@ -78,9 +78,10 @@ pub fn ordinary_references(
         item.item > 0
             && item.item < i64::from(u32::MAX)
             && !PANDA.contains(&item.item)
-            && (1..=3).contains(&item.period)
+            && avatar_inventory::valid_period(item.item, item.period)
             && item.started >= 0
-            && (item.period == 3 || item.started <= i64::MAX - 30 * 86400)
+            && (item.period == 3
+                || item.started <= i64::MAX - avatar_inventory::duration(item.period))
             && catalog.avatar_allowed(row, item.item, part, item.ability)
             && avatar_inventory::expiry(item.period, item.started, now)
                 .is_ok_and(|(remaining, _)| remaining != u32::MAX)
@@ -204,7 +205,7 @@ fn valid_ref(value: &ShowcaseRef) -> bool {
     value.slot >= 0
         && value.item > 0
         && value.item < i64::from(u32::MAX)
-        && (1..=3).contains(&value.period)
+        && avatar_inventory::valid_period(value.item, value.period)
         && value.started >= 0
         && (0..=7).contains(&value.part)
         && (!value.worn || value.slot == value.part)

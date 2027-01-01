@@ -41,7 +41,7 @@ def prepare(root, name, bind, port, anton=False):
             raise SystemExit(f"Existing {path}, use a fresh installation directory")
     subprocess.run(["sha256sum", "-c", "SHA256SUMS"], check=True)
     indexes = [Path("index") / name for name in
-               ("story86.json", "story86-cubes.json", "collection95.json", "entry-routes.json", "hell-routes.json",
+               ("story86.json", "story86-cubes.json", "collection95.json", "epic-wear86.json", "entry-routes.json", "hell-routes.json",
                 "legacy-epic-pools.json", "starter-tree.json")]
     for item in indexes:
         if item.is_symlink() or not item.is_file():

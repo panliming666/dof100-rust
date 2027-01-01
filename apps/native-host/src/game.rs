@@ -5614,6 +5614,15 @@ fn sync_peer_binding(session: &mut Session, services: &Services) -> io::Result<(
     Ok(())
 }
 
+fn crafting_in_town(s: &Session) -> bool {
+    s.room_runtime.phase == "Town"
+        && !s.anton_channel
+        && s.anton86.is_none()
+        && s.ordinary_run.is_none()
+        && s.room_runtime.active_dungeon_route.is_none()
+        && s.room_runtime.siroco_chain_quest == 0
+}
+
 fn sync_town_presence(
     session: &Session,
     services: &Services,
@@ -15356,6 +15365,23 @@ fn connection(
                         }
                         continue;
                     }
+                    if crate::campaign86::single_awakening()
+                        && let Some(replies) = crate::forge_zero::open_tool(
+                            session.selected.as_ref(),
+                            &packet.body,
+                            owner
+                                && current_town_owner(&session, services)?
+                                && crafting_in_town(&session),
+                            (now / 1000) as i64,
+                            services.activity_file.as_deref(),
+                        )
+                        .map_err(db)?
+                    {
+                        for reply in replies {
+                            send(&mut writer, reply.class, reply.opcode, &reply.body)?;
+                        }
+                        continue;
+                    }
                     if let Some(replies) = crate::reinforce_fixed::open(
                         session.selected.as_ref(),
                         &packet.body,
@@ -16641,17 +16667,30 @@ fn connection(
                     })
                     .map_err(db)?;
                 }
-                80 if crate::reinforce_fixed::handles(
-                    session.selected.as_ref(),
-                    &packet.body,
-                    (now / 1000) as i64,
-                )
-                .map_err(db)? =>
+                80 if crate::campaign86::single_awakening()
+                    || crate::reinforce_fixed::handles(
+                        session.selected.as_ref(),
+                        &packet.body,
+                        (now / 1000) as i64,
+                    )
+                    .map_err(db)? =>
                 {
+                    let staged = crate::campaign86::single_awakening();
+                    let paid = staged
+                        && !crate::reinforce_fixed::handles(
+                            session.selected.as_ref(),
+                            &packet.body,
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?;
                     let context = crate::reinforce_fixed::Context {
-                        current: session.selected.as_ref().is_some_and(|row| {
-                            session.account.as_deref() == Some(row.account_id.as_str())
-                        }),
+                        current: if staged {
+                            current_town_owner(&session, services)? && crafting_in_town(&session)
+                        } else {
+                            session.selected.as_ref().is_some_and(|row| {
+                                session.account.as_deref() == Some(row.account_id.as_str())
+                            })
+                        },
                         phase: &session.room_runtime.phase,
                         now: (now / 1000) as i64,
                         fixed_revision: session
@@ -16661,12 +16700,24 @@ fn connection(
                             .and_then(|view| view.fixed_revision),
                         guild: (session.scene_guild, session.scene_circle),
                     };
-                    let outcome = crate::reinforce_fixed::execute(
-                        &services.store,
-                        session.selected.as_ref(),
-                        &packet.body,
-                        context,
-                    )
+                    let outcome = if paid {
+                        let rt = &session.room_runtime;
+                        crate::reinforce_fixed::paid::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                            context,
+                            (rt.town, rt.area, rt.x, rt.y),
+                            now as i64,
+                        )
+                    } else {
+                        crate::reinforce_fixed::execute(
+                            &services.store,
+                            session.selected.as_ref(),
+                            &packet.body,
+                            context,
+                        )
+                    }
                     .map_err(db)?;
                     if let Some(saved) = outcome.prepared {
                         session.selected = Some(saved.character);
@@ -16976,7 +17027,10 @@ fn connection(
                 }
                 430 => {
                     let context = crate::forge_zero::Context {
+                        activity_file: services.activity_file.as_deref(),
                         current: current_town_owner(&session, services)?
+                            && (!crate::campaign86::single_awakening()
+                                || crafting_in_town(&session))
                             && session.room_runtime.active_dungeon_route.is_none()
                             && session.room_runtime.siroco_chain_quest == 0,
                         phase: &session.room_runtime.phase,

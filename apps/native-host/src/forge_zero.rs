@@ -1,4 +1,4 @@
-//! NPC forge. The independent 86 client supports all eight original steps.
+//! NPC and portable forging. The independent 86 client supports all eight original steps.
 //! Existing legal role gear and its actual ordinary energy are conserved.
 use crate::{
     craft::{CraftState, NativeCraftView},
@@ -208,11 +208,12 @@ struct Request {
     slot: u16,
     item: u32,
     source: u16,
+    portable: bool,
 }
 fn parse(body: &[u8]) -> Option<Request> {
     if !(14..=142).contains(&body.len())
         || !matches!(body[0], 0 | 3)
-        || body.last() != Some(&0)
+        || body[body.len() - 1] > 1
         || u32::from_le_bytes(body[9..13].try_into().ok()?) as usize != body.len() - 14
     {
         return None;
@@ -222,7 +223,81 @@ fn parse(body: &[u8]) -> Option<Request> {
         slot: u16::from_le_bytes(body[1..3].try_into().ok()?),
         item: u32::from_le_bytes(body[3..7].try_into().ok()?),
         source: u16::from_le_bytes(body[7..9].try_into().ok()?),
+        portable: body[body.len() - 1] == 1,
     })
+}
+// WeaponCraftCN.Furnace and FestivalSupplies.EventOf. The independent
+// profile has no May period provider, so its dated 143 furnace stays closed.
+fn furnace(item: i64) -> Option<u16> {
+    Some(match item {
+        490021327 | 490710908 => 0,
+        490022563 => 2557,
+        490023513 => 4171,
+        490025668 => 4182,
+        490025777 => 2370,
+        490026229 => 389,
+        490026299 => 143,
+        490710295 => 2520,
+        _ => return None,
+    })
+}
+fn available(item: i64, file: Option<&std::path::Path>) -> Result<bool, StoreError> {
+    match furnace(item) {
+        Some(0) => Ok(true),
+        Some(143) | None => Ok(false),
+        Some(event) => {
+            Ok(crate::skin_slot_unlock::visible_configured_events(file)?.contains(&event))
+        }
+    }
+}
+fn usable(state: &Value, slot: i32) -> bool {
+    ((3..=8).contains(&slot) || (65..=96 + crate::tutorial_flags::expansion(state)).contains(&slot))
+        && !crate::tutorial_flags::locked(state, slot)
+}
+// C44 opens a target picker only. C430 and C80 re-read the physical
+// inventory on confirmation and perform their own debit in the same save.
+pub(crate) fn open_tool(
+    row: Option<&CharacterRecord>,
+    body: &[u8],
+    town: bool,
+    now: i64,
+    file: Option<&std::path::Path>,
+) -> Result<Option<Vec<EntryPacket>>, StoreError> {
+    if body.len() < 15 || body[2] != 0 {
+        return Ok(None);
+    }
+    let Some(row) = row else { return Ok(None) };
+    let slot = u16::from_le_bytes([body[0], body[1]]);
+    let supplied = u32::from_le_bytes(body[7..11].try_into().map_err(|_| invalid())?);
+    let state = row.state()?;
+    let bag = crate::tutorial_flags::inventory(&state, now);
+    let mut matches = bag.iter().filter(|r| r.0 == i32::from(slot));
+    let (_, item, count) = matches.next().copied().unwrap_or_default();
+    let known = |id| furnace(id).is_some() || crate::reinforce_fixed::paid::portable(id);
+    if !known(item) && !known(i64::from(supplied)) {
+        return Ok(None);
+    }
+    if !town
+        || row.level == 0
+        || matches.next().is_some()
+        || count < 1
+        || !usable(&state, i32::from(slot))
+        || supplied != 0 && i64::from(supplied) != item
+        || !(crate::reinforce_fixed::paid::portable(item) || available(item, file)?)
+    {
+        return Ok(Some(vec![packet(1, 44, vec![0, 20, 0])]));
+    }
+    let mut ack = vec![1];
+    ack.extend(&body[..7]);
+    ack.extend((item as u32).to_le_bytes());
+    Ok(Some(vec![
+        packet(1, 44, ack),
+        packet(
+            0,
+            14,
+            crate::ordinary3_pickup::item_update(&state, i32::from(slot), item, count, 0)?,
+        ),
+    ]))
 }
 struct Plan {
     row: CharacterRecord,
@@ -265,13 +340,25 @@ fn plan(
     }
     let extra = crate::tutorial_flags::expansion(&state);
     let source = i32::from(r.source);
-    if !(121..=152 + extra).contains(&source) || crate::tutorial_flags::locked(&state, source) {
+    if r.portable {
+        if !independent || !usable(&state, source) {
+            return Ok(None);
+        }
+    } else if !(121..=152 + extra).contains(&source)
+        || crate::tutorial_flags::locked(&state, source)
+    {
         return Ok(None);
     }
-    let Some(at) = bag
-        .iter()
-        .position(|v| v.0 == source && v.1 == 3326 && v.2 > 0 && v.2 <= i64::from(i32::MAX))
-    else {
+    let Some(at) = bag.iter().position(|v| {
+        v.0 == source
+            && (if r.portable {
+                furnace(v.1).is_some()
+            } else {
+                v.1 == 3326
+            })
+            && v.2 > 0
+            && v.2 <= i64::from(i32::MAX)
+    }) else {
         return Ok(None);
     };
     let worn = r.list == 3;
@@ -332,7 +419,9 @@ fn plan(
     }
     let previous = old.forge;
     let step = usize::from(previous);
-    let cost = if previous == 0 {
+    let cost = if r.portable {
+        1
+    } else if previous == 0 {
         cost
     } else {
         let table = weights()?;
@@ -400,7 +489,12 @@ fn plan(
         return Ok(None);
     };
     let checked = next.state()?;
-    if NativeCraftView::read(&checked)?.states.get(&key) != Some(&next_craft)
+    if crate::tutorial_flags::inventory(&checked, now)
+        .iter()
+        .find(|r| r.0 == source)
+        .map_or(0, |r| r.2)
+        != remaining
+        || NativeCraftView::read(&checked)?.states.get(&key) != Some(&next_craft)
         || checked.get("equipment") != prior.get("equipment")
         || crate::ordinary3_pickup::wallet(&checked, "gold")
             != crate::ordinary3_pickup::wallet(&prior, "gold")
@@ -417,6 +511,7 @@ fn plan(
 }
 pub(crate) struct Context<'a> {
     pub(crate) current: bool,
+    pub(crate) activity_file: Option<&'a std::path::Path>,
     pub(crate) phase: &'a str,
     pub(crate) position: Position,
     pub(crate) now: i64,
@@ -445,7 +540,9 @@ pub(crate) fn execute(
     let Some(selected) = selected.filter(|_| c.current && c.phase == "Town") else {
         return Ok(deny());
     };
-    if !allowed_role(selected, c.position)? {
+    if r.portable && !crate::campaign86::single_awakening()
+        || !r.portable && !allowed_role(selected, c.position)?
+    {
         return Ok(deny());
     }
     let snapshot = store.account_snapshot(&selected.account_id)?;
@@ -463,9 +560,18 @@ pub(crate) fn execute(
         != Some(physical)
         || crate::selection_session::fixed_view_revision(&snapshot, &selected.account_id)?
             != c.fixed_revision
-        || !allowed_role(&row, c.position)?
+        || (!r.portable && !allowed_role(&row, c.position)?)
     {
         return Ok(deny());
+    }
+    if r.portable {
+        let bag = crate::tutorial_flags::inventory(&row.state()?, c.now);
+        let Some(material) = bag.iter().find(|m| m.0 == i32::from(r.source)) else {
+            return Ok(deny());
+        };
+        if !available(material.1, c.activity_file)? {
+            return Ok(deny());
+        }
     }
     let plan = match plan(
         &row,
@@ -595,7 +701,8 @@ mod tests {
                     list: 0,
                     slot: 9,
                     item: 101011020,
-                    source: 121
+                    source: 121,
+                    portable: false,
                 },
                 1790000000,
                 false,
@@ -700,8 +807,94 @@ mod staged_tests {
             slot: if worn { 12 } else { 9 },
             item: WEAPON,
             source: 121,
+            portable: false,
         };
         (row, req)
+    }
+    #[test]
+    fn portable_opens_without_spending_then_uses_one_furnace_only() {
+        for worn in [true, false] {
+            let (mut row, mut req) = fixture(worn, 3, 250);
+            req.source = 65;
+            let mut state = row.state().unwrap();
+            state["completed_quests"] = json!([]);
+            state["inventory"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([65, 490021327, 2]));
+            row.state_json = state.to_string();
+            let mut body = vec![req.list];
+            body.extend(req.slot.to_le_bytes());
+            body.extend(req.item.to_le_bytes());
+            body.extend(req.source.to_le_bytes());
+            body.extend([0; 4]);
+            body.push(1);
+            let r = parse(&body).unwrap();
+            assert!(r.portable);
+            let mut click = [0; 15];
+            click[0] = 65;
+            click[7..11].copy_from_slice(&490021327u32.to_le_bytes());
+            let ack = open_tool(Some(&row), &click, true, NOW, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(ack[0].body[0], 1);
+            assert_eq!(ack[1].opcode, 14);
+            assert_eq!(row.state().unwrap(), state);
+            assert_eq!(
+                open_tool(Some(&row), &click, false, NOW, None)
+                    .unwrap()
+                    .unwrap()[0]
+                    .body,
+                [0, 20, 0]
+            );
+            assert!(
+                plan(&row, r, NOW, false, &Value::Null, &mut Draw(0))
+                    .unwrap()
+                    .is_none()
+            );
+            for (roll, expected) in [(2999, 4), (3000, 3)] {
+                let p = plan(&row, r, NOW, true, &Value::Null, &mut Draw(roll))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!((p.remaining, p.current, p.worn), (1, expected, worn));
+                let bag = crate::tutorial_flags::inventory(&p.row.state().unwrap(), NOW);
+                assert!(bag.contains(&(65, 490021327, 1)) && bag.contains(&(121, 3326, 250)));
+                let last = plan(&p.row, r, NOW, true, &Value::Null, &mut Draw(9999))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(last.remaining, 0);
+                assert!(
+                    plan(&last.row, r, NOW, true, &Value::Null, &mut Draw(0))
+                        .unwrap()
+                        .is_none()
+                );
+            }
+            body[13] = 2;
+            assert!(parse(&body).is_none());
+            body[13] = 0;
+            assert!(
+                plan(
+                    &row,
+                    parse(&body).unwrap(),
+                    NOW,
+                    true,
+                    &Value::Null,
+                    &mut Draw(0)
+                )
+                .unwrap()
+                .is_none()
+            );
+            state["inventory_locks"] = json!({"65":true});
+            row.state_json = state.to_string();
+            assert!(
+                plan(&row, r, NOW, true, &Value::Null, &mut Draw(0))
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(!available(490023513, None).unwrap());
+        assert!(!available(490026299, None).unwrap());
+        assert!(available(490710908, None).unwrap());
     }
     #[test]
     fn npc_quotes_follow_original_single_precision_at_all_eight_steps() {

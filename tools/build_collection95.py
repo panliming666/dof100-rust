@@ -11,23 +11,144 @@ from build_story86 import decode, field, numbers
 I_SHA = "e3e50d5e769fc4363c5317002b6ca9535b139543a12a0a186ef7b14114c9fa04"
 
 
-def pools(script):
-    # Only support complete 1-draw stackable pools; never prune an outcome.
-    block = re.search(r"(?s)\[booster info\](.*?)\[/booster info\]", script)
-    if not block or not re.fullmatch(r"\s*(?:\[etc\][\d\s]+\[/etc\]\s*)+", block[1]):
-        return []
-    groups = []
-    for raw in re.findall(r"\[etc\]([\d\s]+)\[/etc\]", block[1]):
-        draw, *data = numbers(raw)
-        if draw != 1 or not data or len(data) % 3 or min(data) < 1:
+JOBS = ("swordman", "fighter", "gunner", "mage", "priest", "at gunner", "thief", "at fighter",
+        "at mage", "demonic swordman", "creator mage", "at swordman", "knight", "demonic lancer",
+        "at priest", "gun blader")
+PARTS = ("hat", "hair", "face", "coat", "pants", "shoes", "breast", "waist", "skin",
+         "aurora", "weapon", "aura skin")
+
+
+def job_mask(script):
+    block = re.search(r"(?s)\[usable job\](.*?)\[/usable job\]", script)
+    if not block:
+        return 65535
+    names = set(re.findall(r"\[([a-z ]+)\]", block[1]))
+    return 65535 if "all" in names else sum(1 << JOBS.index(job) for job in names)
+
+
+def selections(script, equipment, days):
+    boxes = []
+    for body in re.findall(r"(?s)\[booster select category\](.*?)\[/booster select category\]", script):
+        header = re.match(r"\s*(\d+)\s+(\d+)\s+", body)
+        if not header:
             return []
-        groups.append([data[i:i+3] for i in range(0, len(data), 3)])
-    return groups
+        category, color = map(int, header.groups())
+        blocks = body[header.end():]
+        pattern = r"(?s)\[(avatar|equipment|etc|creature|stackable|emblem)\]([\s\d]+)\[/\1\]"
+        if re.sub(pattern, "", blocks).strip():
+            return []
+        rewards = []
+        for key, value in re.findall(pattern, blocks):
+            width = 4 if key == "avatar" else 2
+            values = numbers(value)
+            if not values or len(values) % width:
+                return []
+            for offset in range(0, len(values), width):
+                item, count, *avatar = values[offset:offset+width]
+                if min(item, count) <= 0:
+                    return []
+                if avatar and (avatar[1] or days):
+                    # Resolve the exact type row. Two imported suits supply the
+                    # initial coat skill, verified against the actual list.
+                    record = equipment(item)
+                    rows = numbers(field(record, "avatar type select"))[::7]
+                    model, initial = avatar
+                    if not 1 <= model <= len(rows) or rows[model - 1] != days:
+                        return []
+                    if initial:
+                        info = equipment_rule(record)
+                        if not info or not info.get("avatar") or info["avatar"][2][:1] != [initial]:
+                            return []
+                if not avatar and days:
+                    return []
+                rewards.append([item, count, avatar[0] if avatar else 3])
+        if not rewards or len({row[0] for row in rewards}) != len(rewards):
+            return []
+        boxes.append([category, color, rewards])
+    if len({(a, b) for a, b, _ in boxes}) != len(boxes):
+        return []
+    return boxes
+
+
+def pools(script, equipment, source):
+    # Keep complete groups and draw counts, including job-specific pools.
+    block = re.search(r"(?s)\[booster info\](.*?)\[/booster info\]", script)
+    pattern = r"(?s)\[(etc|equipment|stackable|cera|avatar|charactor|creature|emblem)\](.*?)\[/\1\]"
+    if not block or re.sub(pattern, "", block[1]).strip():
+        return [], []
+    groups, conditional = [], []
+    for key, raw in re.findall(pattern, block[1]):
+        if key == "charactor":
+            match = re.fullmatch(r"\s*.\[([a-z ]+)\].\s+([\s\d]+)", raw)
+            if not match or match[1] not in JOBS:
+                return [], []
+            low, high, draw, *data = numbers(match[2])
+        else:
+            if not re.fullmatch(r"[-\d\s]+", raw):
+                return [], []
+            draw, *data = numbers(raw)
+        width = 5 if key == "avatar" else 3
+        if not 1 <= draw <= 255 or not data or len(data) % width:
+            return [], []
+        pool = []
+        for pos in range(0, len(data), width):
+            item, weight, qty, *extra = data[pos:pos+width]
+            if extra and extra != [0, 0]:
+                # Only the two priest packages with a verified permanent row.
+                rows = numbers(field(equipment(item), "avatar type select"))[::7]
+                if (source not in (490702262, 497000034) or extra[1] or
+                        not 1 <= extra[0] <= len(rows) or rows[extra[0] - 1]):
+                    return [], []
+            # Jolin's second group has an explicit non-winning branch.
+            if source == 490010014 and [item, weight, qty] == [-1, 9970, 1]:
+                pool.append([0, weight, qty])
+                continue
+            if min(item, weight, qty) <= 0:
+                return [], []
+            pool.append([item, weight, qty])
+        if key == "charactor":
+            conditional.extend([[JOBS.index(match[1]), low, high, pool]] * draw)
+        else:
+            groups.extend([pool] * draw)
+    return groups, conditional
+
+
+def equipment_rule(script):
+    kind = re.search(r"\[equipment type\]\s*.\[(.+?)\]", script)
+    if not kind:
+        return None
+    if kind[1] == "creature":
+        return dict(pet=True)
+    if not kind[1].endswith(" avatar") or kind[1][:-7] not in PARTS:
+        return None
+    part = PARTS.index(kind[1][:-7])
+    options = []
+    block = re.search(r"(?s)\[avatar select ability\](.*?)\[/avatar select ability\]", script)
+    if block:
+        options = sorted(set(map(int, re.findall(r"(\d+)\s+.\[[A-Z_ ]+\]", block[1]))))
+    return dict(avatar=[part, job_mask(script), options])
+
+
+def children(rule):
+    for _, _, rewards in rule.get("choices", []):
+        yield from (row[0] for row in rewards)
+    for group in rule.get("pools", []):
+        yield from (row[0] for row in group)
+    for _, _, _, group in rule.get("conditional", []):
+        yield from (row[0] for row in group)
 
 
 def build(proc):
     paths = dict(re.findall(r"(\d+)\s+`([^`]+)`",
                             decode(proc, "list/stackable.lst")))
+    gear = dict(re.findall(r"(\d+)\s+\x60([^\x60]+)\x60", decode(proc, "list/equipment.lst")))
+    scripts = {}
+
+    def equipment(item):
+        if item not in scripts:
+            scripts[item] = decode(proc, gear[str(item)])
+        return scripts[item]
+
     products = {}
     for shop, npc, name, length in [(10255, 200114, "ufo", 68), (10256, 200115, "cloud", 219)]:
         raw = decode(proc, f"itemshop/collection95_{name}.shp")
@@ -36,11 +157,19 @@ def build(proc):
             raise ValueError(shop)
         for item in items:
             products[item] = shop
-    rules = {}
+    rules = {1: dict(limit=2147483647)}
     pending = set(products) | {490986800, 72683718}
+    visited = set()
     while pending:
         item = pending.pop()
-        if item in rules or item <= 1 or str(item) not in paths:
+        if item in visited or item <= 1:
+            continue
+        visited.add(item)
+        if str(item) not in paths:
+            if str(item) in gear:
+                special = equipment_rule(equipment(item))
+                if special:
+                    rules[item] = special
             continue
         raw = decode(proc, paths[str(item)])
         kind = re.search(r"\[stackable type\]\s*.\[(.+?)\]", raw)
@@ -52,18 +181,46 @@ def build(proc):
         price = int(field(raw, "price") or 0)
         material = numbers(field(raw, "need material")) or [0, 0]
         if len(material) != 2 or maximum < 1 or level < 1 or price < 0 or min(material) < 0:
-            raise ValueError((item, maximum,level,price,material))
-        groups = pools(raw) if kind == "booster" else []
-        rules[item] = dict(shop=products.get(item, 0), price=price, cost=material, level=level,
-                           material=kind == "material", limit=maximum, pools=groups,
-                           box=kind in ("booster", "booster selection"))
+            raise ValueError((item, maximum, level, price, material))
+        rule = rules[item] = dict(shop=products.get(item, 0), price=price, cost=material, level=level,
+                                  material=kind == "material", limit=maximum,
+                                  box=kind in ("booster", "booster selection"))
         if material[0]:
             pending.add(material[0])
-        for group in groups:
-            pending.update(row[0] for row in group)
-    for rule in rules.values():
-        if any(row[0] not in rules for group in rule["pools"] for row in group):
-            rule["pools"] = []
+        if not rule["box"]:
+            continue
+        rule["jobs"] = job_mask(raw)
+        if any("[" + key + "]" in raw for key in
+                ("usable date", "enable period", "usable count", "use limit", "booster material")):
+            continue
+        if kind == "booster selection":
+            # Durations belong to a specific type row on each actual reward.
+            # A nominal model number alone is not a duration.
+            days = {10089514: 30, 490000396: 30, 497000055: 30, 490004318: 30,
+                    10153497: 7, 10097844: 15, 497000029: 120}.get(item, 0)
+            if days:
+                rule["days"] = days
+            rule["choices"] = selections(raw, equipment, days)
+            rule["choose"] = int(field(raw, "booster selection num"))
+        else:
+            rule["pools"], rule["conditional"] = pools(raw, equipment, item)
+            if item == 2683249 and "30天" in raw:
+                rule["days"] = 30
+        pending.update(children(rule))
+
+    # Deny the whole transaction if a nested reward cannot be resolved.
+    def supported(item, seen):
+        if item not in rules or item in seen:
+            return False
+        rule = rules[item]
+        if not rule.get("box"):
+            return True
+        ids = set(children(rule)) - {0}
+        return bool(ids) and all(supported(i, seen | {item}) for i in ids)
+    for item, rule in rules.items():
+        if not supported(item, set()):
+            for key in ("choices", "pools", "conditional"):
+                rule.pop(key, None)
     return rules
 
 
