@@ -1,0 +1,41 @@
+name: P2 Elf Song selector scoped tests
+on:
+  pull_request:
+    branches: [dev]
+    types: [opened, synchronize]
+permissions:
+  contents: read
+jobs:
+  focused:
+    if: github.head_ref == 'feat/p2-elf-song-selector-focused'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install fixed Rust
+        run: rustup toolchain install 1.88.0 --profile minimal
+      - name: Focused exact tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::observed_variant_tests::original_variant_max_is_separate_for_each_kind_and_tag' -- --exact 2>&1 | tee /tmp/elf-selector-1.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-1.log
+          echo 'ELF_SELECTOR_PASS_1'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::observed_variant_tests::original_initial_variant_is_unchanged_for_every_catalog_group' -- --exact 2>&1 | tee /tmp/elf-selector-2.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-2.log
+          echo 'ELF_SELECTOR_PASS_2'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::observed_variant_tests::absent_or_unsupported_observations_are_not_zero_variants' -- --exact 2>&1 | tee /tmp/elf-selector-3.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-3.log
+          echo 'ELF_SELECTOR_PASS_3'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::tests::exact_source_default_elf_song_lobby_projection_only' -- --exact 2>&1 | tee /tmp/elf-selector-4.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-4.log
+          echo 'ELF_SELECTOR_PASS_4'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::tests::isolated_default_profile_only' -- --exact 2>&1 | tee /tmp/elf-selector-5.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-5.log
+          echo 'ELF_SELECTOR_PASS_5'
+          cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib 'elf_song_default_display::tests::refusal_of_nondefault_active_and_malformed_elf_song_state' -- --exact 2>&1 | tee /tmp/elf-selector-6.log
+          grep -F '1 passed; 0 failed;' /tmp/elf-selector-6.log
+          echo 'ELF_SELECTOR_PASS_6'
+          echo 'ELF_SELECTOR_ALL_PASS_6'
