@@ -68,7 +68,35 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
 pub fn rules() -> Result<&'static [Rule], StoreError> {
     Ok(&catalog()?.rules)
 }
+use dof100_domain::native_stage_starter_product_spec::Product;
+const STARTER_FIRST: i64 = Product::FirstAwakening.item_id() as i64;
+const STARTER_SECOND: i64 = Product::SecondAwakening.item_id() as i64;
+
 pub fn rule(item: i64) -> Result<Option<&'static Rule>, StoreError> {
+    // Preserve the original named catalog. A consumed starter must publish
+    // its own inventory ID, while sharing the matching non-monthly rules.
+    if matches!(item, STARTER_FIRST | STARTER_SECOND) && crate::campaign86::single_awakening() {
+        static STARTERS: OnceLock<Result<[Rule; 2], StoreError>> = OnceLock::new();
+        let aliases = STARTERS
+            .get_or_init(|| {
+                let copy = |original, item| {
+                    let mut rule = rules()?
+                        .iter()
+                        .find(|r| r.item == original)
+                        .ok_or(StoreError::InvalidRecord)?
+                        .clone();
+                    rule.item = item;
+                    Ok::<_, StoreError>(rule)
+                };
+                Ok([
+                    copy(10318999, STARTER_FIRST)?,
+                    copy(10319000, STARTER_SECOND)?,
+                ])
+            })
+            .as_ref()
+            .map_err(|e| *e)?;
+        return Ok(aliases.iter().find(|r| r.item == item));
+    }
     Ok(rules()?.iter().find(|r| r.item == item))
 }
 
@@ -85,6 +113,20 @@ pub fn ticket_route(row: &CharacterRecord, stage: u8) -> Result<Vec<u32>, StoreE
     let state = row.state()?;
     let active = crate::quests::accepted_ids(&state)?;
     let completed = crate::quests::ids(&state, "completed_quests")?;
+    let single = crate::campaign86::single_awakening();
+    if single && stage == 1 {
+        let quests = crate::quests::NativeQuestCatalog::pinned()?;
+        let done = completed.iter().copied().collect();
+        for &id in &active {
+            if crate::quests::northmyre(id)
+                && quests.awakening(id) == 1
+                && quests.requirements_state(id, &done)
+                && quests.acceptance_character_eligible(row, id)?
+            {
+                return Ok(vec![id]);
+            }
+        }
+    }
     let excluded = &catalog()?.northmyre_terminals;
     let mut best = None;
     for route in routes {
@@ -102,7 +144,13 @@ pub fn ticket_route(row: &CharacterRecord, stage: u8) -> Result<Vec<u32>, StoreE
             best = Some((*route, score));
         }
     }
-    Ok(best.map_or_else(Vec::new, |(route, _)| route.to_vec()))
+    Ok(best.map_or_else(Vec::new, |(route, _)| {
+        if single {
+            route[route.len() - 1..].to_vec()
+        } else {
+            route.to_vec()
+        }
+    }))
 }
 pub struct Plan {
     pub character: CharacterRecord,
@@ -147,7 +195,9 @@ pub fn plan(
     else {
         return Ok(None);
     };
-    if inventory.iter().filter(|item| item.0 == slot).count() != 1 {
+    if inventory.iter().filter(|item| item.0 == slot).count() != 1
+        || matches!(ticket, STARTER_FIRST | STARTER_SECOND) && inventory[index].2 != 1
+    {
         return Ok(None);
     }
     if let Some(product) = rule.adventure.as_ref()

@@ -270,6 +270,7 @@ struct Services {
     /// The original dispatcher serializes commands across all game sessions.
     command_gate: Mutex<()>,
     party_sessions: party_dungeon::Sessions,
+    anton_resumes: anton86::Resumes,
     /// One source GameServer owns one auction cache across every connection.
     auction: Mutex<Option<crate::store::JourneyDocument>>,
     pending_mail_headers: Mutex<BTreeSet<(u16, String)>>,
@@ -564,6 +565,7 @@ impl NativeGameServer {
             peer_delivery_failures: Arc::clone(&peer_delivery_failures),
             command_gate: Mutex::new(()),
             party_sessions: Default::default(),
+            anton_resumes: Default::default(),
             auction: Mutex::new(None),
             pending_mail_headers: Mutex::new(BTreeSet::new()),
             pickup_rules,
@@ -5901,6 +5903,7 @@ fn connection(
     };
     let mut writer = endpoint.writer.clone();
     let remote = authenticated.is_some();
+    let remote_anton = remote && crate::campaign86::anton_enabled();
     let local_anton = !remote
         && std::env::var("DNF100_ANTON86_LOCAL").as_deref() == Ok("1")
         && remote_ip.is_loopback()
@@ -6260,7 +6263,7 @@ fn connection(
                         break;
                     }
                     services.party_sessions.start_room(session)?;
-                    if local_anton && session.anton86.is_some() {
+                    if (remote_anton || local_anton) && session.anton86.is_some() {
                         anton86::poll(
                             &mut writer,
                             &mut session,
@@ -6320,7 +6323,7 @@ fn connection(
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
-            if local_anton
+            if (remote_anton || local_anton)
                 && packet.key.class == 1
                 && anton86::dispatch(
                     &mut writer,
@@ -6329,6 +6332,7 @@ fn connection(
                     packet.key.opcode,
                     &packet.body,
                     now,
+                    remote_anton,
                 )?
             {
                 // This early handler runs before DispatchPost is installed.
@@ -6497,7 +6501,11 @@ fn connection(
                 drop(command_guard.take());
                 continue;
             }
-            if session.room_runtime.campaign86 && matches!(packet.key.opcode, 39 | 43 | 45) {
+            if session.room_runtime.campaign86
+                && (matches!(packet.key.opcode, 39 | 43 | 45)
+                    || matches!(session.room_runtime.dungeon_id, 123 | 124)
+                        && matches!(packet.key.opcode, 449 | 450))
+            {
                 let op = packet.key.opcode;
                 if !story3147_current_town_owner(&session, services)? {
                     send(&mut writer, 1, op, &[0, 20, 0])?;
@@ -10337,6 +10345,10 @@ fn connection(
                     }
                     let dungeon =
                         u32::from_le_bytes(packet.body[..4].try_into().expect("checked C16"));
+                    if !crate::campaign86::allows_dungeon(dungeon).map_err(db)? {
+                        send(&mut writer, 1, 16, &[0, 20, 0])?;
+                        continue;
+                    }
                     if wisdom_delivery::enter(
                         &mut writer,
                         &mut session,
@@ -17183,6 +17195,9 @@ fn connection(
         .lock()
         .map_err(|_| io::Error::other("native command cleanup gate"))?;
     let mut session = party_dungeon::lock(&shared_session)?;
+    if remote_anton && let Ok(now) = services.clock.unix_millis() {
+        anton86::suspend(&mut session, services, now / 1000);
+    }
     session.honey_first.retire();
     session.fruit_welfare.retire();
     session.flower_default.retire();

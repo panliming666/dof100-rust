@@ -111,6 +111,28 @@ pub(crate) fn exchange(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn quest_exchange(
+    s: &mut NativeAccountSnapshot,
+    row: &crate::store::CharacterRecord,
+    item: u32,
+    qty: u32,
+) {
+    let rev = s.globals["AccountFixedMaterials"][&row.account_id]["Revision"]
+        .as_i64()
+        .unwrap();
+    s.globals = exchange_plan(
+        s,
+        row,
+        rev,
+        1,
+        SharedMaterialKind::from_item(item).unwrap(),
+        qty,
+    )
+    .unwrap()
+    .0;
+}
+
 fn exchange_plan(
     live: &NativeAccountSnapshot,
     physical: &crate::store::CharacterRecord,

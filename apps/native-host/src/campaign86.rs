@@ -5,6 +5,7 @@ mod early_tests;
 mod live;
 mod objectives;
 mod route;
+pub(crate) mod second;
 #[cfg(test)]
 mod tests;
 use crate::{
@@ -118,6 +119,23 @@ pub struct Campaign {
     ranges: BTreeMap<u32, Vec<i32>>,
     #[serde(skip)]
     directory: Directory,
+    #[serde(skip)]
+    second: second::Catalog,
+}
+/// The independent client profile keeps original IDs and awakening rewards,
+/// but replaces the material and dungeon objectives with one shared payment.
+pub const SINGLE_PVF: &str = "E3E50D5E769FC4363C5317002B6CA9535B139543A12A0A186EF7B14114C9FA04";
+pub fn single_awakening() -> bool {
+    static PROFILE: OnceLock<bool> = OnceLock::new();
+    *PROFILE.get_or_init(|| {
+        std::env::var_os("DNF100_STORY86_DIR").is_some()
+            && std::env::var("DNF100_PVF_SHA256").is_ok_and(|v| v.eq_ignore_ascii_case(SINGLE_PVF))
+    })
+}
+pub(crate) fn awakening_cost(id: u32) -> bool {
+    single_awakening()
+        && crate::quests::NativeQuestCatalog::pinned()
+            .is_ok_and(|q| matches!(q.awakening(id), 1 | 2))
 }
 pub fn configured() -> Result<Option<&'static Campaign>, StoreError> {
     static BOOK: OnceLock<Result<Option<Campaign>, StoreError>> = OnceLock::new();
@@ -131,16 +149,33 @@ pub fn configured() -> Result<Option<&'static Campaign>, StoreError> {
     .map_err(|e| *e)
 }
 
+mod release;
+pub(crate) use release::allows_dungeon;
+pub use release::{anton_enabled, validate_release};
+
 pub(crate) fn capped_exp(row: &CharacterRecord, amount: u32) -> Result<u32, StoreError> {
     Ok(crate::premium_reconcile::stage86_remaining(row)?.min(u64::from(amount)) as u32)
 }
 impl Campaign {
     pub fn load(root: &Path) -> Result<Self, StoreError> {
-        let mut book: Self =
-            crate::stage_resources::read(root, "story86.json", HASH).map_err(|_| INVALID)?;
+        let mut book: Self = if single_awakening() {
+            crate::stage_resources::read(
+                root,
+                "story86-cubes.json",
+                "76a67dc41078b02fda643001f78dd23d03bf39e974e39b35c0943980613f9323",
+            )
+        } else {
+            crate::stage_resources::read(root, "story86.json", HASH)
+        }
+        .map_err(|_| INVALID)?;
         let mut dir: Directory =
             Directory::deserialize(crate::ordinary_catalog::source_directory()?)
                 .map_err(|_| INVALID)?;
+        if single_awakening() {
+            book.awards.add_single_awakenings()?;
+        } else {
+            book.install_second_awakening()?;
+        }
         let mut seen = BTreeSet::new();
         for entry in &mut dir.entries {
             entry.layouts.retain(|l| book.grids.contains_key(&l.quest));
@@ -179,6 +214,7 @@ impl Campaign {
         {
             return Err(INVALID);
         }
+        book.awards.add_entry_quests()?;
         book.directory = dir;
         Ok(book)
     }
@@ -235,6 +271,9 @@ impl Campaign {
         dungeon: u32,
         difficulty: u8,
     ) -> Result<Option<(&Ordinary3Layout, u8)>, StoreError> {
+        if matches!(dungeon, 123 | 124) {
+            return self.select_tournament(row, dungeon, difficulty);
+        }
         let Some(e) = self.directory.entries.iter().find(|e| e.dungeon == dungeon) else {
             return Ok(None);
         };
@@ -246,7 +285,7 @@ impl Campaign {
         let (gate, diff) = if let Some(door) = &e.door {
             if difficulty > 4
                 || door.difficulty_mask & (1 << difficulty) == 0
-                || door.party != 0
+                || (door.party != 0 && !(dungeon == 5100 && door.party == 1))
                 || door.start_cost != 1
                 || level < door.level
                 || (!door.active.is_empty() && !door.active.iter().any(|q| accepted.contains(q)))
@@ -277,7 +316,9 @@ impl Campaign {
         }
         for l in &e.layouts {
             let id = l.quest;
-            if accepted.contains(&id)
+            if !awakening_cost(id)
+                && accepted.contains(&id)
+                && (dungeon != 5100 || self.current_second_step(row, id)?)
                 && !done.contains(&id)
                 && row.level >= self.nodes[&id].level
                 && catalog.requirements_state(id, &done)

@@ -493,6 +493,7 @@ pub fn plan_ui(
     if !context.current_owner
         || context.phase != "Dungeon"
         || !context.settlement_published
+        || (cards.free_card_claimed && cards.round.is_none())
         || !body.is_empty()
         || opcode == 70 && !cards.card_scroll_ready
     {
@@ -689,6 +690,10 @@ fn plan46_inner(
         out.packets.push(packet(0, 32, life));
     }
     out.runtime.settlement_published = true;
+    if out.runtime.campaign86 && out.runtime.dungeon_id == 5100 {
+        // StoryEntry.NoResultCard for the 75 trial. Never open a claimable round.
+        out.cards.free_card_claimed = true;
+    }
     let mut award = if out.runtime.campaign86 {
         crate::campaign86::award(
             &out.runtime,
@@ -707,25 +712,36 @@ fn plan46_inner(
     };
     award.experience =
         crate::premium_reconcile::stage86_xp(persisted, u64::from(award.experience))? as u32;
-    if out.cards.round.is_none() {
-        let draw = draw_round(selected.level, out.cards.card_equipment, random)?;
-        out.cards.card_equipment = draw.free;
-        out.cards.round = Some(OrdinaryCardRound::solo(selected.id, draw));
-    }
-    let round = out.cards.round.as_mut().ok_or_else(invalid)?;
-    if round.members != [selected.id]
-        || !round.daybreak_counts.is_empty()
-        || !round.hope_counts.is_empty()
-        || !round.field_card_mail.is_empty()
-        || !round.published_raid_loot.is_empty()
-    {
-        return Err(invalid());
-    }
-    round.rewards.insert(0, out.cards.card_equipment);
-    let draw = CardDraw {
-        free: out.cards.card_equipment,
-        paid: *round.paid_rewards.get(&0).ok_or_else(invalid)?,
-        gold: *round.gold.get(&0).ok_or_else(invalid)?,
+    let rewards = if out.runtime.campaign86 && out.runtime.dungeon_id == 5100 {
+        // Packets.ClearReward with all 64 groups empty and no paid-card price.
+        let mut empty = vec![0; 261];
+        empty[..4].copy_from_slice(&award.experience.to_le_bytes());
+        empty[4] = 1;
+        empty[139] = 1;
+        empty[195] = 1;
+        empty
+    } else {
+        if out.cards.round.is_none() {
+            let draw = draw_round(selected.level, out.cards.card_equipment, random)?;
+            out.cards.card_equipment = draw.free;
+            out.cards.round = Some(OrdinaryCardRound::solo(selected.id, draw));
+        }
+        let round = out.cards.round.as_mut().ok_or_else(invalid)?;
+        if round.members != [selected.id]
+            || !round.daybreak_counts.is_empty()
+            || !round.hope_counts.is_empty()
+            || !round.field_card_mail.is_empty()
+            || !round.published_raid_loot.is_empty()
+        {
+            return Err(invalid());
+        }
+        round.rewards.insert(0, out.cards.card_equipment);
+        let draw = CardDraw {
+            free: out.cards.card_equipment,
+            paid: *round.paid_rewards.get(&0).ok_or_else(invalid)?,
+            gold: *round.gold.get(&0).ok_or_else(invalid)?,
+        };
+        clear_reward(award.experience, draw)?
     };
     let now = context.now;
     let mut candidate = persisted.clone();
@@ -801,8 +817,7 @@ fn plan46_inner(
             &out.character,
         )?);
     }
-    out.packets
-        .push(packet(0, 35, clear_reward(award.experience, draw)?));
+    out.packets.push(packet(0, 35, rewards));
     let quests = crate::quests::NativeQuestCatalog::pinned()?;
     let source = crate::inventory::runtime_row(snapshot, &out.character, now)?;
     out.packets.push(packet(

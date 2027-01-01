@@ -412,6 +412,15 @@ pub(crate) fn recycle_story_fixture(
             Ok(min)
         }
     }
+    recycle_loot(s, row, now, &mut Minimum);
+}
+#[cfg(test)]
+pub(crate) fn recycle_loot(
+    s: &mut NativeAccountSnapshot,
+    row: &mut CharacterRecord,
+    now: i64,
+    random: &mut impl LootRandom,
+) {
     let bag = crate::tutorial_flags::inventory(&row.state().unwrap(), now);
     let catalog = crate::quest_progress::NativeQuestProgressCatalog::pinned().unwrap();
     let slots: Vec<u16> = bag
@@ -424,9 +433,7 @@ pub(crate) fn recycle_story_fixture(
         .collect();
     if !slots.is_empty() {
         s.characters[0] = row.clone();
-        let next = story::plan(s, row, &slots, now, &mut Minimum)
-            .unwrap()
-            .unwrap();
+        let next = story::plan(s, row, &slots, now, random).unwrap().unwrap();
         s.globals = next.globals;
         *row = next.row;
         s.characters[0] = row.clone();

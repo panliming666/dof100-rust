@@ -270,6 +270,26 @@ fn doors_allow(
     };
     at(here) & outgoing != 0 && at(next) & incoming != 0
 }
+/// Validate the pillar cell and reserve actor IDs after every original spawn.
+pub(crate) fn pillar_cell(dungeon: u32, x: u8, y: u8) -> Result<(u32, u16), StoreError> {
+    let (cells, maps) = base_catalog(dungeon)?;
+    let cell = cells
+        .iter()
+        .find(|c| (c.x, c.y) == (x, y))
+        .ok_or_else(invalid)?;
+    let map = maps.iter().find(|m| m.map == cell.id).ok_or_else(invalid)?;
+    let base = maps
+        .iter()
+        .flat_map(|m| &m.actors)
+        .map(|a| a.id)
+        .max()
+        .ok_or_else(invalid)?;
+    if map.actors.len() > 200 || cells.first().is_some_and(|c| c.id == cell.id) {
+        return Err(invalid());
+    }
+    Ok((cell.id, u16::try_from(base + 1).map_err(|_| invalid())?))
+}
+
 fn filtered(dungeon: u32, map: u32, killed: Option<&BTreeSet<u32>>) -> Result<Vec<u8>, StoreError> {
     let entry = base_catalog(dungeon)?
         .1
@@ -494,6 +514,7 @@ pub fn plan(
         || runtime.player_dead
         || target.is_none()
         || !cleared
+        || runtime.hell86.as_ref().is_some_and(|r| r.pending(runtime))
         || !adjacent
     {
         result.packets.push(packet(1, 45, vec![0, 20, 0]));
@@ -511,7 +532,10 @@ pub fn plan(
     runtime.special_peer_ready_map = 0;
     runtime.special_peer_published_map = 0;
     result.packets.push(packet(1, 45, vec![1]));
-    let body = visit(runtime, map);
+    let mut body = visit(runtime, map);
+    if let Some(run) = &runtime.hell86 {
+        run.enter_room(runtime, &mut body)?;
+    }
     result.packets.push(packet(0, 29, body));
     if context.loopback {
         runtime.room_load = true;

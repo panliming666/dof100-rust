@@ -129,7 +129,7 @@ impl Campaign {
         );
         Ok(rows)
     }
-    pub(super) fn world_loot(
+    pub(crate) fn world_loot(
         &self,
         r: &mut RoomRuntime,
         uid: u32,
@@ -242,7 +242,7 @@ fn roll_gear(
     let pool = g
         .gear
         .iter()
-        .filter(|r| r[3] == rarity as i64 && range.contains(&r[1]) && r[4] > 0);
+        .filter(|r| r[3] == rarity as i64 && r[2] <= 85 && range.contains(&r[1]) && r[4] > 0);
     let total = pool.clone().map(|r| r[4]).sum::<i64>();
     if total == 0 {
         return Ok(None);

@@ -277,6 +277,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if env::var_os("DNF100_STAGE_LAUNCH_CONFIG").is_some() || campaign86::configured()?.is_none() {
         return Err("expected standalone story86 configuration".into());
     }
+    campaign86::validate_release()?;
     let database = setting("DNF100_DATABASE")?;
     if !database.starts_with("rust86_") {
         return Err("use a new rust86_ schema".into());
@@ -298,6 +299,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pvf = setting("DNF100_PVF_SHA256")?;
     if pvf.len() != 64 || !pvf.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(invalid().into());
+    }
+    if campaign86::anton_enabled() && !campaign86::single_awakening() {
+        return Err("Anton requires the radio I client profile".into());
     }
     let certs = CertificateDer::pem_file_iter(setting("DNF100_TLS_CERT")?)?
         .collect::<Result<Vec<_>, _>>()?;

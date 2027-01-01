@@ -224,6 +224,12 @@ pub(crate) fn faction_visible(state: &Value, id: u32, accepted: &[u32], complete
     true
 }
 impl NativeQuestCatalog {
+    pub(crate) fn awakening_steps(&self) -> impl Iterator<Item = (u32, i32)> + '_ {
+        self.rows
+            .iter()
+            .filter(|q| matches!(q.awakening, 1 | 2))
+            .map(|q| (q.id, q.awakening))
+    }
     pub(crate) fn awakening(&self, id: u32) -> i32 {
         self.rows
             .iter()
@@ -238,9 +244,19 @@ impl NativeQuestCatalog {
     pub fn pinned() -> Result<&'static Self, StoreError> {
         PINNED
             .get_or_init(|| {
-                Self::from_source_json(include_bytes!(
+                let mut catalog = Self::from_source_json(include_bytes!(
                     "../resources/native-entry/quest-catalog.json"
-                ))
+                ))?;
+                if crate::campaign86::single_awakening() {
+                    for q in &mut catalog.rows {
+                        match q.awakening {
+                            1 if !northmyre(q.id) => q.previous = vec![3427],
+                            2 => q.previous.clear(),
+                            _ => (),
+                        }
+                    }
+                }
+                Ok(catalog)
             })
             .as_ref()
             .map_err(|error| *error)
@@ -392,6 +408,15 @@ impl NativeQuestCatalog {
             && !self.eligible(row, state, prior, accepted, completed)?
         {
             return Ok(false);
+        }
+        if crate::campaign86::single_awakening() {
+            if q.awakening > 0 && (stage + 1 != q.awakening || i32::from(row.level) < q.min) {
+                return Ok(false);
+            }
+            if q.awakening == 0 && matches!((q.chain, q.min), (2, 50) | (3, 75)) && !northmyre(q.id)
+            {
+                return Ok(false);
+            }
         }
         if northmyre(q.id) {
             if q.grow >= 0 && q.grow != branch || !q.job.is_empty() && q.job != job {
@@ -671,7 +696,7 @@ impl NativeQuestCatalog {
     /// grades with no additional session/asset side effects are opened here.
     pub(crate) fn manual_acceptance_scope(&self, id: u32) -> bool {
         // Exact ordinary town-stay title, not generic TitleBook admission.
-        if id == 6595 {
+        if id == 6595 || crate::campaign86::awakening_cost(id) {
             return true;
         }
         self.rows.iter().find(|q|q.id==id).is_some_and(|q|

@@ -3,17 +3,17 @@ use super::*;
 struct Sources<T> {
     sources: BTreeMap<String, T>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct PoolFile {
     equipment_by_id: BTreeMap<u32, Equipment>,
     pools: BTreeMap<String, Pool>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 struct Pool {
     ids: Vec<u32>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 struct Equipment {
     lv: u8,
     rate: u32,
@@ -33,7 +33,7 @@ struct Pass {
     count: u32,
     except_scopes: Vec<u32>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 struct Tier {
     mode: u8,
@@ -43,7 +43,7 @@ struct Tier {
     hit_numerator: Option<u32>,
     epic_numerator: Option<u32>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HellRoom {
     pub dungeon_id: u32,
@@ -58,13 +58,13 @@ pub struct HellRoom {
     pool: String,
     waves: Vec<Wave>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 struct Wave {
     order: u32,
     group: u32,
     weight: u32,
 }
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Entity {
     pub id: u32,
     pub flag: u8,
@@ -74,6 +74,7 @@ pub struct HellCatalog {
     tiers: Vec<Tier>,
     pools: PoolFile,
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Encounter<'a> {
     pub room: &'a HellRoom,
     pub ticket: (u32, u32),
@@ -120,6 +121,13 @@ impl HellCatalog {
             .values()
             .filter(|e| e.lv == level)
             .count()
+    }
+    pub(crate) fn legacy_equipment(&self) -> impl Iterator<Item = u32> + '_ {
+        self.pools
+            .equipment_by_id
+            .iter()
+            .filter(|(_, e)| e.lv <= 85)
+            .map(|(&id, _)| id)
     }
     /// The caller supplies only unlocked, unexpired, usable totals in bag order.
     /// Cost and original entry must commit atomically. No implicit free admission.
@@ -205,6 +213,32 @@ pub enum Kill {
     Other,
 }
 impl Encounter<'_> {
+    /// 95 DungeonHellRewardPolicy.EpicFragmentRolls. Shard creation weights
+    /// in the 100 client agree with the pinned legacy equipment weights for
+    /// all 599 entries in the 75-85 pool. Use the native piece IDs.
+    pub(crate) fn fragments(
+        &self,
+        difficulty: u8,
+        rng: &mut impl FnMut(u32) -> u32,
+    ) -> Option<Vec<u32>> {
+        self.resolved.as_ref()?;
+        let attempts =
+            *[5usize, 6, 8, 9, 10].get(usize::from(difficulty))? + usize::from(self.tier == 1);
+        let ids = &self.items.pools.get(&self.room.pool)?.ids;
+        let gear = &self.items.equipment_by_id;
+        (0..attempts)
+            .map(|_| {
+                let id = *draw(ids, |id| gear[id].rate, rng)?;
+                Some(
+                    dof100_domain::native_epic_piece_metadata::original_epic_piece_by_equipment(
+                        id,
+                    )?
+                    .piece,
+                )
+            })
+            .collect()
+    }
+
     /// Called only on a committed hostile death. An empty vector is still a
     /// completed roll. Replay must not create a second grant, even after a miss.
     pub fn death(&mut self, kill: Kill, rng: &mut impl FnMut(u32) -> u32) -> Option<&[u32]> {

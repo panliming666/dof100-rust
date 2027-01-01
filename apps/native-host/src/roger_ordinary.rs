@@ -266,6 +266,30 @@ fn plan(
         quantity: request.quantity,
     }))
 }
+#[cfg(test)]
+pub(crate) fn quest_material(row: &CharacterRecord, now: i64) -> CharacterRecord {
+    let mut reason = String::new();
+    plan(
+        row,
+        Production25Request {
+            recipe: 5072,
+            quantity: 50,
+        },
+        &Context {
+            current: true,
+            ordinary_town: true,
+            town: 40,
+            area: 0,
+            now,
+            fixed_revision: None,
+            publish_quests: true,
+        },
+        &mut reason,
+    )
+    .unwrap()
+    .unwrap_or_else(|| panic!("production 5072: {reason}"))
+    .row
+}
 fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
     EntryPacket {
         class,

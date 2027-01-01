@@ -1008,6 +1008,33 @@ where
         .iter()
         .position(|p| p.class == 0 && p.opcode == 37)
     else {
+        if crate::ordinary_hell::finished(&original_runtime, &planned.runtime) {
+            let physical = selected_authority(&result.state.snapshot, &before, false)
+                .map_err(|error| failure(OrdinaryStage::Guard, error))?;
+            let credit = crate::ordinary_hell::credit(
+                &result.state.snapshot,
+                &physical,
+                &planned.runtime,
+                clock(),
+                &mut TrustedLootRandom,
+            )
+            .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+            let saved = store
+                .save_native_world_stage(
+                    &result.state.snapshot,
+                    &credit.character,
+                    &credit.globals,
+                    true,
+                )
+                .map_err(|error| failure(OrdinaryStage::PickupSave, error))?;
+            adopt(&mut result.state, saved);
+            result.state.character = crate::selection_switch::source_selected_runtime(
+                &result.state.snapshot,
+                &result.state.character,
+            )
+            .map_err(|error| failure(OrdinaryStage::Ground38, error))?;
+            planned.packets.push(credit.packet);
+        }
         result.state.runtime = planned.runtime;
         return publish(result, OrdinaryStage::Ground38, planned.packets, publisher);
     };

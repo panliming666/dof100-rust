@@ -96,29 +96,54 @@ fn success(c: &mut Client, code: u16, b: &[u8]) -> Vec<Vec<u8>> {
 #[test]
 #[ignore = "requires empty disposable anton86_test_* MySQL on 127.0.0.1:33906"]
 fn anton86_native_flow() {
+    run_anton_flow(false);
+}
+
+#[test]
+#[ignore = "requires dedicated loopback MySQL, private 86 index and enabled Anton"]
+fn anton86_gateway_flow() {
+    assert!(crate::campaign86::anton_enabled());
+    assert!(std::env::var_os("DNF100_ANTON86_LOCAL").is_none());
+    assert!(std::env::var_os("ANTON_QA_ZACTOR").is_none());
+    run_anton_flow(true);
+}
+
+fn run_anton_flow(remote: bool) {
     let name = std::env::var("ANTON_TEST_DB").unwrap();
     assert!(
         name.strip_prefix("anton86_test_")
             .is_some_and(|s| s.len() == 10 && s.bytes().all(|c| c.is_ascii_hexdigit()))
     );
-    assert_eq!(std::env::var("DNF100_ANTON86_LOCAL").as_deref(), Ok("1"));
+    let port = if remote {
+        std::env::var("ANTON_TEST_PORT")
+            .unwrap()
+            .parse::<u16>()
+            .unwrap()
+    } else {
+        assert_eq!(std::env::var("DNF100_ANTON86_LOCAL").as_deref(), Ok("1"));
+        33906
+    };
     let key = std::env::var("MYSQL_PWD").unwrap();
     let user = "anton_test";
     let config =
-        NativeMysqlConfig::local("127.0.0.1:33906".parse().unwrap(), &name, user, key.clone())
+        NativeMysqlConfig::local((Ipv4Addr::LOCALHOST, port).into(), &name, user, key.clone())
             .unwrap();
     let store = Arc::new(NativeMysqlStore::initialize_empty(config).unwrap());
     let mut sql = Conn::new(
         OptsBuilder::new()
             .ip_or_hostname(Some("127.0.0.1"))
-            .tcp_port(33906)
+            .tcp_port(port)
             .prefer_socket(false)
             .db_name(Some(name))
             .user(Some(user))
             .pass(Some(key)),
     )
     .unwrap();
-    let now = 1_798_700_000_000u64;
+    let now = if remote {
+        crate::auth_http::SystemHostClock.unix_millis().unwrap()
+    } else {
+        1_798_700_000_000u64
+    };
     let clock = Arc::new(Clock(AtomicU64::new(now)));
     let pending = Arc::new(PendingLogins::default());
     let auth = AuthService::new(store.clone(), pending.clone());
@@ -134,7 +159,11 @@ fn anton86_native_flow() {
         200
     );
     let mut state = json!({"grow_type":1,"completed_quests":[12829],"inventory":[[132,490014758,1],[133,490014758,1]],"town_id":38,"area_id":0,"job":0,"level":86,"created":1798640949,"fatigue":156,"fatigue_day":"20261231","tutorial_finished":true,"equipment":[[11,401040091]],"skills":[],"accepted_quests":[],"exp":0,"gold":170000,"cera":0,"pos_x":1677,"pos_y":222,"sp_spent":0});
-    let luke = std::env::var("LUKE_TEST").as_deref() == Ok("90");
+    let luke = !remote && std::env::var("LUKE_TEST").as_deref() == Ok("90");
+    if remote {
+        state["inventory"] = json!([]);
+        state["fatigue_day"] = json!(crate::period_inventory::calendar((now / 1000) as i64).day);
+    }
     if luke {
         state["level"] = json!(90);
         state["completed_quests"] = json!([12829, 4872]);
@@ -168,22 +197,33 @@ fn anton86_native_flow() {
     sibling.level = 85;
     assert_eq!(staged(&sibling)[flag], 0);
     sql.exec_drop("INSERT INTO cn100_characters(character_id,account_id,slot_value,character_name,ordinal_value,snapshot_json) VALUES(1,:account,0,:name,0,:row)",params!{"account"=>account,"name"=>&row.name,"row"=>serde_json::to_string(&row).unwrap()}).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let _server = NativeGameServer::start_with_clock(
-        listener,
-        store.clone(),
-        pending,
-        NativeGameConfig {
-            public_address: Ipv4Addr::LOCALHOST,
-            relay_port: 20181,
-            roster_slots: 50,
-        },
-        clock.clone(),
-    )
-    .unwrap();
-    assert_eq!(auth.login(&credentials, now).unwrap().status, 200);
-    let stream = TcpStream::connect(address).unwrap();
+    let config = NativeGameConfig {
+        public_address: Ipv4Addr::LOCALHOST,
+        relay_port: 20181,
+        roster_slots: 50,
+    };
+    let gateway;
+    let _server;
+    let stream = if remote {
+        let host = crate::game::gateway::GatewayHost::start(store.clone(), config).unwrap();
+        let player = host.verify(&credentials).unwrap().unwrap();
+        gateway = Some(host);
+        player.open().unwrap()
+    } else {
+        gateway = None;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        _server = NativeGameServer::start_with_clock(
+            listener,
+            store.clone(),
+            pending,
+            config,
+            clock.clone(),
+        )
+        .unwrap();
+        assert_eq!(auth.login(&credentials, now).unwrap().status, 200);
+        TcpStream::connect(address).unwrap()
+    };
     stream
         .set_read_timeout(Some(Duration::from_secs(8)))
         .unwrap();
@@ -200,11 +240,45 @@ fn anton86_native_flow() {
     let mut warp = [0; 21];
     warp[0] = 19;
     warp[4] = 1;
+    let order = |item: u32, n: u32| {
+        [item, n, 257, 330]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    if remote {
+        // Only Hiram on the ship can sell these goods.
+        assert_eq!(get(&c.exchange(21, &order(3341, 50)), 1, 21)[0], 0);
+    }
     let lobby = c.exchange(36, &warp);
     if luke {
         warp[..5].copy_from_slice(&[32, 0, 0, 0, 3]);
     }
     assert_eq!(&get(&lobby, 0, 23)[2..7], &warp[..5]);
+    if remote {
+        let mut wrong_npc = order(3341, 50);
+        wrong_npc[12..16].copy_from_slice(&327u32.to_le_bytes());
+        assert_eq!(get(&c.exchange(21, &wrong_npc), 1, 21)[0], 0);
+        let ticket = order(490014758, 1);
+        assert_eq!(get(&c.exchange(21, &ticket), 1, 21)[0], 0);
+        success(&mut c, 21, &order(3341, 100));
+        assert_eq!(get(&c.exchange(21, &order(490014758, 2)), 1, 21)[0], 0);
+        success(&mut c, 21, &ticket);
+        success(&mut c, 21, &ticket);
+        let saved = store
+            .account_snapshot(account)
+            .unwrap()
+            .characters
+            .remove(0);
+        assert_eq!(saved.state().unwrap()["gold"], 70000);
+        assert_eq!(
+            crate::store::anton86::inspect(&saved, now / 1000)
+                .unwrap()
+                .tickets,
+            2
+        );
+    }
     c.exchange(35, &[107, 3, 49, 1, 5, 0, 0]);
     let team = success(&mut c, 656, b"\x00\x04\x00\x00\x00Test\x00\x00\x00\x07");
     let waiting = if luke {
@@ -215,7 +289,7 @@ fn anton86_native_flow() {
     assert_eq!(&get(&team, 0, 23)[2..7], &waiting);
     c.exchange(623, &[0; 13]);
     success(&mut c, 650, &[0]);
-    let zactor = std::env::var("ANTON_QA_ZACTOR").as_deref() == Ok("radio-E");
+    let zactor = remote || std::env::var("ANTON_QA_ZACTOR").as_deref() == Ok("radio-E");
     let start = if zactor {
         assert_eq!(get(&c.exchange(36, &warp), 1, 36)[0], 0);
         success(&mut c, 650, &[1]);
@@ -234,6 +308,9 @@ fn anton86_native_flow() {
     assert_eq!(success(&mut c, 658, &[]).len(), 1);
     assert_eq!(get(&c.exchange(15, &[]), 1, 15)[0], 0);
     clock.0.fetch_add(3000, Ordering::SeqCst);
+    if remote {
+        std::thread::sleep(Duration::from_millis(3120));
+    }
     let choice = if zactor {
         c.exchange(36, &warp)
     } else {
@@ -306,6 +383,34 @@ fn anton86_native_flow() {
         assert_eq!(get(&c.exchange(46, &[0; 53]), 1, 46)[0], 0);
         let back = success(&mut c, 42, &[]);
         assert_eq!(&get(&back, 0, 23)[2..7], &[19, 0, 0, 0, 2]);
+        if let Some(ref host) = gateway {
+            drop(c);
+            for _ in 0..100 {
+                if host.online_count() == 0 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert_eq!(host.online_count(), 0);
+            let stream = host.verify(&credentials).unwrap().unwrap().open().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(8)))
+                .unwrap();
+            stream.set_nodelay(true).unwrap();
+            c = Client {
+                stream,
+                outbound: 0,
+            };
+            assert_eq!(&c.frame()[..3], &[1, 1, 0]);
+            c.send(585, &[vec![0; 8], mac.as_bytes().to_vec()].concat());
+            c.exchange(8, &[]);
+            success(&mut c, 4, &[0, 0]);
+            c.exchange(1715, &[0; 16]);
+            assert_eq!(get(&c.exchange(660, &42u32.to_le_bytes()), 1, 660)[0], 0);
+            let resume = c.exchange(36, &warp);
+            assert_eq!(&get(&resume, 0, 23)[2..7], &[19, 0, 0, 0, 2]);
+            get(&resume, 0, 9);
+        }
         success(&mut c, 15, &[]);
     }
     let mut rounds = 0;
@@ -324,6 +429,9 @@ fn anton86_native_flow() {
         if phase == 1 {
             success(&mut c, 658, &[]);
             clock.0.fetch_add(3000, Ordering::SeqCst);
+            if remote {
+                std::thread::sleep(Duration::from_millis(3120));
+            }
         }
         for (i, &id) in route.iter().enumerate() {
             if rounds != 0 {
