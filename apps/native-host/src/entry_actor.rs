@@ -67,7 +67,7 @@ fn plain_state(row: &CharacterRecord) -> Result<Value, StoreError> {
     }
     Ok(state)
 }
-fn equipment(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
+pub(crate) fn equipment(state: &Value, now: i64) -> Result<Vec<(u8, u32)>, StoreError> {
     let mut rows = Vec::new();
     for raw in state
         .get("equipment")

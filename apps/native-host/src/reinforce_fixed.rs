@@ -16,6 +16,8 @@ use std::{
     sync::OnceLock,
 };
 
+pub(crate) mod paid;
+
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -544,8 +546,19 @@ pub(crate) fn execute(
     ack.extend(u16::MAX.to_le_bytes());
     ack.extend(0u32.to_le_bytes());
     ack.extend([0, 0]);
+    publish(saved, row.state()?, c, ack, plan.worn, r.item, None)
+}
+
+fn publish(
+    saved: PreparedSessionCommand,
+    before: Value,
+    c: Context<'_>,
+    ack: Vec<u8>,
+    worn: Option<(u8, u8)>,
+    item: u32,
+    refresh: Option<i32>,
+) -> Result<Outcome, StoreError> {
     let mut packets = vec![packet(1, 80, ack)];
-    let before = row.state()?;
     let runtime = crate::inventory::runtime_row(&saved.snapshot, &saved.character, c.now)?;
     let after = runtime.state()?;
     let old = crate::tutorial_flags::inventory(&before, c.now);
@@ -555,7 +568,7 @@ pub(crate) fn execute(
     for slot in old.iter().chain(&new).map(|v| v.0).collect::<BTreeSet<_>>() {
         let a = old.iter().find(|v| v.0 == slot);
         let b = new.iter().find(|v| v.0 == slot);
-        if a == b && !new_craft.changed_from(&old_craft, slot) {
+        if refresh != Some(slot) && a == b && !new_craft.changed_from(&old_craft, slot) {
             continue;
         }
         let (item, count) = b.map_or((i64::from(u32::MAX), 0), |v| (v.1, v.2));
@@ -567,12 +580,23 @@ pub(crate) fn execute(
             crate::ordinary3_pickup::item_update(&after, slot, item, count, maximum)?,
         ));
     }
-    if let Some((actor, part)) = plan.worn {
+    if let Some((actor, part)) = worn {
         packets.push(packet(
             0,
             14,
-            crate::worn_inventory::worn_update(&after, actor, part, r.item)?,
+            crate::worn_inventory::worn_update(&after, actor, part, item)?,
         ));
+        if item == 0
+            && crate::campaign86::single_awakening()
+            && crate::ordinary_gear_wear::epic_sets(&before, c.now)?
+                != crate::ordinary_gear_wear::epic_sets(&after, c.now)?
+        {
+            packets.push(packet(
+                0,
+                13,
+                crate::worn_inventory::ordinary_worn13(&saved.character, c.now)?,
+            ));
+        }
         let profile =
             crate::adventure::NativeAdventureProfile::from_snapshot(&saved.snapshot, c.now)?;
         let premium = crate::premium_state::PremiumView::read(
@@ -613,7 +637,7 @@ pub(crate) fn execute(
     Ok(Outcome {
         prepared: Some(saved),
         packets,
-        worn: plan.worn.is_some(),
+        worn: worn.is_some(),
     })
 }
 

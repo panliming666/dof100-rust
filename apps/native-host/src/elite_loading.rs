@@ -293,7 +293,7 @@ fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8
                 (avatar.period, avatar.started, avatar.ability)
             });
             // AvatarExpiry uses unchecked Int64 addition in the source.
-            let end = started.wrapping_add(if period == 1 { 7 * 86400 } else { 30 * 86400 });
+            let end = started.wrapping_add(crate::avatar_inventory::duration(period));
             let mut record =
                 avatar_inventory::actor_row(actor_slot(slot), item, 3, 0, ability, now)?;
             if period != 3 {

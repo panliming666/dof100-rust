@@ -16,12 +16,16 @@ use std::{
     sync::OnceLock,
 };
 
+#[path = "game_collection95_choices.rs"]
+mod choices;
+pub(crate) use choices::extra_avatar;
+
 const BAD: StoreError = StoreError::InvalidRecord;
-const HASH: &str = "35d42f68fd4489a2e03e914586db8f774cc1a9371114885af45418b924ffa62c";
+const HASH: &str = "d70d09b4867e158cf35b78b30f10642ad6a5fbfc780ea37b09b2ceec9ffd77b8";
 type Catalog = BTreeMap<u32, Rule>;
 type Bag = Vec<(i32, i64, i64)>;
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 struct Rule {
     shop: u32,
     price: i64,
@@ -32,6 +36,13 @@ struct Rule {
     is_box: bool,
     limit: i64,
     pools: Vec<Vec<[u32; 3]>>,
+    choices: Vec<choices::Choice>,
+    conditional: Vec<choices::Conditional>,
+    choose: u8,
+    jobs: u16,
+    days: u8,
+    avatar: Option<choices::Avatar>,
+    pet: bool,
 }
 pub(crate) fn validate() -> Result<(), StoreError> {
     catalog().map(|_| ())
@@ -47,10 +58,18 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     .ok_or(BAD)
 }
 
-#[derive(Copy, Clone)]
 enum Action {
-    Buy { shop: u32, item: u32, count: u32 },
-    Open { item: u32, slot: u16, count: u32 },
+    Buy {
+        shop: u32,
+        item: u32,
+        count: u32,
+    },
+    Open {
+        item: u32,
+        slot: u16,
+        count: u32,
+        selection: Vec<u8>,
+    },
 }
 fn purchase(body: &[u8], room: &crate::room_loading::RoomRuntime) -> Result<Action, StoreError> {
     if body.len() != 17 || body[16] != 0 || (room.town, room.area) != (39, 0) {
@@ -64,7 +83,10 @@ fn purchase(body: &[u8], room: &crate::room_loading::RoomRuntime) -> Result<Acti
     Ok(Action::Buy { shop, item, count })
 }
 fn opening(body: &[u8], item: u32) -> Result<Action, StoreError> {
-    if !(body.len() == 6 || body.len() == 8 && body[6..] == [0, 0]) {
+    if !(body.len() == 6
+        || body.len() == 8 && body[6..] == [0, 0]
+        || (14..=2305).contains(&body.len()))
+    {
         return Err(BAD);
     }
     let slot = u16::from_le_bytes(body[..2].try_into().unwrap());
@@ -72,7 +94,16 @@ fn opening(body: &[u8], item: u32) -> Result<Action, StoreError> {
     if !(1..=100).contains(&count) {
         return Err(BAD);
     }
-    Ok(Action::Open { item, slot, count })
+    Ok(Action::Open {
+        item,
+        slot,
+        count,
+        selection: if body.len() >= 14 {
+            body.to_vec()
+        } else {
+            vec![]
+        },
+    })
 }
 
 struct Stock<'a> {
@@ -190,7 +221,7 @@ fn plan(
             let rule = rules.get(&item).ok_or(BAD)?;
             if shop == 0
                 || shop != rule.shop
-                || (rule.is_box && rule.pools.is_empty())
+                || (rule.is_box && !rule.opens())
                 || count == 0
                 || (rule.price == 0 && rule.cost[0] == 0)
             {
@@ -216,51 +247,18 @@ fn plan(
             let (slot, total) = s.credit(item, i64::from(count))?;
             Receipt::Shop(slot, i64::from(item), total)
         }
-        Action::Open { item, slot, count } => {
-            let rule = rules.get(&item).ok_or(BAD)?;
-            if rule.pools.is_empty()
-                || u32::from(physical.level) < rule.level
-                || !(1..=100).contains(&count)
-            {
-                return Err(BAD);
-            }
-            s.debit(item, i64::from(count), Some(i32::from(slot)))?;
-            let mut rewards = Vec::new();
-            for _ in 0..count {
-                for group in &rule.pools {
-                    let sum = group.iter().map(|r| i64::from(r[1])).sum::<i64>();
-                    let mut ticket = random.draw(DrawKind::NextMax, 0, sum)?;
-                    if !(0..sum).contains(&ticket) {
-                        return Err(BAD);
-                    }
-                    let &[id, _, qty] = group
-                        .iter()
-                        .find(|row| {
-                            ticket -= i64::from(row[1]);
-                            ticket < 0
-                        })
-                        .ok_or(BAD)?;
-                    s.credit(id, i64::from(qty))?;
-                    rewards.push(Reward {
-                        item: i64::from(id),
-                        count: i64::from(qty),
-                        kind: "etc".into(),
-                        model: 3,
-                        ability: 0,
-                        upgrade: 0,
-                        forge: 0,
-                    });
-                }
-            }
-            Receipt::Gift(GiftPlan {
-                slot,
-                source: i64::from(item),
-                open_count: count,
-                inventory: s.bag.clone(),
-                rewards,
-                new_avatar_slots: vec![],
-            })
-        }
+        Action::Open {
+            item,
+            slot,
+            count,
+            selection,
+        } => Receipt::Gift(choices::open_box(
+            &mut s,
+            physical,
+            (item, slot, count, &selection),
+            now,
+            random,
+        )?),
     };
     if s.changed {
         s.pool["Revision"] = json!(
@@ -282,6 +280,14 @@ fn plan(
     actual.sort_by_key(|r| r.0);
     if actual != s.bag {
         return Err(BAD);
+    }
+    if let Receipt::Gift(ref gift) = receipt {
+        choices::new_avatars(&next, gift, now)?;
+        if gift.rewards.iter().any(|r| r.kind == "creature") {
+            let pets = crate::pet_inventory::read_pets(&next)?;
+            crate::pet_inventory::pet_details_body(&pets)?;
+            crate::pet_inventory::pet_bag_body(&pets)?;
+        }
     }
     Ok((next, s.pool, receipt))
 }
@@ -351,6 +357,24 @@ fn publish_gift(
             send(w, 0, 14, &body)?;
         }
     }
+    for packet in choices::new_avatars(&saved.character, &gift, now).map_err(db)? {
+        send(w, 0, 916, &packet)?;
+    }
+    if gift.rewards.iter().any(|r| r.kind == "creature") {
+        let pets = crate::pet_inventory::read_pets(&saved.character).map_err(db)?;
+        send(
+            w,
+            0,
+            105,
+            &crate::pet_inventory::pet_details_body(&pets).map_err(db)?,
+        )?;
+        send(
+            w,
+            0,
+            13,
+            &crate::pet_inventory::pet_bag_body(&pets).map_err(db)?,
+        )?;
+    }
     Ok(())
 }
 
@@ -389,7 +413,7 @@ pub(super) fn apply(
         else {
             return Ok(false);
         };
-        if !catalog().is_ok_and(|c| c.get(&item).is_some_and(|r| !r.pools.is_empty())) {
+        if !catalog().is_ok_and(|c| c.get(&item).is_some_and(|r| r.opens())) {
             return Ok(false);
         }
         opening(body, item)
@@ -472,6 +496,7 @@ mod tests {
             item,
             slot: 65,
             count: 1,
+            selection: vec![],
         }
     }
     fn run(
@@ -552,7 +577,7 @@ mod tests {
         }
         // No charge for boxes without a supported, complete reward definition.
         for (&id, product) in catalog().unwrap() {
-            if product.shop != 0 && product.is_box && product.pools.is_empty() {
+            if product.shop != 0 && product.is_box && !product.opens() {
                 assert!(run(&row, pool(), buy(product.shop, id, 1), 0).is_err());
             }
         }
@@ -614,6 +639,208 @@ mod tests {
                 cursor += i64::from(weight);
             }
             assert_eq!(cursor, total);
+        }
+    }
+    fn choose(item: u32, category: u8, color: u8, ids: &[u32], options: &[(u32, u8)]) -> Action {
+        let mut b = vec![65, 0, 1, 0, 0, 0, category, color];
+        for id in ids {
+            b.extend(id.to_le_bytes());
+        }
+        b.push(options.len() as u8);
+        for (id, n) in options {
+            b.extend(id.to_le_bytes());
+            b.push(*n);
+        }
+        b.push(0);
+        opening(&b, item).unwrap()
+    }
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn every_selection_group_opens_with_a_matching_job() {
+        let c = catalog().unwrap();
+        let mut count = (0, 0, 0);
+        let native = crate::skill_switch_projection::SkillSwitchCatalog::pinned().unwrap();
+        for (&item, r) in c.iter().filter(|(_, r)| !r.choices.is_empty()) {
+            count.0 += 1;
+            if r.shop != 0 {
+                count.1 += 1;
+            }
+            for (group, color, products) in &r.choices {
+                let take = if r.choose == 0 {
+                    products.len()
+                } else {
+                    usize::from(r.choose)
+                };
+                for selected in products.chunks_exact(take) {
+                    let ids = selected.iter().map(|v| v[0]).collect::<Vec<_>>();
+                    let jobs = ids.iter().fold(r.jobs, |m, i| {
+                        m & c[i].avatar.as_ref().map_or(u16::MAX, |v| v.1)
+                    });
+                    let mut who = user(json!([[65, item, 1]]));
+                    who.job = jobs.trailing_zeros() as u8;
+                    let (next, _, Receipt::Gift(gift)) =
+                        run(&who, pool(), choose(item, *group, *color, &ids, &[]), 0)
+                            .unwrap_or_else(|err| {
+                                panic!("C160 {item}:{group}/{color} {ids:?} {err:?}")
+                            })
+                    else {
+                        panic!()
+                    };
+                    assert_eq!(gift.rewards.len(), take);
+                    for (reward, &[id, qty, _]) in gift.rewards.iter().zip(selected) {
+                        assert_eq!((reward.item, reward.count), (i64::from(id), i64::from(qty)));
+                    }
+                    let state = next.state().unwrap();
+                    for av in crate::avatar_inventory::read_bag(&state) {
+                        let part = native.avatar_slot(av.item).unwrap();
+                        assert!(native.avatar_allowed(&next, av.item, part, av.ability));
+                    }
+                    assert!(
+                        !state["inventory"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| v[1] == item)
+                    );
+                    count.2 += 1;
+                }
+            }
+        }
+        assert_eq!(count, (165, 107, 3811));
+    }
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn timed_skin_nested_box_pet_and_job_pool_are_stored() {
+        let row = user(json!([[65, 490004318, 1]]));
+        let skin = || choose(490004318, 0, 0, &[101580197], &[(101580197, 1)]);
+        let (next, _, _) = run(&row, pool(), skin(), 0).unwrap();
+        assert_eq!(
+            next.state().unwrap()["avatar_inventory"],
+            json!([[0, 101580197, 2, 1798300000, 1, 1]])
+        );
+        assert!(run(&next, pool(), skin(), 0).is_err());
+        let mut wrong = row.clone();
+        wrong.job = 1;
+        assert!(run(&wrong, pool(), skin(), 0).is_err());
+        let row = user(json!([[121, 490986800, 10]]));
+        let (outer, p, _) = run(&row, pool(), buy(10256, 490009055, 1), 0).unwrap();
+        let (inner, p, _) = run(&outer, p, choose(490009055, 0, 0, &[490009046], &[]), 0).unwrap();
+        assert_eq!(
+            inner.state().unwrap()["inventory"],
+            json!([[65, 490009046, 1]])
+        );
+        let (next, _, _) = run(&inner, p, choose(490009046, 0, 0, &[101520683], &[]), 0).unwrap();
+        assert_eq!(next.state().unwrap()["avatar_inventory"][0][1], 101520683);
+        let (next, _, _) = run(&user(json!([[65, 2683249, 1]])), pool(), open(2683249), 0).unwrap();
+        assert_eq!(
+            next.state().unwrap()["avatar_inventory"],
+            json!([[0, 101600019, 2, 1798300000, 1, 0]])
+        );
+        let row = user(json!([[65, 72683720, 2]]));
+        let pet = || choose(72683720, 0, 0, &[400990076], &[]);
+        let (next, _, _) = run(&row, pool(), pet(), 0).unwrap();
+        let (next, _, _) = run(&next, pool(), pet(), 0).unwrap();
+        let pets = crate::pet_inventory::read_pets(&next).unwrap();
+        assert_eq!(
+            (pets[0].slot, pets[1].slot, pets[1].serial, pets[1].item),
+            (0, 1, 2, 400990076)
+        );
+    }
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn wrong_choice_and_full_avatar_bag_keep_the_source() {
+        let id = 101580197;
+        let mut row = user(json!([[65, 490004318, 1]]));
+        for a in [
+            open(490004318),
+            choose(490004318, 0, 1, &[id], &[]),
+            choose(490004318, 0, 0, &[id + 1], &[]),
+            choose(490004318, 0, 0, &[id, id], &[]),
+            choose(490004318, 0, 0, &[id], &[(id, 2)]),
+            choose(490004318, 0, 0, &[id], &[(id, 1), (id, 0)]),
+            choose(490004318, 0, 0, &[id], &[(333300000, 0)]),
+        ] {
+            assert!(run(&row, pool(), a, 0).is_err());
+        }
+        let mut state = row.state().unwrap();
+        state["avatar_inventory"] = json!(
+            (0..120)
+                .map(|s| json!([s, id, 3, 1798300000, 1, 1]))
+                .collect::<Vec<_>>()
+        );
+        row.state_json = state.to_string();
+        assert!(run(&row, pool(), choose(490004318, 0, 0, &[id], &[]), 0).is_err());
+        assert_eq!(row.state().unwrap(), state);
+    }
+
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn verified_gift_expiries_and_native_new_avatar_packet() {
+        use crate::avatar_inventory as inv;
+        const NOW: i64 = 1798300000;
+        for (id, job, days) in [
+            (497000029, 0, 120),
+            (10097844, 3, 15),
+            (490004318, 0, 30),
+            (10153497, 0, 7),
+        ] {
+            let mut row = user(json!([[65, id, 1]]));
+            row.job = job;
+            let (g, color, entries) = &catalog().unwrap()[&id].choices[0];
+            let selected = entries.iter().map(|e| e[0]).collect::<Vec<_>>();
+            let (next, _, Receipt::Gift(gift)) =
+                run(&row, pool(), choose(id, *g, *color, &selected, &[]), 0).unwrap()
+            else {
+                panic!()
+            };
+            let seconds = days * 86400;
+            let rows = choices::new_avatars(&next, &gift, NOW).unwrap();
+            assert_eq!(rows.len(), selected.len());
+            for b in rows {
+                assert_eq!(b.len(), 168);
+                assert_eq!(&b[9..13], &(seconds as u32).to_le_bytes());
+                assert_eq!(&b[59..63], &((NOW + seconds) as u32).to_le_bytes());
+            }
+            let fresh = inv::read_bag(&next.state().unwrap());
+            for a in fresh {
+                assert_eq!(
+                    inv::expiry(a.period, a.started, NOW + seconds - 1)
+                        .unwrap()
+                        .0,
+                    1
+                );
+                assert_eq!(
+                    inv::expiry(a.period, a.started, NOW + seconds).unwrap().0,
+                    u32::MAX
+                );
+            }
+        }
+        assert!(!inv::valid_period(333300000, 120));
+        assert!(!inv::valid_period(113590008, 15));
+    }
+
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn priest_only_packages_and_jolin_bonus_keep_original_rules() {
+        for (id, n) in [(490702262, 2), (497000034, 1)] {
+            let mut who = user(json!([[65, id, 1]]));
+            assert!(run(&who, pool(), open(id), 0).is_err());
+            who.job = 14;
+            let (next, _, _) = run(&who, pool(), open(id), 0).unwrap();
+            let bag = crate::avatar_inventory::read_bag(&next.state().unwrap());
+            assert_eq!(bag.len(), n);
+            assert!(bag.iter().all(|v| v.period == 3));
+        }
+        let who = user(json!([[65, 490010014, 1]]));
+        for roll in [29, 30, 9999] {
+            let (next, _, _) = run(&who, pool(), open(490010014), roll).unwrap();
+            let state = next.state().unwrap();
+            assert_eq!(state["inventory"][0], json!([65, 490010019, 2]));
+            if roll < 30 {
+                assert_eq!(state["inventory"][1], json!([66, 490010020, 1]));
+            } else {
+                assert_eq!(state["inventory"].as_array().unwrap().len(), 1);
+            }
         }
     }
 }

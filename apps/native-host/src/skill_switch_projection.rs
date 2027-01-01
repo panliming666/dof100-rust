@@ -191,10 +191,18 @@ impl SkillSwitchCatalog {
             slot >= start && slot <= end
         }
     }
+    pub(crate) fn has_avatar_options(&self, item: i64) -> bool {
+        self.avatars.get(&item).is_some_and(|v| {
+            v.options
+                .as_ref()
+                .is_some_and(|choices| !choices.is_empty())
+        })
+    }
     pub(crate) fn avatar_slot(&self, item: i64) -> Option<u8> {
         self.avatars
             .get(&item)
             .and_then(|rule| u8::try_from(rule.slot).ok())
+            .or_else(|| crate::game::collection95::extra_avatar(item).map(|a| a.0))
     }
     pub(crate) fn avatar_allowed(
         &self,
@@ -203,11 +211,29 @@ impl SkillSwitchCatalog {
         target: u8,
         ability: i32,
     ) -> bool {
+        if !self.avatars.contains_key(&item) {
+            return crate::game::collection95::extra_avatar(item).is_some_and(
+                |(part, jobs, options)| {
+                    row.job < 16
+                        && jobs & (1 << row.job) != 0
+                        && *part == target
+                        && if options.is_empty() {
+                            ability == 0
+                        } else {
+                            u8::try_from(ability).is_ok_and(|v| options.contains(&v))
+                        }
+                },
+            );
+        }
         self.avatars.get(&item).is_some_and(|rule| {
             // c1a8d2 AvatarOptionRules: these four shared auroras explicitly
             // declare [usable job] [all], despite their swordman resource path.
             // Keep the historical catalog and every other native rule intact.
-            let jobs = if (401590160..=401590163).contains(&item) {
+            let jobs = if (401590160..=401590163).contains(&item)
+                || (matches!(item, 113590008 | 113590009)
+                    && crate::game::collection95::extra_avatar(item)
+                        .is_some_and(|v| v.1 == u16::MAX))
+            {
                 0xffff
             } else {
                 rule.jobs
@@ -462,7 +488,7 @@ fn expired_avatar(period: i32, started: i64, now: i64) -> bool {
     if period == 3 {
         return false;
     }
-    let end = started.wrapping_add(if period == 1 { 7 * 86400 } else { 30 * 86400 });
+    let end = started.wrapping_add(crate::avatar_inventory::duration(period));
     let value = if end <= now {
         u32::MAX
     } else {
@@ -971,7 +997,11 @@ mod c1_aurora_tests {
     fn c1_aurora_overlay_preserves_all_other_historical_avatar_rules() {
         let catalog = SkillSwitchCatalog::pinned().unwrap();
         for (&item, rule) in &catalog.avatars {
-            if (401590160..=401590163).contains(&item) {
+            if (401590160..=401590163).contains(&item)
+                || (matches!(item, 113590008 | 113590009)
+                    && crate::game::collection95::extra_avatar(item)
+                        .is_some_and(|v| v.1 == u16::MAX))
+            {
                 continue;
             }
             let target = u8::try_from(rule.slot).unwrap();

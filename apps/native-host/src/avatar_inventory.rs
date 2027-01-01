@@ -4,6 +4,30 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::OnceLock};
 
+// Keep the original 1/2/3 record encoding. Only verified I-profile rewards
+// may carry a literal day count, never arbitrary values supplied on purchase.
+pub(crate) fn valid_period(item: i64, period: impl Into<i64>) -> bool {
+    let p = period.into();
+    // Reading an existing reward must not depend on the currently loaded shop.
+    // Issuance separately verifies the I-profile choice and duration at C160.
+    const FIFTEEN: [i64; 28] = [
+        106501054, 106501055, 106501059, 106501060, 106501061, 106511045, 106511046, 106511047,
+        106520969, 106520970, 106520971, 106530905, 106530906, 106541036, 106541037, 106541041,
+        106541042, 106541043, 106550983, 106550984, 106550988, 106550989, 106550990, 106561026,
+        106561027, 106561028, 106561029, 106561030,
+    ];
+    (1..=3).contains(&p)
+        || (p == 120 && item == 113590008)
+        || (p == 15 && FIFTEEN.binary_search(&item).is_ok())
+}
+pub(crate) fn duration(period: impl Into<i64>) -> i64 {
+    let days = match period.into() {
+        1 => 7,
+        n @ (15 | 120) => n,
+        _ => 30,
+    };
+    days * 86400
+}
 fn invalid() -> StoreError {
     StoreError::InvalidRecord
 }
@@ -42,7 +66,7 @@ fn parse(state: &Value, key: &str, bag: bool) -> Result<Vec<Avatar>, StoreError>
         let count = if bag { number(&r[4], 0)? } else { 1 };
         let ability =
             i32::try_from(number(&r[if bag { 5 } else { 4 }], 0)?).map_err(|_| invalid())?;
-        if slot >= 0 && item > 0 && (1..=3).contains(&period) && count > 0 {
+        if slot >= 0 && item > 0 && valid_period(item, period) && count > 0 {
             out.push(Avatar {
                 slot,
                 item,
@@ -79,7 +103,9 @@ pub fn extra_slots(state: &Value) -> u16 {
                 continue;
             };
             if r[1].as_i64().is_none_or(|id| id <= 0)
-                || r[2].as_i64().is_none_or(|p| !(1..=3).contains(&p))
+                || r[2]
+                    .as_i64()
+                    .is_none_or(|p| !valid_period(r[1].as_i64().unwrap_or_default(), p))
                 || r[4].as_i64().is_none_or(|c| c <= 0)
             {
                 continue;
@@ -95,9 +121,7 @@ pub fn expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), StoreEr
     if period == 3 {
         return Ok((0, 0));
     }
-    let end = started
-        .checked_add(if period == 1 { 7 * 86400 } else { 30 * 86400 })
-        .ok_or_else(invalid)?;
+    let end = started.checked_add(duration(period)).ok_or_else(invalid)?;
     let remaining = if end <= now {
         u32::MAX
     } else {
@@ -117,6 +141,9 @@ fn display_expiry(period: i32, started: i64, now: i64) -> Result<(u32, u32), Sto
     // The existing avatar read already supplies all three source fields.
     // Reuse the typed normal display calculation, keeping the legacy
     // unchecked display behavior for values outside its verified domain.
+    if matches!(period, 15 | 120) {
+        return expiry(period, started, now);
+    }
     if let Ok(display) = observe_avatar_period_display(ObservedAvatarPeriod {
         raw_period: Some(period),
         purchased_at_unix: Some(started),
@@ -351,6 +378,14 @@ pub(crate) fn color_scene(bytes: &mut Vec<u8>, state: &Value) -> Result<(), Stor
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn existing_timed_rewards_survive_without_the_issuing_shop() {
+        let s = serde_json::json!({"avatar_inventory":[[0,113590008,120,123,1,0],[1,106501054,15,123,1,0],[2,113590008,15,123,1,0]],"worn_avatars":[[9,113590008,120,123,0]]});
+        assert_eq!(super::read_bag(&s).len(), 2);
+        assert_eq!(super::read_worn(&s).len(), 1);
+        assert!(!super::valid_period(106501054, 120));
+    }
+
     use super::*;
 
     // Two original regular avatar price families proved by the fixed C#

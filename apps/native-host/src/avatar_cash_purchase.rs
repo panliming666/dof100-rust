@@ -822,7 +822,9 @@ fn existing_rows(state: &Value) -> Option<Vec<Value>> {
             values[1]
                 .as_i64()
                 .filter(|i| (1..=i64::from(u32::MAX)).contains(i))?;
-            values[2].as_i64().filter(|p| (1..=3).contains(p))?;
+            if !crate::avatar_inventory::valid_period(values[1].as_i64()?, values[2].as_i64()?) {
+                return None;
+            }
             values[3].as_i64()?;
             values[4].as_i64().filter(|n| *n > 0)?;
             i32::try_from(values[5].as_i64()?).ok()?;

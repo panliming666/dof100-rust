@@ -247,14 +247,15 @@ fn remaining_valid(avatar: &avatar_inventory::Avatar, now: i64) -> bool {
     if avatar.period == 3 {
         return true;
     }
-    if !matches!(avatar.period, 1 | 2) || !(1..=i64::from(u32::MAX)).contains(&avatar.started) {
+    if !avatar_inventory::valid_period(avatar.item, avatar.period)
+        || !(1..=i64::from(u32::MAX)).contains(&avatar.started)
+    {
         return false;
     }
-    let Some(end) = avatar.started.checked_add(if avatar.period == 1 {
-        7 * 86400
-    } else {
-        30 * 86400
-    }) else {
+    let Some(end) = avatar
+        .started
+        .checked_add(crate::avatar_inventory::duration(avatar.period))
+    else {
         return false;
     };
     end < i64::from(u32::MAX)

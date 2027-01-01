@@ -1,5 +1,7 @@
 //! Local ordinary armor exchange over the existing authenticated host.
-//! Only the pinned free, low-rarity ordinary armor/accessory and explicitly job-qualified weapon groups are supported.
+//! The I profile also admits its private legacy epic and creation equipment.
+#[path = "epic_wear86.rs"]
+mod epic;
 use crate::{
     entry_actor::ActorContext,
     main_bag_moves::gear_positions_known,
@@ -10,6 +12,7 @@ use crate::{
     },
     town_entry::EntryPacket,
 };
+pub(crate) use epic::{active_sets as epic_sets, epic_meta, validate as validate_epic_wear};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 #[derive(Clone, Copy)]
@@ -74,7 +77,19 @@ pub(crate) fn earned_coat_scope(row: &CharacterRecord, state: &Value) -> Result<
 }
 
 fn wearable(item: i64) -> Option<ArmorRule> {
-    ordinary_armor_catalog::lookup(item).or_else(|| crate::starter86::wear_rule(item, None))
+    ordinary_armor_catalog::lookup(item)
+        .or_else(|| epic::lookup(item, None))
+        .or_else(|| crate::starter86::wear_rule(item, None))
+}
+pub(crate) fn staged_instance(item: i64) -> bool {
+    epic::lookup(item, None).is_some() || crate::starter86::wear_rule(item, None).is_some()
+}
+
+// A serialized default CraftState has Myth = ""; this is not myth equipment.
+pub(crate) fn unsupported_options(craft: &Value) -> bool {
+    let no_myth = craft["Myth"].is_null()
+        || (crate::campaign86::single_awakening() && craft["Myth"].as_str() == Some(""));
+    !craft["Fusion"].is_null() || !no_myth
 }
 fn ordinary_or_empty(item: u32) -> bool {
     code(item) == 0 || wearable(code(item)).is_some()
@@ -245,10 +260,7 @@ fn metadata_eligible(
         if let Some(craft) = state["equipment_craft"].get(&key).filter(|v| !v.is_null())
             && item > 0
         {
-            if craft["Item"].as_i64() != Some(item)
-                || !craft["Fusion"].is_null()
-                || !craft["Myth"].is_null()
-            {
+            if craft["Item"].as_i64() != Some(item) || unsupported_options(craft) {
                 return false;
             }
             if craft
@@ -449,6 +461,9 @@ fn plan(
                 if let Some(rule) = ordinary_armor_catalog::lookup(i) {
                     return rule.internal == internal;
                 }
+                if let Some(rule) = epic::lookup(i, (location == position).then_some(row.job)) {
+                    return rule.internal == internal;
+                }
                 let Some(rule) = crate::starter86::wear_rule(i, Some(row.job)) else {
                     return false;
                 };
@@ -615,6 +630,15 @@ fn replies(
                 crate::skills::NativeTpCatalog::pinned()?,
                 premium.skill_contract(c.now),
             )?,
+        ));
+    }
+    if crate::campaign86::single_awakening()
+        && epic::active_sets(&before.state()?, c.now)? != epic::active_sets(&state, c.now)?
+    {
+        out.push(packet(
+            0,
+            13,
+            crate::worn_inventory::ordinary_worn13(row, c.now)?,
         ));
     }
     if before.state_json.contains("\"skill_switch_cn\"") && before.state_json != row.state_json {

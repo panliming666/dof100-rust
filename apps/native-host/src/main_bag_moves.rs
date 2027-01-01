@@ -57,7 +57,10 @@ pub(crate) fn durable_charm(item: i64) -> bool {
     DURABLE_CHARM_IDS.contains(&item)
 }
 fn bag_instance(item: i64) -> bool {
-    ordinary_gear(item) || bare_title(item) || durable_charm(item)
+    ordinary_gear(item)
+        || bare_title(item)
+        || durable_charm(item)
+        || crate::ordinary_gear_wear::staged_instance(item)
 }
 fn merge_material(item: i64) -> bool {
     // Source account-cargo policy has [free] for these six material templates.
@@ -563,8 +566,7 @@ fn gear_slot_metadata_known(state: &Value, a: ItemStack, b: ItemStack, now: i64)
             && item > 0
         {
             if craft["Item"].as_i64() != Some(item)
-                || !craft["Fusion"].is_null()
-                || !craft["Myth"].is_null()
+                || crate::ordinary_gear_wear::unsupported_options(craft)
             {
                 return false;
             }

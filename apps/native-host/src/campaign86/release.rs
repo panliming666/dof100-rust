@@ -36,6 +36,7 @@ pub fn validate_release() -> Result<(), StoreError> {
     release()?;
     if super::single_awakening() {
         crate::game::collection95::validate()?;
+        crate::ordinary_gear_wear::validate_epic_wear()?;
     }
     // The level-86 Silent City maps contain level 88/89 monsters.
     // Classify by the pinned entry record, not the monster level.
