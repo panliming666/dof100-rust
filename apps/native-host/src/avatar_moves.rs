@@ -514,43 +514,7 @@ pub(crate) fn execute(
             guild_id: c.guild.0,
             guild_group: c.guild.1,
         };
-        packets.push(packet(
-            0,
-            2,
-            crate::entry_actor::scene_actor(&saved.character, &facts, c.now)?,
-        ));
-        packets.push(packet(
-            0,
-            2,
-            crate::entry_actor::detailed_actor(&saved.character, &facts, true, c.now)?,
-        ));
-        let state = saved.character.state()?;
-        let item = crate::roster::equipment_for_client(&state, c.now)?
-            .iter()
-            .find(|(slot, _)| *slot == actor)
-            .map_or(0, |(_, item)| *item);
-        let mut worn = crate::worn_inventory::worn_update(
-            &state,
-            actor,
-            crate::worn_inventory::internal_slot(actor),
-            item,
-        )?;
-        // The native list3 avatar delta uses uint.MaxValue for its equipped
-        // value, two empty blocks and the linked appearance. A cleared
-        // slot retains the ordinary 153-byte zero-count row.
-        if item > 0 {
-            if worn.len() != 156 {
-                return Err(invalid());
-            }
-            worn[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
-            worn.extend([0; 8]);
-            worn.extend(crate::clone_visual::detailed_link(
-                &saved.character,
-                actor,
-                item,
-            )?);
-        }
-        packets.push(packet(0, 14, worn));
+        append_worn_projection(&mut packets, &saved.character, &facts, actor, c.now)?;
     }
     Ok(Outcome {
         prepared: Some(saved),
@@ -560,9 +524,211 @@ pub(crate) fn execute(
     })
 }
 
+fn append_worn_projection(
+    packets: &mut Vec<EntryPacket>,
+    row: &CharacterRecord,
+    facts: &crate::entry_actor::ActorContext<'_>,
+    actor: u8,
+    now: i64,
+) -> Result<(), StoreError> {
+    packets.push(packet(
+        0,
+        2,
+        crate::entry_actor::scene_actor(row, facts, now)?,
+    ));
+    packets.push(packet(
+        0,
+        2,
+        crate::entry_actor::detailed_actor(row, facts, true, now)?,
+    ));
+    // Native Mode1 and ACK19 own weapon avatar slot 10. A later list-3
+    // N14 (even an empty row) can leave the dungeon actor unarmed.
+    // Keep the bag delta and both actor views, including real weapon 12.
+    if actor == 10 {
+        return Ok(());
+    }
+    let state = row.state()?;
+    let item = crate::roster::equipment_for_client(&state, now)?
+        .iter()
+        .find(|(slot, _)| *slot == actor)
+        .map_or(0, |(_, item)| *item);
+    let mut worn = crate::worn_inventory::worn_update(
+        &state,
+        actor,
+        crate::worn_inventory::internal_slot(actor),
+        item,
+    )?;
+    // The native list3 avatar delta uses uint.MaxValue for its equipped
+    // value, two empty blocks and the linked appearance. A cleared
+    // slot retains the ordinary 153-byte zero-count row.
+    if item > 0 {
+        if worn.len() != 156 {
+            return Err(invalid());
+        }
+        worn[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
+        worn.extend([0; 8]);
+        worn.extend(crate::clone_visual::detailed_link(row, actor, item)?);
+    }
+    packets.push(packet(0, 14, worn));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tint_exchange_tests {
     use super::*;
+    fn actor_context() -> crate::entry_actor::ActorContext<'static> {
+        crate::entry_actor::ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        }
+    }
+
+    #[test]
+    fn weapon_clone_inherits_slot10_style_and_keeps_weapon_and_skin() {
+        if !crate::campaign86::s_profile() {
+            return;
+        }
+        let now = 1_800_000_000;
+        let weapon = 101030782u32;
+        let donor = 101600009u32;
+        let first = 101501732u32;
+        let second = 401500112u32;
+        let mut row = CharacterRecord {
+            id: 1,
+            account_id: "weapon-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 86,
+            job: 0,
+            other: Default::default(),
+            state_json: json!({
+                "equipment":[[10,donor],[11,weapon]],"skills":[[1,1,0]],
+                "worn_avatars":[[10,donor,3,now,0]],
+                "avatar_inventory":[[1,first,3,now,1,0],[2,second,3,now,1,0]],
+            })
+            .to_string(),
+        };
+        let contains = |body: &[u8], slot: u8, item: u32| {
+            body.windows(5)
+                .any(|r| r[0] == slot && r[1..] == item.to_le_bytes())
+        };
+        for (slot, incoming, current) in [(1, first, donor), (2, second, first)] {
+            row = plan(
+                &row,
+                Request {
+                    first_list: 1,
+                    first: slot,
+                    first_code: incoming,
+                    second_list: 3,
+                    second: 10,
+                    second_code: current,
+                    count: 1,
+                },
+                now,
+            )
+            .unwrap()
+            .unwrap()
+            .row;
+            let state = row.state().unwrap();
+            assert_eq!(state["equipment"], json!([[10, incoming], [11, weapon]]));
+            assert_eq!(state["avatar_inventory"][0][1], donor);
+            assert_eq!(
+                crate::clone_visual::visual(&row, 10, incoming.into()).unwrap(),
+                donor
+            );
+            let roster = crate::roster::roster_body(std::slice::from_ref(&row), 1, now).unwrap();
+            assert!(contains(&roster, 10, donor));
+            assert!(contains(&roster, 12, weapon));
+            let mut facts = state;
+            facts["skin_choices_cn"] = json!({"4":[27000]});
+            let preview = CharacterRecord {
+                state_json: facts.to_string(),
+                ..row.clone()
+            };
+            let roster = crate::roster::roster_body(&[preview], 1, now).unwrap();
+            assert!(contains(&roster, 12, 27000));
+            assert!(!contains(&roster, 10, donor));
+            assert!(!contains(&roster, 10, incoming));
+            for wrong in [first, 101500807, weapon] {
+                let mut invalid = row.state().unwrap();
+                invalid["worn_clone_visuals"]["10"] = json!([incoming, wrong]);
+                let bad = CharacterRecord {
+                    state_json: invalid.to_string(),
+                    ..row.clone()
+                };
+                assert_eq!(
+                    crate::clone_visual::visual(&bad, 10, incoming.into()).unwrap(),
+                    0
+                );
+            }
+        }
+        let facts = actor_context();
+        let scene = crate::entry_actor::scene_actor(&row, &facts, now).unwrap();
+        assert!(contains(&scene, 10, donor));
+        assert!(contains(&scene, 12, weapon));
+        let dungeon = crate::entry_actor::dungeon_detailed_actor(&row, &facts, now).unwrap();
+        assert!(contains(&dungeon, 12, weapon));
+        assert!(dungeon.windows(18).any(|r| r[0] == 10
+            && r[1..5] == second.to_le_bytes()
+            && r[14..18] == donor.to_le_bytes()));
+    }
+
+    #[test]
+    fn weapon_avatar_refresh_preserves_actual_weapon_without_slot10_delta() {
+        let now = 1_800_000_000;
+        let facts = actor_context();
+        let weapon = 101030782u32;
+        let avatar = 101600037u32;
+        for equipped in [true, false] {
+            let mut state = json!({"equipment":[[11,weapon]],"skills":[],"worn_avatars":[]});
+            if equipped {
+                state["equipment"] = json!([[10, avatar], [11, weapon]]);
+                state["worn_avatars"] = json!([[10, avatar, 3, now, 0]]);
+            }
+            let row = CharacterRecord {
+                id: 1,
+                account_id: "avatar-fixture".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "Local".into(),
+                level: 86,
+                job: 0,
+                state_json: state.to_string(),
+                other: Default::default(),
+            };
+            let mut packets = Vec::new();
+            append_worn_projection(&mut packets, &row, &facts, 10, now).unwrap();
+            assert_eq!(packets.len(), 2);
+            assert!(packets.iter().all(|p| (p.class, p.opcode) == (0, 2)));
+            let dungeon = crate::entry_actor::dungeon_detailed_actor(&row, &facts, now).unwrap();
+            for body in [&packets[0].body, &packets[1].body, &dungeon] {
+                let contains = |slot: u8, item: u32| {
+                    body.windows(5)
+                        .any(|r| r[0] == slot && r[1..] == item.to_le_bytes())
+                };
+                assert!(contains(12, weapon));
+                assert_eq!(contains(10, avatar), equipped);
+            }
+            let actual = crate::worn_inventory::ordinary_weapon14(&row, now).unwrap();
+            assert_eq!(&actual[3..5], &12u16.to_le_bytes());
+            assert_eq!(&actual[5..9], &weapon.to_le_bytes());
+            packets.clear();
+            append_worn_projection(&mut packets, &row, &facts, 11, now).unwrap();
+            assert_eq!(packets.len(), 3);
+            assert_eq!(packets[2].opcode, 14);
+            assert_eq!(&packets[2].body[..5], &[3, 1, 0, 11, 0]);
+        }
+    }
+
     #[test]
     #[ignore = "private R profile"]
     fn starter86_normal_to_clear_avatar_all_views_preserve_donor() {

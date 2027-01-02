@@ -55,6 +55,22 @@ pub(crate) fn roster_for_channel(
             .map_or(Some(0), Value::as_u64)
             .ok_or(StoreError::InvalidRecord)?;
         let mut worn = equipment_for_client(&state, now)?;
+        if crate::campaign86::s_profile() {
+            // Mode2 lacks the town weapon-skin field. Apply the preview
+            // here only, keeping equipment_for_client authoritative.
+            let skin = crate::skins::weapon_choice(row, &state)?;
+            if skin > 0
+                && let Some((_, weapon)) = worn.iter_mut().find(|(slot, _)| *slot == 12)
+            {
+                *weapon = skin as u32;
+                worn.retain(|(slot, _)| *slot != 10);
+            } else if let Some((_, avatar)) = worn.iter_mut().find(|(slot, _)| *slot == 10) {
+                let donor = crate::clone_visual::visual(row, 10, i64::from(*avatar))?;
+                if donor != 0 {
+                    *avatar = donor;
+                }
+            }
+        }
         worn.sort_by_key(|&(slot, _)| slot);
         body.extend((index as u16).to_le_bytes());
         body.extend((name.len() as u32).to_le_bytes());
