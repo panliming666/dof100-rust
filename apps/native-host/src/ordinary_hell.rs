@@ -680,6 +680,149 @@ pub(crate) mod tests {
         );
     }
     #[test]
+    #[ignore = "requires the growth U6 indexes"]
+    fn starter86_death_timeout_returns_to_town_without_spending_or_settling() {
+        use crate::tutorial_life::{SoloDeath, plan40, plan41};
+        for (dungeon, town) in [(61086, 20), (9595, 20), (9, 38), (101, 14)] {
+            let mut s = fixture(json!([[1, 1, 75], [121, 3341, 50], [122, 3330, 50]]));
+            let mut state = s.characters[0].state().unwrap();
+            state["gold"] = json!(100000);
+            state["completed_quests"] = json!([3757, 3778, 3697, 3779, 4539, 2002]);
+            s.characters[0].state_json = state.to_string();
+            let mut b = request(dungeon);
+            if town == 20 {
+                b[4] = 2;
+            }
+            if dungeon != 101 {
+                b[7] = 0;
+            }
+            let entry = enter(&s, town, &b);
+            assert!(entry.admitted, "{dungeon}");
+            s.characters[0] = entry.character;
+            let rt = loaded(&s, &entry.runtime);
+            let row = &s.characters[0];
+            let dead = plan40(row, &rt, true, &[0; 6]).unwrap().runtime;
+            let clock = SoloDeath::observe(None, row.id, &dead, true, 100);
+            assert!(clock.is_some());
+            assert!(SoloDeath::observe(None, row.id, &dead, false, 100).is_none());
+            let repeated = plan40(row, &dead, true, &[0; 6]).unwrap().runtime;
+            assert_eq!(
+                clock,
+                SoloDeath::observe(clock, row.id, &repeated, true, 8000)
+            );
+            let denied = plan41(row, &dead, true, &[0, 0], NOW).unwrap();
+            assert_eq!(
+                clock,
+                SoloDeath::observe(clock, row.id, &denied.runtime, true, 9000)
+            );
+            let revived = plan41(row, &dead, true, &row.id.to_le_bytes(), NOW).unwrap();
+            assert!(!revived.runtime.player_dead);
+            assert!(SoloDeath::observe(clock, row.id, &revived.runtime, true, 9000).is_none());
+            let mut changed = dead.clone();
+            changed.dungeon_entered_at_ticks += 1;
+            let mut cleared = dead.clone();
+            cleared.settlement_started = true;
+            for (actor, active, solo) in [
+                (Some(row.id), &revived.runtime, true),
+                (Some(row.id), &changed, true),
+                (Some(row.id), &cleared, true),
+                (None, &dead, true),
+                (Some(row.id + 1), &dead, true),
+                (Some(row.id), &dead, false),
+            ] {
+                let mut timer = clock;
+                assert!(!SoloDeath::poll(&mut timer, actor, active, solo, 10100));
+                assert!(timer.is_none());
+            }
+            let mut timer = clock;
+            assert!(!SoloDeath::poll(
+                &mut timer,
+                Some(row.id),
+                &dead,
+                true,
+                10099
+            ));
+            assert!(SoloDeath::poll(
+                &mut timer,
+                Some(row.id),
+                &dead,
+                true,
+                10100
+            ));
+            assert!(!SoloDeath::poll(
+                &mut timer,
+                Some(row.id),
+                &dead,
+                true,
+                10600
+            ));
+            let actor =
+                crate::ordinary3_exit_session::actor(&s, row, "test", 1, NOW, (0, 0)).unwrap();
+            let exit = crate::ordinary3_exit::plan_after_card_attempt(
+                &s,
+                row,
+                &[],
+                &crate::ordinary3_exit::Ordinary3ExitContext {
+                    selected: true,
+                    current_owner: true,
+                    now: NOW,
+                    now_millis: NOW * 1000,
+                    runtime: &dead,
+                    actor: &actor,
+                    rest_store_ok: true,
+                    title_store_ok: true,
+                    pending_clear: false,
+                    unclaimed_free_card: true,
+                },
+            )
+            .unwrap();
+            assert_eq!(exit.runtime.phase, "Town");
+            assert_eq!(exit.runtime.town, town);
+            assert!(!exit.runtime.player_dead && !exit.runtime.settlement_started);
+            let after = exit.character.state().unwrap();
+            for field in [
+                "inventory",
+                "gold",
+                "fatigue",
+                "anton_hunts",
+                "annihilation_anton_reward",
+                "completed_quests",
+            ] {
+                assert_eq!(
+                    after[field],
+                    row.state().unwrap()[field],
+                    "{dungeon} {field}"
+                );
+            }
+            let mut manual = clock;
+            assert!(!SoloDeath::poll(
+                &mut manual,
+                Some(row.id),
+                &exit.runtime,
+                true,
+                10100
+            ));
+            let ops = exit
+                .packets
+                .iter()
+                .map(|p| (p.class, p.opcode))
+                .collect::<Vec<_>>();
+            assert!(ops.windows(3).any(|w| w == [(0, 23), (0, 24), (0, 32)]));
+            assert_eq!(
+                exit.packets.iter().find(|p| p.opcode == 32).unwrap().body,
+                [1, 0, 1, 0]
+            );
+            assert_eq!(
+                exit.packets
+                    .iter()
+                    .filter(|p| p.class == 1 && p.opcode == 42 && p.body == [1])
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn starter86_anton_ordinary_hunts_pay_once_and_reach_each_boss() {
         use crate::ordinary_catalog::anton_progress::{blocked, clear, info};
         let mut progress = Value::Null;

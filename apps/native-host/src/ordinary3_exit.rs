@@ -275,6 +275,21 @@ fn plan_stage(
     result.runtime = serde_json::from_value(full).map_err(|_| invalid())?;
     result.character = restored.character;
     result.packets = restored.packets;
+    // As in LocalRevivalModule, clear the native ghost overlay after N23/N24.
+    // Keep the existing retreat stamina and rest policy; no coin is spent.
+    if retreat
+        && runtime.player_dead
+        && crate::campaign86::k_profile()
+        && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+        && let Some(i) = result
+            .packets
+            .iter()
+            .position(|p| p.class == 0 && p.opcode == 24)
+    {
+        result
+            .packets
+            .insert(i + 1, crate::tutorial_life::life(row, false));
+    }
     // DispatchTestSerializedAsync calls UpdateTownRestAsync after the ACK.
     // A successful retreat reset starts at 600 seconds / native stamina 50.
     if result.town_rest_reset.is_some() {

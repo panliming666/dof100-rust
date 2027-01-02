@@ -647,6 +647,7 @@ mod party_dungeon;
 
 struct Session {
     ordinary_run: Option<Arc<party_dungeon::Run>>,
+    solo_death: Option<crate::tutorial_life::SoloDeath>,
     anton86: Option<anton86::Trial>,
     hope86: Option<hope86::Run>,
     anton_channel: bool,
@@ -4383,6 +4384,15 @@ fn run_ordinary_life(
         }
         result
     };
+    if current_owner && crate::campaign86::k_profile() && !result.packets.is_empty() {
+        session.solo_death = crate::tutorial_life::SoloDeath::observe(
+            session.solo_death,
+            result.character.id,
+            &result.runtime,
+            session.ordinary_run.is_none(),
+            services.clock.monotonic_millis()?,
+        );
+    }
     session.room_runtime = result.runtime;
     for packet in result.packets {
         writer.write_packet(
@@ -4394,6 +4404,37 @@ fn run_ordinary_life(
             packet.compressed,
         )?;
     }
+    Ok(true)
+}
+
+// Called under the command gate and the player's session lock, on both idle
+// wakeups and incoming frames. A busy client must not starve the deadline.
+fn poll_solo_death(
+    writer: &mut SharedWriter,
+    session: &mut Session,
+    services: &Services,
+) -> io::Result<bool> {
+    if session.solo_death.is_none()
+        || !crate::tutorial_life::SoloDeath::poll(
+            &mut session.solo_death,
+            session.selected.as_ref().map(|row| row.id),
+            &session.room_runtime,
+            session.ordinary_run.is_none(),
+            services.clock.monotonic_millis()?,
+        )
+        || !ordinary_card_owner(session, services)?
+    {
+        return Ok(false);
+    }
+    let now = services.clock.unix_millis()?;
+    if !run_ordinary_card_dispatch(writer, session, services, 42, &[], now)?
+        || session.room_runtime.phase != "Town"
+    {
+        return Ok(false);
+    }
+    observe_town_title(writer, session, services)?;
+    sync_peer_binding(session, services)?;
+    sync_town_presence(session, services, 42, &[], now, false)?;
     Ok(true)
 }
 
@@ -5969,6 +6010,7 @@ fn connection(
     send(&mut writer, 1, 1, &welcome)?;
     let session = Session {
         ordinary_run: None,
+        solo_death: None,
         anton86: None,
         hope86: None,
         anton_channel: local_anton && welcome[3] == 23,
@@ -6316,6 +6358,9 @@ fn connection(
                         break;
                     }
                     services.party_sessions.start_room(session)?;
+                    if poll_solo_death(&mut writer, session, services)? {
+                        continue;
+                    }
                     if (remote_anton || local_anton) && session.anton86.is_some() {
                         anton86::poll(
                             &mut writer,
@@ -6372,10 +6417,20 @@ fn connection(
                 // thread is waiting for the serialized command gate.
                 break;
             }
+            let death_returned = poll_solo_death(&mut writer, session, services)?;
             session.guild_grade_receipts.observe(packet.sequence)?;
             session.epic_catalog_receipts.observe().map_err(db)?;
             session.epic_liquid_receipts.observe().map_err(db)?;
             session.epic_target_receipts.observe().map_err(db)?;
+            if death_returned && packet.key.class == 1 && matches!(packet.key.opcode, 40..=42) {
+                // The timeout has already completed C42. Do not charge a late
+                // coin or dispatch the same exit twice in this turn.
+                if packet.key.opcode == 41 {
+                    send(&mut writer, 1, 41, &[0, 0, 0])?;
+                }
+                drop(command_guard.take());
+                continue;
+            }
             if packet.key.class == 1
                 && crate::campaign86::j_profile()
                 && hope86::dispatch(

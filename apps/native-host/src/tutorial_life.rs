@@ -41,10 +41,78 @@ fn packet(class: u8, opcode: u16, body: Vec<u8>) -> EntryPacket {
         compressed: false,
     }
 }
-fn life(row: &CharacterRecord, dead: bool) -> EntryPacket {
+pub(crate) fn life(row: &CharacterRecord, dead: bool) -> EntryPacket {
     let mut body = row.id.to_le_bytes().to_vec();
     body.extend([u8::from(!dead), 0]);
     packet(0, 32, body)
+}
+
+/// Gitee LocalRevivalRules.Due for an ordinary solo dungeon. Session-only:
+/// no persisted wall clock and no timer task racing a coin or a room change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SoloDeath {
+    actor: u16,
+    dungeon: u32,
+    entered: i64,
+    due: i64,
+}
+
+impl SoloDeath {
+    fn active(rt: &RoomRuntime) -> bool {
+        rt.phase == "Dungeon"
+            && rt.player_dead
+            && rt.dungeon_entered_at_ticks != 0
+            && !rt.settlement_started
+            && !rt.settlement_published
+            && !rt.op31_sent
+            && rt.active_dungeon_route.is_none()
+            && rt.siroco_chain_quest == 0
+            && crate::ordinary_catalog::native_ordinary(rt.dungeon_id)
+    }
+
+    pub(crate) fn observe(
+        previous: Option<Self>,
+        actor: u16,
+        rt: &RoomRuntime,
+        solo: bool,
+        tick: i64,
+    ) -> Option<Self> {
+        if !solo || !Self::active(rt) {
+            return None;
+        }
+        // Repeated C40 and rejected C41 leave the first deadline intact.
+        Some(
+            previous
+                .filter(|clock| clock.matches(actor, rt))
+                .unwrap_or(Self {
+                    actor,
+                    dungeon: rt.dungeon_id,
+                    entered: rt.dungeon_entered_at_ticks,
+                    due: tick.saturating_add(10_000),
+                }),
+        )
+    }
+
+    fn matches(self, actor: u16, rt: &RoomRuntime) -> bool {
+        self.actor == actor
+            && self.dungeon == rt.dungeon_id
+            && self.entered == rt.dungeon_entered_at_ticks
+    }
+
+    pub(crate) fn poll(
+        slot: &mut Option<Self>,
+        actor: Option<u16>,
+        rt: &RoomRuntime,
+        solo: bool,
+        tick: i64,
+    ) -> bool {
+        let Some(clock) = *slot else { return false };
+        if !solo || !Self::active(rt) || !actor.is_some_and(|id| clock.matches(id, rt)) {
+            *slot = None;
+            return false;
+        }
+        tick >= clock.due && slot.take().is_some()
+    }
 }
 
 /// C40 payload contents are ignored. The source repeats the life notification
