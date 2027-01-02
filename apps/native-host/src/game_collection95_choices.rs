@@ -340,8 +340,8 @@ pub(super) fn open_box(
                 kind: kind.into(),
                 model: i32::try_from(model).map_err(|_| BAD)?,
                 ability: i32::from(ability),
-                upgrade: 0,
-                forge: 0,
+                upgrade: i32::from(rule.craft[0]),
+                forge: rule.craft[1],
             });
         }
     }

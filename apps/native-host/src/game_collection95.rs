@@ -50,6 +50,7 @@ struct Rule {
     #[serde(skip)]
     hope_equipment: bool,
     gear: bool,
+    craft: [u8; 2],
     package: bool,
     emblem: bool,
     fee: i64,
@@ -69,7 +70,9 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = std::env::var_os("DNF100_STORY86_DIR")?;
-        let hash = if crate::campaign86::q_profile() {
+        let hash = if crate::campaign86::r_profile() {
+            "c3f732f5f0357860666c4f3830bffe4d1fc7f7f87e4938ceaaaa13685633b4ae"
+        } else if crate::campaign86::q_profile() {
             "ee9b32ee71c8db36424c53eb8e418f812709304b5e728ddd0d4a2decbaf5534b"
         } else if crate::campaign86::p_profile() {
             "db8159a57301691c109e0a3230fff0c0e1515a6c1f67338ee4b1c653f06a5798"
@@ -435,6 +438,7 @@ fn plan(
                     && shop != rule.shop
                     && !(shop == HOPE_AFTER && rule.shop == HOPE_BEFORE && hope_goods(item)))
                 || (rule.is_box && !rule.opens())
+                || (item == 10002842 && !rule.permits(physical))
                 || count == 0
                 || (rule.price == 0 && rule.cost[0] == 0)
             {
@@ -489,12 +493,45 @@ fn plan(
         );
     }
     s.bag.sort_by_key(|r| r.0);
-    let next = crate::tutorial_flags::write_received_items(physical, s.state, &s.bag, now, |id| {
-        u32::try_from(id)
-            .ok()
-            .filter(|i| rules.contains_key(i))
-            .and_then(|_| durability(id))
-    })?
+    let next = crate::tutorial_flags::write_received_items_with_craft(
+        physical,
+        s.state,
+        &s.bag,
+        now,
+        |id| {
+            u32::try_from(id)
+                .ok()
+                .filter(|i| rules.contains_key(i))
+                .and_then(|_| durability(id))
+        },
+        |state, slot, item, count| {
+            let Receipt::Gift(gift) = &receipt else {
+                return Ok(true);
+            };
+            let Some(reward) = gift
+                .rewards
+                .iter()
+                .find(|r| r.item == item && (r.upgrade != 0 || r.forge != 0))
+            else {
+                return Ok(true);
+            };
+            if reward.kind != "equipment" || count != 1 || !(9..=64).contains(&slot) {
+                return Err(BAD);
+            }
+            let mut craft = crate::craft::NativeCraftView::read(state)?.states;
+            craft.insert(
+                slot,
+                crate::craft::CraftState {
+                    item,
+                    upgrade: reward.upgrade,
+                    forge: reward.forge,
+                    ..Default::default()
+                },
+            );
+            state["equipment_craft"] = serde_json::to_value(craft).map_err(|_| BAD)?;
+            Ok(true)
+        },
+    )?
     .ok_or(BAD)?;
     let mut actual = crate::period_inventory::effective_inventory(&next.state()?, now);
     actual.sort_by_key(|r| r.0);
@@ -1040,6 +1077,94 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "private I exchange catalog"]
+    fn starter86_r_cloud_nested_gifts() {
+        if !crate::campaign86::r_profile() {
+            return;
+        }
+        let c = catalog().unwrap();
+        let cloud = c.values().filter(|v| v.shop == 10256).collect::<Vec<_>>();
+        assert!(cloud.len() >= 200);
+        assert!(cloud.iter().all(|r| !r.is_box || r.opens()));
+        for job in 0..16 {
+            let mut who = user(json!([[121, 490986800, 5]]));
+            who.job = job;
+            let result = run(&who, pool(), buy(10256, 10002842, 1), 0);
+            if job >= 12 {
+                assert!(result.is_err());
+                continue;
+            }
+            let (bought, p, _) = result.unwrap();
+            let (opened, p, Receipt::Gift(g)) = run(&bought, p, open(10002842), 0).unwrap() else {
+                panic!()
+            };
+            assert_eq!(
+                g.rewards.iter().map(|r| r.item).collect::<Vec<_>>(),
+                [10002819, 10002843]
+            );
+            let (avatars, p, Receipt::Gift(g)) = run(
+                &opened,
+                p,
+                Action::Open {
+                    slot: 66,
+                    item: 10002843,
+                    count: 1,
+                    selection: vec![],
+                },
+                0,
+            )
+            .unwrap_or_else(|e| panic!("avatar {job}: {e:?}")) else {
+                panic!()
+            };
+            assert_eq!(g.new_avatar_slots.len(), 8);
+            let (_, _, Receipt::Gift(g)) = run(&avatars, p, open(10002819), 0).unwrap() else {
+                panic!()
+            };
+            assert_eq!(g.rewards.len(), 5);
+        }
+        for (level, child) in [
+            (1, 10002811),
+            (9, 10002811),
+            (10, 10002812),
+            (79, 10002818),
+            (85, 10002819),
+            (90, 10002819),
+        ] {
+            let mut who = user(json!([[65, 10002842, 1]]));
+            who.level = level;
+            let (_, _, Receipt::Gift(g)) = run(&who, pool(), open(10002842), 0).unwrap() else {
+                panic!()
+            };
+            assert_eq!(g.rewards[0].item, child);
+        }
+        for source in [10002757, 10153499] {
+            let (bought, p, _) = run(
+                &user(json!([[121, 490986800, c[&source].cost[1]]])),
+                pool(),
+                buy(10256, source, 1),
+                0,
+            )
+            .unwrap();
+            run(&bought, p, open(source), 0).unwrap();
+        }
+        let ids: Vec<_> = c[&10153503].choices[0].2.iter().map(|v| v[0]).collect();
+        let (equipped, _, _) = run(
+            &user(json!([[65, 10153503, 1]])),
+            pool(),
+            choose(10153503, 0, 0, &ids, &[]),
+            0,
+        )
+        .unwrap();
+        let craft = crate::craft::NativeCraftView::read(&equipped.state().unwrap()).unwrap();
+        assert_eq!(craft.states.len(), ids.len());
+        assert!(
+            craft
+                .states
+                .values()
+                .all(|r| r.upgrade == 7 && r.forge == 3)
+        );
+    }
     #[test]
     #[ignore = "private I exchange catalog"]
     fn cloud_and_ufo_reject_wrong_assets_and_preserve_inventory() {

@@ -11,6 +11,7 @@ from build_story86 import decode, field, numbers
 J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
 M_SHA = "c7d70dc238f65c58adc81be84c8bc364d931ee59781aca9664d3a823f58341d3"
 N_SHA = "a6c71a25c1d14866966ccf39cb26fd4f5e987991d71d130c8ba9eafdc2666241"
+R_SHA = "ae338435fd91b680173369a5b8fa8786e2510d3d4cee78852ac2f6eaed23794f"
 Q_SHA = "9df5544feb1087736bdb7032500db7bdcf2286fd3429c17ef7a6e86c9b0dc216"
 P_SHA = "7634e34f9ca9dfb4426b73463d3864458117ac566646e349d6015cf16938676d"
 O_SHA = "ec30d8b5777dea97227204acb372a3d8a5a826ef71071e542ecb9dd6f3ecaf4a"
@@ -192,7 +193,7 @@ def random_outfit(raw):
     return groups, options
 
 
-def build(proc, custody=None, raid=False):
+def build(proc, custody=None, raid=False, event=False):
     extended = custody is not None
     cases, offers = growth_inputs(proc) if extended else ({}, {})
     paths = dict(re.findall(r"(\d+)\s+`([^`]+)`",
@@ -237,6 +238,20 @@ def build(proc, custody=None, raid=False):
                     raid_ids[item] = shop
                     pending.add(item)
     raid_children = set()
+    # Pre-collect the verified event equipment before traversing the graph.
+    # One item may be reached through several nested rewards.
+    event_gear = set()
+    if event:
+        lord, conditional = pools(decode(proc, paths["10002757"]), equipment, 10002757)
+        if conditional or len(lord) != 1 or len(lord[0]) != 100:
+            raise ValueError("lord jar")
+        event_gear.update(row[0] for row in lord[0])
+        event_gear.add(2747342)  # Adventurer without Fear, Lv20 gift
+        weapon = decode(proc, paths["10153503"])
+        for group in re.findall(r"(?s)\[equipment\](.*?)\[/equipment\]", weapon):
+            event_gear.update(numbers(group)[::2])
+        if any(str(i) not in gear or str(i) in paths for i in event_gear):
+            raise ValueError(("unresolved event gear", [i for i in event_gear if str(i) not in gear or str(i) in paths]))
     visited = set()
     while pending:
         item = pending.pop()
@@ -251,7 +266,7 @@ def build(proc, custody=None, raid=False):
                     if case in cases:
                         old = special["avatar"][2]
                         special["avatar"][2] = sorted(set(old) | cases[case])
-                if not special and (item in raid_ids or item in raid_children):
+                if not special and (item in raid_ids or item in raid_children or item in event_gear):
                     special = dict(gear=True, limit=1)
                     if item in raid_ids:
                         price = numbers(field(equipment(item), "need material"))
@@ -325,7 +340,8 @@ def build(proc, custody=None, raid=False):
             pending.add(material[0])
         # N and later use premium booster rows for the multi-use dialog.
         # The contract service owns the credit. Never mint preview items.
-        if item in (30, 31, 43, 44, 2660703, 2660409, 10000391, 10000388):
+        if (item in (30, 31, 43, 44, 2660703, 2660409, 10000391, 10000388)
+                or event and item in (33, 45, 2660410, 2660411, 10000389)):
             rule["box"] = False
         if not rule["box"]:
             continue
@@ -345,6 +361,12 @@ def build(proc, custody=None, raid=False):
             if extended:
                 # A single colour may omit the colour field, which is zero on C160.
                 raw = re.sub(r"(\[booster select category\]\s*\d+)(?=\s*\[)", r"\1 0", raw)
+            if event and item == 10153503:
+                attrs = r"\[booster equipment upgrade\]\s*7\s+\[booster equipment separate\]\s*3\s+\[booster equipment grade\]\s*4\s+"
+                raw, groups = re.subn(attrs, "", raw)
+                if groups != 6:
+                    raise ValueError("Elsword weapon properties")
+                rule["craft"] = [7, 3]
             rule["choices"] = selections(raw, equipment, days)
             rule["choose"] = int(field(raw, "booster selection num"))
         else:
@@ -368,6 +390,11 @@ def build(proc, custody=None, raid=False):
         if not supported(item, set()):
             for key in ("choices", "pools", "conditional"):
                 rule.pop(key, None)
+    if event:
+        missing = [i for i, rule in rules.items() if rule.get("shop") == 10256 and
+                   rule.get("box") and not supported(i, set())]
+        if missing:
+            raise ValueError(("incomplete Cloud offers", missing))
     return rules
 
 
@@ -378,15 +405,16 @@ def main():
     parser.add_argument("--custody", type=Path)
     args = parser.parse_args()
     digest = hashlib.sha256(args.pvf.read_bytes()).hexdigest()
-    if (digest in (P_SHA, Q_SHA)) != bool(args.custody):
-        raise ValueError("P and Q require matching custody rules")
-    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA, Q_SHA):
-        raise ValueError("expected a known growth client (I through Q)")
+    if (digest in (P_SHA, Q_SHA, R_SHA)) != bool(args.custody):
+        raise ValueError("P through R require matching custody rules")
+    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA, Q_SHA, R_SHA):
+        raise ValueError("expected a known growth client (I through R)")
     with subprocess.Popen([args.forge, "run", args.pvf, "--jsonl", "--quiet"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:
         try:
-            rules = build(proc, json.loads(args.custody.read_bytes()) if args.custody else None, digest == Q_SHA)
+            rules = build(proc, json.loads(args.custody.read_bytes()) if args.custody else None,
+                          digest in (Q_SHA, R_SHA), digest == R_SHA)
         finally:
             proc.stdin.close()
         if proc.wait():

@@ -339,7 +339,10 @@ mod tests {
     #[test]
     fn starter86_jar_contract_booster_credits_exact_batch_once() {
         let now = 1_800_000_000;
-        for item in [31, 44, 2660409, 10000388, 30, 43, 2660703, 10000391] {
+        for item in [
+            31, 44, 2660409, 10000388, 30, 43, 2660703, 10000391, 33, 45, 2660410, 2660411,
+            10000389,
+        ] {
             // The non-growth profile has no one-day rules.
             let Some(rule) = super::super::rule(item) else {
                 continue;

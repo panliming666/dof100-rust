@@ -536,6 +536,87 @@ pub(crate) mod tests {
         .unwrap()
     }
     #[test]
+    fn starter86_dungeon9_c43_reads_account_materials_once() {
+        use crate::campaign86::expedition::ITEM;
+        use crate::ordinary3_pickup::plan43_grant;
+        use crate::selection_switch::source_selected_runtime;
+
+        // Real C43 body from Frost: the second ground record, with
+        // client coordinates and the 16 trailing bytes in the 100 build.
+        let body = [
+            0x11, 0x15, 0x03, 0, 0, 4, 0xce, 3, 0x3f, 1, 0x13, 0x74, 0xc4, 3, 0x2e, 1, 0x7e, 0x31,
+            0x7d, 0x66,
+        ];
+        let key = u32::from_le_bytes(body[..4].try_into().unwrap());
+        for item in [3028, ITEM] {
+            if item == ITEM && !crate::campaign86::expedition::active(ITEM) {
+                continue;
+            }
+            let mut s = fixture(json!([[121, item, 3]]));
+            s.globals["AccountFixedMaterials"]["pillar"]["Counts"] =
+                json!([9, 8, 7, 6, 5, 4, 3, 2, 1, 8, 7, 6]);
+            let mut request = request(9);
+            request[7] = 0;
+            let entry = enter(&s, 38, &request);
+            assert!(entry.admitted);
+            s.characters[0] = entry.character;
+            let mut rt = loaded(&s, &entry.runtime);
+            rt.killed_by_map.entry(rt.map_id).or_default().insert(402);
+            rt.ground_drops.insert(
+                key,
+                crate::room_loading::RoomGroundDrop {
+                    key,
+                    scene: 2001,
+                    item,
+                    count: 1,
+                    map: rt.map_id,
+                    picked: false,
+                    slot: -1,
+                    raw: None,
+                    coin_source: None,
+                },
+            );
+            let selected = source_selected_runtime(&s, &s.characters[0]).unwrap();
+            assert_ne!(
+                selected.state().unwrap()["inventory"],
+                s.characters[0].state().unwrap()["inventory"]
+            );
+            let pick = |snapshot: &NativeAccountSnapshot,
+                        row: &CharacterRecord,
+                        runtime: &RoomRuntime,
+                        ok| {
+                plan43_grant(
+                    snapshot,
+                    row,
+                    &body,
+                    &OrdinaryPickupContext {
+                        runtime,
+                        current_owner: true,
+                        now: NOW,
+                        journey_visible: false,
+                        pickup_rules: &json!([]),
+                        store_ok: ok,
+                    },
+                )
+                .unwrap()
+            };
+            let failed = pick(&s, &selected, &rt, false);
+            assert!(!failed.runtime.ground_drops[&key].picked);
+            assert_eq!(failed.packets[0].body, [0, 22, 0]);
+            let granted = pick(&s, &selected, &rt, true);
+            assert!(granted.runtime.ground_drops[&key].picked);
+            assert_eq!(granted.packets[0].body, [1]);
+            assert_eq!(granted.globals, s.globals);
+            let saved = granted.candidate.unwrap();
+            assert_eq!(saved.state().unwrap()["inventory"], json!([[121, item, 4]]));
+            s.characters[0] = saved;
+            let current = source_selected_runtime(&s, &s.characters[0]).unwrap();
+            let replay = pick(&s, &current, &granted.runtime, true);
+            assert!(replay.candidate.is_none());
+            assert_eq!(replay.character, current);
+        }
+    }
+    #[test]
     fn starter86_anton_ordinary_hunts_pay_once_and_reach_each_boss() {
         for dungeon in [9595, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606] {
             let mut body = request(dungeon);
@@ -687,7 +768,7 @@ pub(crate) mod tests {
         let mut body = [0; 74];
         body[..2].copy_from_slice(&actor.to_le_bytes());
         // Inject a guaranteed ordinary roll to exercise the no-double-drop
-        // boundary even if the real 60% world roll would miss.
+        // boundary even if the ordinary world roll would miss.
         let guarantee = [crate::ordinary3_combat::LootItem {
             item: crate::campaign86::expedition::ITEM,
             count: 1,

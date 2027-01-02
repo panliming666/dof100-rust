@@ -219,7 +219,9 @@ fn bag_full(
     Ok((9..=40 + crate::tutorial_flags::expansion(&state))
         .all(|slot| slots.contains(&slot) || crate::tutorial_flags::locked(&state, slot)))
 }
-fn inventory_view(
+/// Shared ground-loot and card view. Callers may carry the SQL character
+/// or the live Selected row with account material slots already overlaid.
+pub(crate) fn inventory_view(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
     now: i64,

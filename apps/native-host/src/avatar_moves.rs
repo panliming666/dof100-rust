@@ -527,14 +527,19 @@ pub(crate) fn execute(
             item,
         )?;
         // The native list3 avatar delta uses uint.MaxValue for its equipped
-        // value and an additional 12-byte empty avatar block. A cleared
+        // value, two empty blocks and the linked appearance. A cleared
         // slot retains the ordinary 153-byte zero-count row.
         if item > 0 {
             if worn.len() != 156 {
                 return Err(invalid());
             }
             worn[9..13].copy_from_slice(&u32::MAX.to_le_bytes());
-            worn.extend([0; 12]);
+            worn.extend([0; 8]);
+            worn.extend(crate::clone_visual::detailed_link(
+                &saved.character,
+                actor,
+                item,
+            )?);
         }
         packets.push(packet(0, 14, worn));
     }
@@ -549,6 +554,114 @@ pub(crate) fn execute(
 #[cfg(test)]
 mod tint_exchange_tests {
     use super::*;
+    #[test]
+    #[ignore = "private R profile"]
+    fn starter86_normal_to_clear_avatar_all_views_preserve_donor() {
+        assert!(crate::campaign86::r_profile());
+        let now = 1_800_000_000;
+        let context = crate::entry_actor::ActorContext {
+            region: 99,
+            channel: 14,
+            adventure_name: "",
+            adventure_level: 1,
+            has_room: true,
+            black_diamond: false,
+            skill_contract: false,
+            speech_standing: 0,
+            guild_id: 0,
+            guild_group: 0,
+        };
+        // Native N14 carries option 15 for both coats, 0 for both pants.
+        // Option 0 is not a valid selection for the ordinary coat.
+        for (part, slot, donor, clear, ability) in [
+            (3u8, 14u16, 101500807u32, 101500846u32, 15),
+            (4, 15, 101510965, 101511003, 0),
+        ] {
+            let initial = json!({
+                "equipment":[[part,donor]],
+                "skills":[],
+                "worn_avatars":[[part,donor,3,now,ability]],
+                "avatar_inventory":[[slot,clear,3,now,1,ability]],
+            });
+            let mut row = CharacterRecord {
+                id: 1,
+                account_id: "avatar-fixture".into(),
+                slot: 0,
+                favorite_slot: 0,
+                name: "Local".into(),
+                level: 86,
+                job: 0,
+                state_json: initial.to_string(),
+                other: Default::default(),
+            };
+            let wear = |incoming, current| Request {
+                first_list: 1,
+                first: slot,
+                first_code: incoming,
+                second_list: 3,
+                second: part.into(),
+                second_code: current,
+                count: 1,
+            };
+            row = plan(&row, wear(clear, donor), now).unwrap().unwrap().row;
+            let state = row.state().unwrap();
+            assert_eq!(state["equipment"], json!([[part, clear]]));
+            assert_eq!(
+                state["avatar_inventory"],
+                json!([[slot, donor, 3, now, 1, ability]])
+            );
+            assert_eq!(
+                crate::clone_visual::detailed_link(&row, part, clear).unwrap(),
+                donor.to_le_bytes()
+            );
+            assert_eq!(
+                crate::clone_visual::detailed_link(&row, part, donor).unwrap(),
+                [0; 4]
+            );
+            for packet in [
+                crate::entry_actor::scene_actor(&row, &context, now).unwrap(),
+                crate::entry_actor::detailed_actor(&row, &context, true, now).unwrap(),
+                crate::entry_actor::dungeon_detailed_actor(&row, &context, now).unwrap(),
+            ] {
+                assert!(packet.windows(16).any(|r| r[0] == part
+                    && r[1..5] == clear.to_le_bytes()
+                    && r[12..16] == donor.to_le_bytes()));
+            }
+            if part == 3 {
+                // A replacement clone inherits the original donor; it must
+                // never point to a second clone or a different body part.
+                let mut changed = row.clone();
+                changed.state_json =
+                    crate::clone_visual::exchange(&row, &row.state_json, 3, 42609, clear.into())
+                        .unwrap();
+                assert_eq!(
+                    crate::clone_visual::visual(&changed, 3, 42609).unwrap(),
+                    donor
+                );
+                for invalid in [clear, 101510965] {
+                    let mut bad = state.clone();
+                    bad["worn_clone_visuals"]["3"] = json!([clear, invalid]);
+                    changed.state_json = bad.to_string();
+                    assert_eq!(
+                        crate::clone_visual::visual(&changed, 3, clear.into()).unwrap(),
+                        0
+                    );
+                }
+            }
+            let mut wrong = row.clone();
+            wrong.job = 1;
+            assert_eq!(
+                crate::clone_visual::detailed_link(&wrong, part, clear).unwrap(),
+                [0; 4]
+            );
+            row = plan(&row, wear(donor, clear), now).unwrap().unwrap().row;
+            let restored = row.state().unwrap();
+            assert!(restored.get("worn_clone_visuals").is_none());
+            assert_eq!(restored["equipment"], json!([[part, donor]]));
+            assert_eq!(restored["worn_avatars"], initial["worn_avatars"]);
+            assert_eq!(restored["avatar_inventory"], initial["avatar_inventory"]);
+        }
+    }
     #[test]
     fn original_detached_avatar_tint_exchange_order_matrix() {
         // Detached tint metadata only. Same original source pure scenarios;
