@@ -1,0 +1,50 @@
+name: Scoped Rust online candidate 20270103
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/scoped-rust-online-candidate-20270103.yml'
+permissions:
+  contents: read
+jobs:
+  scoped-release:
+    if: github.head_ref == 'ci/rust-online-candidate-20270103'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: f9a5ee360958619c56c834a4b63dbe92e5e17bae
+          persist-credentials: false
+      - name: Pin source and compiler
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = f9a5ee360958619c56c834a4b63dbe92e5e17bae
+          rustup toolchain install 1.88.0 --profile minimal --component clippy
+          cargo +1.88.0 --version
+      - name: Scoped equipment and display validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          for filter in starter86_legacy_weapon_wire_aliases_are_exact ordinary_gear_wear:: worn_inventory::worn_source_durability_tests; do
+            cargo +1.88.0 test --locked --manifest-path apps/native-host/Cargo.toml --lib "$filter" 2>&1 | tee /tmp/targeted.log
+            grep -E 'test result: ok\. [1-9][0-9]* passed; 0 failed' /tmp/targeted.log
+          done
+          cargo +1.88.0 clippy --locked --manifest-path apps/native-host/Cargo.toml --lib -- -D warnings
+      - name: Build the exact Linux release candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.88.0 build --locked --release --manifest-path apps/native-host/Cargo.toml --bin dof100-native-host
+          mkdir -p candidate
+          cp apps/native-host/target/release/dof100-native-host candidate/dof100-native-host
+          file candidate/dof100-native-host
+          printf '%s\n' f9a5ee360958619c56c834a4b63dbe92e5e17bae > candidate/SOURCE_SHA
+          (cd candidate; sha256sum dof100-native-host > SHA256SUMS; sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dof100-native-host-f9a5ee3609-linux-x64
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 2
