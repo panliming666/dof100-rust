@@ -380,9 +380,9 @@ fn initial_growth_ordinary_scope(
         || !loading_allowed(Some(row), runtime, context)
         || runtime.phase != "DungeonSelect"
         || runtime.dungeon_entered_at_ticks <= 0
-        || !runtime
+        || runtime
             .pending_room
-            .is_some_and(|room| room[2] == runtime.map_id)
+            .is_none_or(|room| room[2] != runtime.map_id)
         || !runtime.loaded_rooms.is_empty()
         || runtime.settlement_started
         || runtime.player_dead

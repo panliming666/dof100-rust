@@ -681,7 +681,7 @@ fn append_dungeon_unequip_projection(
     changed: &[u16],
     now: i64,
 ) -> Result<(), StoreError> {
-    if matches!(actor, 9 | 10 | 11) {
+    if matches!(actor, 9..=11) {
         return Ok(());
     }
     packets.push(packet(0, 13, avatar_inventory::bag_body(row, now)?));
