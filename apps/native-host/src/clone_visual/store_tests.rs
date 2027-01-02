@@ -145,6 +145,7 @@ fn actual_fd72_clone_visual_wear_sql_and_core_packets_match_source() {
             avatar_moves::Context {
                 current: true,
                 phase: "Town",
+                loaded_ordinary_dungeon: false,
                 now: case["Now"].as_i64().unwrap(),
                 fixed_revision: token,
                 guild: (0, 0),

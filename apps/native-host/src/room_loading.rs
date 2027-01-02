@@ -369,6 +369,128 @@ fn loading_allowed(
         && runtime.dungeon_id != 0
 }
 
+/// Reuse the already established ordinary, first-load owner scope.
+fn initial_growth_ordinary_scope(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+    growth_mode: bool,
+) -> Result<bool, StoreError> {
+    if !growth_mode
+        || !loading_allowed(Some(row), runtime, context)
+        || runtime.phase != "DungeonSelect"
+        || runtime.dungeon_entered_at_ticks <= 0
+        || runtime
+            .pending_room
+            .is_none_or(|room| room[2] != runtime.map_id)
+        || !runtime.loaded_rooms.is_empty()
+        || runtime.settlement_started
+        || runtime.player_dead
+        || runtime.tournament_choices.is_some()
+        || runtime.hell86.is_some()
+        || runtime.wisdom.is_some()
+        || runtime.campaign86
+        || runtime.active_dungeon_route.is_some()
+        || runtime.siroco_chain_quest != 0
+        || !crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+        || !crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id)?
+    {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// On initial ordinary growth-room readiness, refresh only the current
+/// real weapon after the actor has been established. Do not rebind the
+/// character or clear an empty equipment slot.
+fn initial_growth_weapon_refresh(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+    growth_mode: bool,
+) -> Result<Option<EntryPacket>, StoreError> {
+    if !initial_growth_ordinary_scope(row, runtime, context, growth_mode)? {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    let equipped = crate::roster::equipment_for_client(&state, context.now)?;
+    if !equipped.iter().any(|&(slot, item)| slot == 12 && item > 0) {
+        return Ok(None);
+    }
+    Ok(Some(packet(
+        0,
+        14,
+        crate::worn_inventory::ordinary_weapon14(row, context.now)?,
+    )))
+}
+
+/// Defensively re-send the already owned, complete avatar bag on first
+/// readiness. This is a cache repair for reported growth-client behaviour,
+/// not an extra actor binding, a new request or an inventory transaction.
+/// Only normal, fully representable, unexpired bags are eligible.
+fn initial_growth_avatar_refresh(
+    row: &CharacterRecord,
+    runtime: &RoomRuntime,
+    context: &RoomLoadingContext,
+    growth_mode: bool,
+) -> Result<Vec<EntryPacket>, StoreError> {
+    if !initial_growth_ordinary_scope(row, runtime, context, growth_mode)? {
+        return Ok(Vec::new());
+    }
+    let state = row.state()?;
+    let Some(raw) = state.get("avatar_inventory").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let bag = crate::avatar_inventory::read_bag(&state);
+    let cap = 120 + i32::from(crate::avatar_inventory::extra_slots(&state));
+    let mut slots = BTreeSet::new();
+    if bag.is_empty()
+        || raw.len() != bag.len()
+        || raw.iter().any(|row| {
+            !row.as_array().is_some_and(|cells| {
+                cells.len() >= 6 && cells[..6].iter().all(|cell| cell.as_i64().is_some())
+            })
+        })
+        || state.get("avatar_expansion_stage").is_some_and(|value| {
+            value
+                .as_i64()
+                .is_none_or(|stage| !(0..=45).contains(&stage))
+        })
+        || state
+            .get(crate::bag_protection::POSITION)
+            .is_some_and(|value| !(value.is_null() || value.is_object()))
+        || bag.iter().any(|item| {
+            !(0..cap).contains(&item.slot)
+                || !slots.insert(item.slot)
+                || item.count != 1
+                || u32::try_from(item.item).is_err()
+                || u16::try_from(item.ability).is_err()
+                || item.started < 0
+                || (item.period != 3
+                    && (item.started > context.now
+                        || item
+                            .started
+                            .checked_add(crate::avatar_inventory::duration(item.period))
+                            .is_none_or(|end| u32::try_from(end).is_err())))
+                || !crate::avatar_inventory::expiry(item.period, item.started, context.now)
+                    .is_ok_and(|(remaining, _)| remaining != u32::MAX)
+        })
+    {
+        return Ok(Vec::new());
+    }
+    // Do not turn an optional display repair into a failed, previously valid
+    // room load. Preserve the original view on any rendering failure.
+    let Ok(body) = crate::avatar_inventory::bag_body(row, context.now) else {
+        return Ok(Vec::new());
+    };
+    let Ok(pins) = crate::avatar_sort::pins(row) else {
+        return Ok(Vec::new());
+    };
+    let mut packets = vec![packet(0, 13, body)];
+    packets.extend(pins);
+    Ok(packets)
+}
+
 /// Generic C37 with its complete saved switch UI. The original row remains the
 /// live-reference authority; the temporary generic projection is never stored.
 /// Premium 22 controls wear eligibility independently of Premium 27 display.
@@ -427,7 +549,8 @@ pub fn plan_loading(
     // C37 can straddle the 06:00 reset before its durable daily refresh.
     // Use the C4 read-only getter in the staged realm, not a stale day or
     // a second competing write. The daily session owns persistence.
-    let selection = if crate::campaign86::configured()?.is_some() {
+    let growth_mode = crate::campaign86::configured()?.is_some();
+    let selection = if growth_mode {
         crate::entry_selection::source_getter_selection_bodies
     } else {
         ordinary_selection_bodies
@@ -497,6 +620,15 @@ pub fn plan_loading(
             next.privilege_buff_entry = entry;
         }
     }
+    if let Some(weapon) = initial_growth_weapon_refresh(row, runtime, context, growth_mode)? {
+        packets.push(weapon);
+    }
+    packets.extend(initial_growth_avatar_refresh(
+        row,
+        runtime,
+        context,
+        growth_mode,
+    )?);
     // This is the final generic packet after the separately composed hooks.
     // Exposed separately so settlement/service packets can precede it.
     Ok(RoomLoadingPlan {
@@ -512,4 +644,264 @@ pub fn preserved_life(row: &CharacterRecord, runtime: &RoomRuntime) -> Option<En
         body.extend([0, 0]);
         packet(0, 32, body)
     })
+}
+
+#[cfg(test)]
+mod initial_growth_weapon_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn role(weapon: bool, avatar: bool) -> CharacterRecord {
+        let mut equipment = Vec::new();
+        let mut worn_avatars = Vec::new();
+        if avatar {
+            equipment.push(json!([10, 101600037]));
+            worn_avatars.push(json!([10, 101600037, 3, 1_800_000_000, 0]));
+        }
+        if weapon {
+            equipment.push(json!([11, 101030782]));
+        }
+        CharacterRecord {
+            id: 1,
+            account_id: "initial-weapon-fixture".into(),
+            slot: 0,
+            name: "fixture".into(),
+            level: 86,
+            job: 0,
+            state_json: json!({
+                "equipment": equipment,
+                "worn_avatars": worn_avatars,
+                "skills": [],
+                "grow_type": 2,
+                "durability": {"65547": 17}
+            })
+            .to_string(),
+            favorite_slot: 0,
+            other: Default::default(),
+        }
+    }
+
+    fn context() -> RoomLoadingContext {
+        RoomLoadingContext {
+            current_owner: true,
+            now: 1_800_000_000,
+            has_room: true,
+            room_type: None,
+            skill_contract: false,
+            privilege_enabled: false,
+            privilege_until: 0,
+        }
+    }
+
+    fn runtime() -> RoomRuntime {
+        RoomRuntime {
+            phase: "DungeonSelect".into(),
+            dungeon_id: 3,
+            map_id: 58548,
+            pending_room: Some([0, 1, 58548]),
+            dungeon_entered_at_ticks: 1,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn initial_growth_weapon_uses_existing_real_worn_projection() {
+        // Synthetic source-derived weapon fixture; not a live role or hit test.
+        let row = role(true, true);
+        let before = row.clone();
+        let scope = runtime();
+        let ctx = context();
+        assert!(crate::ordinary_catalog::base_map(scope.dungeon_id, scope.map_id).unwrap());
+        let normal = crate::worn_inventory::ordinary_weapon14(&row, ctx.now).unwrap();
+        let actual = initial_growth_weapon_refresh(&row, &scope, &ctx, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(actual.body, normal);
+        assert_eq!(row, before);
+        assert!(
+            initial_growth_weapon_refresh(&row, &scope, &ctx, false)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            initial_growth_weapon_refresh(&role(false, true), &scope, &ctx, true)
+                .unwrap()
+                .is_none()
+        );
+        let mut expired = role(true, false);
+        let mut state = expired.state().unwrap();
+        state["equipment_craft"] = json!({
+            "65547": {"Item": 101030782, "GrowthUntil": ctx.now}
+        });
+        expired.state_json = state.to_string();
+        assert!(
+            initial_growth_weapon_refresh(&expired, &scope, &ctx, true)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn initial_growth_weapon_excludes_replay_and_ineligible_contexts() {
+        let row = role(true, false);
+        let base = runtime();
+        let ctx = context();
+        let mut replay = base.clone();
+        replay.phase = "Dungeon".into();
+        let mut wrong_room = base.clone();
+        wrong_room.pending_room = Some([0, 1, 58549]);
+        let mut missing_entry = base.clone();
+        missing_entry.dungeon_entered_at_ticks = 0;
+        let mut settled = base.clone();
+        settled.settlement_started = true;
+        let mut dead = base.clone();
+        dead.player_dead = true;
+        let mut tournament = base.clone();
+        tournament.tournament_choices = Some([0, 0]);
+        let mut wrong_base = base.clone();
+        wrong_base.map_id = 57912;
+        wrong_base.pending_room = Some([0, 1, wrong_base.map_id]);
+        let mut unregistered = base.clone();
+        unregistered.dungeon_id = u32::MAX;
+        let mut campaign = base.clone();
+        campaign.campaign86 = true;
+        let mut scripted = base.clone();
+        scripted.active_dungeon_route = Some(json!({}));
+        let mut story = base.clone();
+        story.siroco_chain_quest = 3145;
+        let mut loaded = base.clone();
+        loaded.loaded_rooms.push([0, 1, base.map_id]);
+        for scope in [
+            replay,
+            wrong_room,
+            missing_entry,
+            settled,
+            dead,
+            tournament,
+            wrong_base,
+            unregistered,
+            campaign,
+            scripted,
+            story,
+            loaded,
+        ] {
+            assert!(
+                initial_growth_weapon_refresh(&row, &scope, &ctx, true)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let mut foreign = context();
+        foreign.current_owner = false;
+        assert!(
+            initial_growth_weapon_refresh(&row, &base, &foreign, true)
+                .unwrap()
+                .is_none()
+        );
+    }
+    fn stored_avatar_bag(items: Value) -> CharacterRecord {
+        let mut row = role(false, false);
+        let mut state = row.state().unwrap();
+        state["avatar_inventory"] = items;
+        row.state_json = state.to_string();
+        row
+    }
+
+    #[test]
+    fn initial_growth_avatar_uses_full_existing_bag_without_weapon() {
+        // Synthetic already owned bag; no simulated acquisition or state write.
+        let mut row = stored_avatar_bag(json!([
+            [2, 101600037, 3, 0, 1, 0],
+            [5, 101600038, 3, 0, 1, 0]
+        ]));
+        let mut state = row.state().unwrap();
+        state[crate::bag_protection::POSITION] = json!({"65541":101600038});
+        row.state_json = state.to_string();
+        let before = row.clone();
+        let scope = runtime();
+        let ctx = context();
+        let existing_bag = crate::avatar_inventory::bag_body(&row, ctx.now).unwrap();
+        let existing_pins = crate::avatar_sort::pins(&row).unwrap();
+        let refresh = initial_growth_avatar_refresh(&row, &scope, &ctx, true).unwrap();
+        assert_eq!(refresh.len(), 1 + existing_pins.len());
+        assert_eq!(refresh[0].body, existing_bag);
+        for (actual, expected) in refresh.iter().skip(1).zip(existing_pins) {
+            assert_eq!(actual.body, expected.body);
+        }
+        assert_eq!(row, before);
+        assert!(
+            initial_growth_weapon_refresh(&row, &scope, &ctx, true)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn initial_growth_avatar_skips_empty_expired_and_invalid_bags() {
+        let scope = runtime();
+        let ctx = context();
+        for items in [
+            json!([]),
+            json!([[2, 101600037, 1, ctx.now - 604_800, 1, 0]]),
+            json!([
+                [2, 101600037, 3, 0, 1, 0],
+                [5, 101600038, 1, ctx.now - 604_800, 1, 0]
+            ]),
+            json!([[2, 101600037, 3, 0, 1, 0], [2, 101600038, 3, 0, 1, 0]]),
+            json!([[2, 101600037, 3, 0, 1, 0], ["broken"]]),
+            json!([[2, 101600037, 3, 0, 2, 0]]),
+            json!([[999, 101600037, 3, 0, 1, 0]]),
+            json!([[2, 101600037, 3, 0, 1, "bad"]]),
+        ] {
+            let row = stored_avatar_bag(items);
+            let before = row.clone();
+            assert!(
+                initial_growth_avatar_refresh(&row, &scope, &ctx, true)
+                    .unwrap()
+                    .is_empty()
+            );
+            assert_eq!(row, before);
+        }
+    }
+
+    #[test]
+    fn initial_growth_avatar_skips_legacy_replay_ineligible_and_bad_lock() {
+        let mut row = stored_avatar_bag(json!([[2, 101600037, 3, 0, 1, 0]]));
+        let scope = runtime();
+        let ctx = context();
+        assert!(
+            initial_growth_avatar_refresh(&row, &scope, &ctx, false)
+                .unwrap()
+                .is_empty()
+        );
+        let mut replay = scope.clone();
+        replay.phase = "Dungeon".into();
+        assert!(
+            initial_growth_avatar_refresh(&row, &replay, &ctx, true)
+                .unwrap()
+                .is_empty()
+        );
+        let mut foreign = context();
+        foreign.current_owner = false;
+        assert!(
+            initial_growth_avatar_refresh(&row, &scope, &foreign, true)
+                .unwrap()
+                .is_empty()
+        );
+        let mut story = scope.clone();
+        story.active_dungeon_route = Some(json!({}));
+        assert!(
+            initial_growth_avatar_refresh(&row, &story, &ctx, true)
+                .unwrap()
+                .is_empty()
+        );
+        let mut state = row.state().unwrap();
+        state[crate::bag_protection::POSITION] = json!(false);
+        row.state_json = state.to_string();
+        assert!(
+            initial_growth_avatar_refresh(&row, &scope, &ctx, true)
+                .unwrap()
+                .is_empty()
+        );
+    }
 }

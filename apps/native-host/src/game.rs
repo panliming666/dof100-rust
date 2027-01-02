@@ -10011,9 +10011,15 @@ fn connection(
                     }
                     if let Some(request) = crate::avatar_moves::parse(&packet.body) {
                         let hero_binding = sole_ordinary_hero_owner(&session, services, None);
+                        let current = current_town_owner(&session, services)?;
+                        let loaded_ordinary_dungeon = current
+                            && session.ordinary_run.is_none()
+                            && session.anton86.is_none()
+                            && crate::avatar_moves::loaded_ordinary_dungeon(&session.room_runtime);
                         let context = crate::avatar_moves::Context {
-                            current: current_town_owner(&session, services)?,
+                            current,
                             phase: &session.room_runtime.phase,
+                            loaded_ordinary_dungeon,
                             now: (now / 1000) as i64,
                             fixed_revision: session
                                 .selected
@@ -10079,7 +10085,7 @@ fn connection(
                                 reply.compressed,
                             )?;
                         }
-                        if outcome.worn {
+                        if outcome.worn && session.room_runtime.phase == "Town" {
                             let failures = services
                                 .town_presence
                                 .lock()

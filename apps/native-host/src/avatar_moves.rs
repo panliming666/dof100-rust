@@ -1,5 +1,6 @@
 //! Native ordinary town avatar bag/worn swaps, including instance-bound dye
-//! and buff-switch references. Only existing objects are relocated.
+//! and buff-switch references. A loaded ordinary solo dungeon permits only the
+//! same owner's existing worn avatar to move to an empty avatar-bag position.
 use crate::{
     avatar_inventory::{self, Avatar},
     store::{
@@ -414,6 +415,128 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
         changed,
     }))
 }
+/// A live normal base room, not a loading, dead, completed or special visit.
+pub(crate) fn loaded_ordinary_dungeon(runtime: &crate::room_loading::RoomRuntime) -> bool {
+    runtime.phase == "Dungeon"
+        && runtime.dungeon_entered_at_ticks > 0
+        && runtime.map_id != 0
+        && runtime.pending_room.is_none()
+        && !runtime.room_load
+        && !runtime.player_dead
+        && !runtime.settlement_started
+        && !runtime.settlement_published
+        && !runtime.need_town_avatar_resend
+        && runtime.active_dungeon_route.is_none()
+        && !runtime.campaign86
+        && runtime.tournament_choices.is_none()
+        && runtime.siroco_chain_quest == 0
+        && runtime.hell86.is_none()
+        && runtime.wisdom.is_none()
+        && runtime
+            .loaded_rooms
+            .iter()
+            .any(|room| room[2] == runtime.map_id)
+        && crate::ordinary_catalog::native_ordinary(runtime.dungeon_id)
+        && crate::ordinary_catalog::base_map(runtime.dungeon_id, runtime.map_id).unwrap_or(false)
+}
+
+fn complete_avatar_rows(state: &Value, key: &str, n: usize, width: usize) -> bool {
+    state.get(key).is_none_or(|value| {
+        value.is_null() && n == 0
+            || value.as_array().is_some_and(|rows| {
+                rows.len() == n
+                    && rows.iter().all(|row| {
+                        row.as_array().is_some_and(|row| {
+                            row.len() == width && row.iter().all(|field| field.as_i64().is_some())
+                        })
+                    })
+            })
+    })
+}
+
+fn plan_dungeon_unequip(
+    row: &CharacterRecord,
+    r: Request,
+    now: i64,
+) -> Result<Option<Plan>, StoreError> {
+    if !matches!(r.first_list, 3 | 17) || r.second_list != 1 || r.first > 11 {
+        return Ok(None);
+    }
+    let state = row.state()?;
+    let bag = avatar_inventory::read_bag(&state);
+    let worn = avatar_inventory::read_worn(&state);
+    if !complete_avatar_rows(&state, "avatar_inventory", bag.len(), 6)
+        || !complete_avatar_rows(&state, "worn_avatars", worn.len(), 5)
+        || !unique(&bag)
+        || !unique(&worn)
+    {
+        return Ok(None);
+    }
+    let part = i32::from(crate::worn_inventory::internal_slot(r.first as u8));
+    let Some(existing) = worn.iter().find(|item| item.slot == part) else {
+        // Unlike the legacy town path, a dungeon move must preserve a real
+        // stored duration and option; no synthetic worn metadata is allowed.
+        return Ok(None);
+    };
+    if avatar_inventory::expiry(existing.period, existing.started, now)?.0 == u32::MAX {
+        return Ok(None);
+    }
+    let Some(equipment) = state.get("equipment").and_then(Value::as_array) else {
+        return Ok(None);
+    };
+    if equipment.iter().any(|pair| {
+        pair.as_array().is_none_or(|pair| {
+            pair.len() != 2
+                || pair[0]
+                    .as_i64()
+                    .is_none_or(|slot| !(0..=25).contains(&slot) && slot != 32)
+                || pair[1]
+                    .as_u64()
+                    .is_none_or(|item| item == 0 || item >= u64::from(u32::MAX))
+        })
+    }) {
+        return Ok(None);
+    }
+    let last = 119 + i32::from(avatar_inventory::extra_slots(&state));
+    let slot = if r.second == u16::MAX {
+        let Some(slot) = free(&bag, last) else {
+            return Ok(None);
+        };
+        slot
+    } else {
+        i32::from(r.second)
+    };
+    if !(0..=last).contains(&slot) || bag.iter().any(|item| item.slot == slot) {
+        return Ok(None);
+    }
+    // The normal avatar lock reader regards the presence of a key as locked.
+    // Do not reinterpret unknown or protected positions in the new path.
+    if state
+        .get("avatar_locks")
+        .filter(|value| !value.is_null())
+        .is_some_and(|value| {
+            value.as_object().is_none_or(|locks| {
+                [slot, part, 65536 + part]
+                    .iter()
+                    .any(|key| locks.contains_key(&key.to_string()))
+            })
+        })
+        || state
+            .get(crate::bag_protection::POSITION)
+            .filter(|value| !value.is_null())
+            .is_some_and(|value| {
+                value
+                    .as_object()
+                    .is_none_or(|locks| locks.contains_key(&(65536 + slot).to_string()))
+            })
+    {
+        return Ok(None);
+    }
+    // Use the existing checked ordinary move: item identity, slot, count,
+    // avatar category, tints, clone, switch references and storage stay shared.
+    plan(row, r, now)
+}
+
 pub(crate) struct Outcome {
     pub(crate) prepared: Option<PreparedSessionCommand>,
     pub(crate) committed_before: Option<NativeAccountSnapshot>,
@@ -423,6 +546,7 @@ pub(crate) struct Outcome {
 pub(crate) struct Context<'a> {
     pub(crate) current: bool,
     pub(crate) phase: &'a str,
+    pub(crate) loaded_ordinary_dungeon: bool,
     pub(crate) now: i64,
     pub(crate) fixed_revision: Option<i64>,
     pub(crate) guild: (u32, u32),
@@ -443,7 +567,8 @@ pub(crate) fn execute(
             worn: false,
         }
     };
-    let Some(selected) = selected.filter(|_| c.current && c.phase == "Town") else {
+    let dungeon = c.phase == "Dungeon" && c.loaded_ordinary_dungeon;
+    let Some(selected) = selected.filter(|_| c.current && (c.phase == "Town" || dungeon)) else {
         return Ok(reject());
     };
     let snapshot = store.account_snapshot(&selected.account_id)?;
@@ -464,7 +589,12 @@ pub(crate) fn execute(
     {
         return Ok(reject());
     }
-    let Some(plan) = plan(&row, r, c.now)? else {
+    let plan = if dungeon {
+        plan_dungeon_unequip(&row, r, c.now)?
+    } else {
+        plan(&row, r, c.now)?
+    };
+    let Some(plan) = plan else {
         return Ok(reject());
     };
     let next = crate::selection_switch::source_selected_physical(&snapshot, &plan.row).and_then(
@@ -483,6 +613,26 @@ pub(crate) fn execute(
     ack.push(r.second_list);
     ack.extend(plan.destination.to_le_bytes());
     let mut packets = vec![packet(1, 19, ack)];
+    if dungeon {
+        // The normal dungeon path updates only this person's inventory and
+        // changed avatar position. Special appearance slots complete on the
+        // ordinary confirmation, without rebuilding the live combat actor.
+        if let Some(actor) = plan.worn_actor {
+            append_dungeon_unequip_projection(
+                &mut packets,
+                &saved.character,
+                actor,
+                &plan.changed,
+                c.now,
+            )?;
+        }
+        return Ok(Outcome {
+            prepared: Some(saved),
+            committed_before: Some(snapshot),
+            packets,
+            worn: plan.worn_actor.is_some(),
+        });
+    }
     for slot in plan.changed {
         packets.push(packet(
             0,
@@ -524,6 +674,24 @@ pub(crate) fn execute(
     })
 }
 
+fn append_dungeon_unequip_projection(
+    packets: &mut Vec<EntryPacket>,
+    row: &CharacterRecord,
+    actor: u8,
+    changed: &[u16],
+    now: i64,
+) -> Result<(), StoreError> {
+    if matches!(actor, 9..=11) {
+        return Ok(());
+    }
+    packets.push(packet(0, 13, avatar_inventory::bag_body(row, now)?));
+    for &slot in changed {
+        packets.push(packet(0, 14, avatar_inventory::bag_delta(row, slot, now)?));
+    }
+    packets.extend(crate::avatar_sort::pins(row)?);
+    append_worn_delta(packets, row, actor, now)
+}
+
 fn append_worn_projection(
     packets: &mut Vec<EntryPacket>,
     row: &CharacterRecord,
@@ -547,6 +715,15 @@ fn append_worn_projection(
     if actor == 10 {
         return Ok(());
     }
+    append_worn_delta(packets, row, actor, now)
+}
+
+fn append_worn_delta(
+    packets: &mut Vec<EntryPacket>,
+    row: &CharacterRecord,
+    actor: u8,
+    now: i64,
+) -> Result<(), StoreError> {
     let state = row.state()?;
     let item = crate::roster::equipment_for_client(&state, now)?
         .iter()
@@ -589,6 +766,224 @@ mod tint_exchange_tests {
             guild_id: 0,
             guild_group: 0,
         }
+    }
+
+    #[test]
+    fn loaded_dungeon_avatar_move_requires_existing_normal_room() {
+        let valid = crate::room_loading::RoomRuntime {
+            phase: "Dungeon".into(),
+            dungeon_id: 3,
+            map_id: 58548,
+            dungeon_entered_at_ticks: 1,
+            loaded_rooms: vec![[0, 1, 58548]],
+            ..Default::default()
+        };
+        assert!(loaded_ordinary_dungeon(&valid));
+        for changed in [
+            crate::room_loading::RoomRuntime {
+                phase: "Town".into(),
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                pending_room: Some([0, 1, 58548]),
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                room_load: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                player_dead: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                settlement_started: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                settlement_published: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                need_town_avatar_resend: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                loaded_rooms: vec![],
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                dungeon_entered_at_ticks: 0,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                map_id: 58547,
+                loaded_rooms: vec![[0, 1, 58547]],
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                siroco_chain_quest: 1,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                active_dungeon_route: Some(json!({})),
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                campaign86: true,
+                ..valid.clone()
+            },
+            crate::room_loading::RoomRuntime {
+                tournament_choices: Some([1, 1]),
+                ..valid.clone()
+            },
+        ] {
+            assert!(!loaded_ordinary_dungeon(&changed));
+        }
+    }
+
+    #[test]
+    fn ordinary_dungeon_avatar_unequip_preserves_physical_items_and_only_updates_own_bag() {
+        let now = 1_800_000_000;
+        let original = json!({
+            "equipment":[[3,101500008],[11,101030782]],
+            "skills":[[1,1,0]],
+            "worn_avatars":[[3,101500008,1,now-3600,0]],
+            "avatar_inventory":[[7,101500807,3,now-120,1,0]],
+            "gold":300,
+            "avatar_locks":{"7":true}
+        });
+        let row = CharacterRecord {
+            id: 1,
+            account_id: "avatar-fixture".into(),
+            slot: 0,
+            favorite_slot: 0,
+            name: "Local".into(),
+            level: 86,
+            job: 0,
+            state_json: original.to_string(),
+            other: Default::default(),
+        };
+        let request = Request {
+            first_list: 3,
+            first: 3,
+            first_code: 101500008,
+            second_list: 1,
+            second: 4,
+            second_code: 0,
+            count: 1,
+        };
+        for destination in [4, u16::MAX] {
+            let actual = plan_dungeon_unequip(
+                &row,
+                Request {
+                    second: destination,
+                    ..request
+                },
+                now,
+            )
+            .unwrap()
+            .unwrap();
+            let slot = if destination == u16::MAX { 0 } else { 4 };
+            assert_eq!(actual.destination, slot);
+            let state = actual.row.state().unwrap();
+            assert_eq!(state["equipment"], json!([[11, 101030782]]));
+            assert_eq!(state["worn_avatars"], json!([]));
+            assert_eq!(
+                state["avatar_inventory"],
+                json!([
+                    [slot, 101500008, 1, now - 3600, 1, 0],
+                    [7, 101500807, 3, now - 120, 1, 0]
+                ])
+            );
+            for key in ["skills", "gold", "avatar_locks"] {
+                assert_eq!(state[key], original[key]);
+            }
+            let mut updates = Vec::new();
+            append_dungeon_unequip_projection(&mut updates, &actual.row, 3, &actual.changed, now)
+                .unwrap();
+            assert_eq!(
+                updates[0].body,
+                avatar_inventory::bag_body(&actual.row, now).unwrap()
+            );
+            assert_eq!(
+                updates[1].body,
+                avatar_inventory::bag_delta(&actual.row, slot, now).unwrap()
+            );
+            assert_eq!(
+                updates.iter().filter(|update| update.opcode == 13).count(),
+                1
+            );
+            assert!(
+                updates
+                    .iter()
+                    .all(|update| (update.class, update.opcode) != (0, 2))
+            );
+            for actor in [9, 10, 11] {
+                let mut updates = Vec::new();
+                append_dungeon_unequip_projection(
+                    &mut updates,
+                    &actual.row,
+                    actor,
+                    &actual.changed,
+                    now,
+                )
+                .unwrap();
+                assert!(updates.is_empty());
+            }
+        }
+        for rejected in [
+            Request {
+                second: 7,
+                second_code: 101500807,
+                ..request
+            },
+            Request {
+                first_list: 1,
+                second_list: 3,
+                ..request
+            },
+            Request {
+                first_code: 101500807,
+                ..request
+            },
+            Request {
+                second: 512,
+                ..request
+            },
+        ] {
+            assert!(plan_dungeon_unequip(&row, rejected, now).unwrap().is_none());
+        }
+        for state in [
+            json!({
+                "equipment":original["equipment"], "skills":original["skills"],
+                "worn_avatars":original["worn_avatars"], "avatar_inventory":original["avatar_inventory"],
+                "avatar_locks":{"4":false}
+            }),
+            json!({
+                "equipment":original["equipment"], "skills":original["skills"],
+                "worn_avatars":original["worn_avatars"], "avatar_inventory":[[4]]
+            }),
+            json!({
+                "equipment":original["equipment"], "skills":original["skills"],
+                "worn_avatars":[[3,101500008,1,now-8*86400,0]], "avatar_inventory":original["avatar_inventory"]
+            }),
+            json!({
+                "equipment":original["equipment"], "skills":original["skills"],
+                "worn_avatars":[], "avatar_inventory":original["avatar_inventory"]
+            }),
+        ] {
+            let changed = CharacterRecord {
+                state_json: state.to_string(),
+                ..row.clone()
+            };
+            assert!(
+                plan_dungeon_unequip(&changed, request, now)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert_eq!(row.state().unwrap(), original);
     }
 
     #[test]
