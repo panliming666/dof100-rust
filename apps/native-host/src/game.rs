@@ -10744,13 +10744,20 @@ fn connection(
                             }
                             true
                         } else {
-                            crate::ordinary3_entry::remember_admitted(
+                            crate::ordinary_catalog::anton_progress::blocked(
                                 row,
-                                &session.room_runtime,
                                 dungeon,
-                                packet.body[4],
+                                (now / 1000) as i64,
                             )
                             .map_err(db)?
+                            .is_none()
+                                && crate::ordinary3_entry::remember_admitted(
+                                    row,
+                                    &session.room_runtime,
+                                    dungeon,
+                                    packet.body[4],
+                                )
+                                .map_err(db)?
                         }
                     } else {
                         false
@@ -10857,6 +10864,19 @@ fn connection(
                             )
                         },
                     )?;
+                }
+                863 if crate::campaign86::t_profile() => {
+                    if let Some(row) = session.selected.as_ref()
+                        && let Some(bytes) = packet.body.first_chunk::<4>()
+                        && let Some(info) = crate::ordinary_catalog::anton_progress::info(
+                            row,
+                            u32::from_le_bytes(*bytes),
+                            (now / 1000) as i64,
+                        )
+                        .map_err(db)?
+                    {
+                        send(&mut writer, 0, 589, &info)?;
+                    }
                 }
                 35 | 36 | 623 | 15 => {
                     if packet.key.opcode == 15

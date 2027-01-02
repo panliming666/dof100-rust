@@ -881,6 +881,17 @@ fn plan_inner(
             ));
         }
     }
+    if runtime.location.town == 20
+        && matches!(runtime.location.area, 1 | 2)
+        && let Some(row) = row
+        && let Some(info) = crate::ordinary_catalog::anton_progress::info(
+            row,
+            if runtime.location.area == 2 { 28 } else { 41 },
+            context.now,
+        )?
+    {
+        packets.push(packet(0, 589, info, false));
+    }
     packets.push(packet(1, 15, vec![1, 1, 0], false));
     packets.push(packet(0, 27, vec![0; 47], false));
     Ok(finish(row, runtime, packets))

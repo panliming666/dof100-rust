@@ -1,5 +1,6 @@
 //! Source story/circulation directory is evidence and lookup metadata, not
 //! permission to open a map. Only separately implemented routes are admitted.
+pub(crate) mod anton_progress;
 use crate::store::StoreError;
 use serde_json::Value;
 use std::sync::OnceLock;

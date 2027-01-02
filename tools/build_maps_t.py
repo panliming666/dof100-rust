@@ -136,6 +136,19 @@ def patch():
         if '"[map tile]"' not in s:
             s += '\n'+grid
         changes[path] = s
+    path = 'etc/sequential_dungeon_info.etc'
+    seq = q.read(path)
+    # Use the original linear sequence syntax, retaining the branched gate 28.
+    opening = seq.split('\n0\t109\n')[0].splitlines()[-1]
+    closing = '3\t305568342\t// "[/sequential dungeon]"'
+    template = '\n'.join([opening, '0\t109', '3\t28110410\t// "[dungeon index check]"',
+                          '0\t4124', '0\t4125', '0\t4126',
+                          '3\t28110454\t// "[/dungeon index check]"', closing])
+    if template not in seq or '"[sequential dungeon]"' not in opening or '\n0\t41\n' in seq:
+        raise ValueError('unexpected sequence gates')
+    awakening = replace_once(template, '0\t109\n', '0\t41\n')
+    changes[path] = seq + '\n' + replace_once(
+        awakening, '0\t4124\n0\t4125\n0\t4126', '\n'.join(f'0\t{i}' for i in HUNTS))
     return [dict(path=k, content=v) for k,v in changes.items()]
 
 
@@ -163,7 +176,7 @@ if __name__ == '__main__':
         if p.endswith('.xui'):
             if q.read(p,False).replace('\r','').strip()!=item['content'].replace('\r','').strip():
                 raise ValueError(p)
-        elif p in (WDM, FLEET) and q.read(p)!=item['content']:
+        elif p in (WDM, FLEET, 'etc/sequential_dungeon_info.etc') and q.read(p)!=item['content']:
             raise ValueError(p)
         elif p in ROOMS.values() and '"[map tile]"' not in q.read(p):
             raise ValueError(p)

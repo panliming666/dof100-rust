@@ -628,9 +628,14 @@ pub(crate) mod tests {
     }
     #[test]
     fn starter86_anton_ordinary_hunts_pay_once_and_reach_each_boss() {
+        use crate::ordinary_catalog::anton_progress::{blocked, clear, info};
+        let mut progress = Value::Null;
+        let mut fork = Value::Null;
+        // Use only progress actually obtained at the boss. The four normal
+        // routes share a prefix and diverge after the third clear.
         for dungeon in [
-            9595, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606, 9596, 9607, 243, 244, 245,
-            246, 247,
+            9595, 9596, 9597, 9599, 9603, 9607, 9600, 9604, 9607, 9601, 9605, 9607, 9602, 9606,
+            9607, 243, 244, 245, 246, 247,
         ] {
             let mut body = request(dungeon);
             body[4] = 2;
@@ -667,6 +672,26 @@ pub(crate) mod tests {
                 state["inventory"] = json!([]);
                 snap.characters[0].state_json = state.to_string();
             }
+            if crate::campaign86::t_profile() {
+                if !matches!(dungeon, 9595 | 243) {
+                    let rejected = enter(&snap, 20, &body);
+                    assert!(!rejected.admitted, "fresh {dungeon}");
+                    assert_eq!(rejected.character, snap.characters[0]);
+                    assert!(
+                        rejected
+                            .packets
+                            .iter()
+                            .any(|p| p.opcode == 589 && p.body[4] == 0)
+                    );
+                }
+                if (9600..=9602).contains(&dungeon) {
+                    progress = fork.clone();
+                }
+                if !progress.is_null() {
+                    state["anton_hunts"] = progress.clone();
+                    snap.characters[0].state_json = state.to_string();
+                }
+            }
             let fatigue = if crate::ordinary_catalog::awakening(dungeon) {
                 92
             } else {
@@ -685,8 +710,19 @@ pub(crate) mod tests {
                 }
             );
             assert_eq!(entered.runtime.dungeon_difficulty, 2);
+            if crate::campaign86::t_profile() {
+                assert_eq!(paid["anton_hunts"], progress);
+                if matches!(dungeon, 9595 | 243) {
+                    assert!(
+                        blocked(&entered.character, dungeon + 1, NOW)
+                            .unwrap()
+                            .is_some()
+                    );
+                }
+            }
             snap.characters[0] = entered.character;
             let mut rt = loaded(&snap, &entered.runtime);
+            let mut notifications = Vec::new();
             let layout = crate::ordinary_catalog::hunt_layout(dungeon).unwrap();
             let data: Value = serde_json::from_slice(
                 crate::ordinary_catalog::additional(dungeon)
@@ -714,10 +750,66 @@ pub(crate) mod tests {
                 for actor in data["Maps"][index]["Actors"].as_array().unwrap() {
                     let packets = hit(&mut snap, &mut rt, actor["Id"].as_u64().unwrap() as u16);
                     assert!(packets.iter().any(|p| p.opcode == 38), "{dungeon}/{index}");
+                    for p in packets.iter().filter(|p| p.opcode == 589) {
+                        assert!(packets.iter().any(|p| p.opcode == 31));
+                        assert!(!p.compressed);
+                        notifications.push(p.body.clone());
+                    }
                 }
             }
             assert!(rt.settlement_started, "{dungeon}");
             assert_eq!(snap.characters[0].state().unwrap()["fatigue"], fatigue);
+            if crate::campaign86::t_profile() {
+                let row = &mut snap.characters[0];
+                progress = row.state().unwrap()["anton_hunts"].clone();
+                if dungeon == 9597 {
+                    fork = progress.clone();
+                }
+                let before = row.clone();
+                assert_eq!(clear(row, dungeon, NOW).unwrap(), None);
+                assert_eq!(*row, before);
+                let gate = if dungeon <= 247 { 41 } else { 28 };
+                let report = info(row, gate, NOW).unwrap().unwrap();
+                assert_eq!(notifications.as_slice(), std::slice::from_ref(&report));
+                assert_eq!(report.len(), 17);
+                let count = match dungeon {
+                    9595..=9597 => dungeon - 9594,
+                    9599..=9602 => 4,
+                    9603..=9606 => 5,
+                    9607 => 6,
+                    _ => dungeon - 242,
+                };
+                assert_eq!(u32::from(report[4]), count);
+                assert_eq!(report[5], (1u8 << count) - 1);
+                assert_eq!(report[13], 1);
+                if (9599..=9602).contains(&dungeon) {
+                    assert_eq!(u32::from(report[9]), dungeon - 9598);
+                    assert!(
+                        blocked(row, if dungeon == 9599 { 9604 } else { 9603 }, NOW)
+                            .unwrap()
+                            .is_some()
+                    );
+                }
+                if dungeon <= 247 {
+                    assert_eq!(info(row, 28, NOW).unwrap().unwrap()[4], 6);
+                }
+                let reset = NOW + 86400 - (NOW + 7200).rem_euclid(86400);
+                assert_eq!(info(row, gate, reset - 1).unwrap().unwrap(), report);
+                assert_eq!(info(row, gate, reset).unwrap().unwrap()[4], 0);
+                assert!(
+                    clear(row, if gate == 28 { 9596 } else { 244 }, reset)
+                        .unwrap()
+                        .is_none()
+                );
+                assert_eq!(*row, before);
+                assert!(blocked(row, 9596, reset).unwrap().is_some());
+                assert!(blocked(row, 244, reset).unwrap().is_some());
+                assert!(clear(row, 9595, reset).unwrap().is_some());
+                assert_eq!(info(row, 41, reset).unwrap().unwrap()[4], 0);
+                assert_eq!(info(row, 28, reset).unwrap().unwrap()[4], 1);
+                assert!(blocked(row, 9596, reset).unwrap().is_none());
+                assert!(blocked(row, 244, reset).unwrap().is_some());
+            }
         }
     }
     #[test]

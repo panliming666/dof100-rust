@@ -670,6 +670,15 @@ pub fn plan(
         feedback(&mut packets, &reason)?;
         return Ok(finish(row.clone(), runtime, packets, false));
     }
+    if !story
+        && let Some((reason, info)) =
+            crate::ordinary_catalog::anton_progress::blocked(row, dungeon, context.now)?
+    {
+        packets.push(packet(1, 16, vec![0, 20, 0]));
+        packets.push(packet(0, 589, info));
+        feedback(&mut packets, &reason)?;
+        return Ok(finish(row.clone(), runtime, packets, false));
+    }
     let story3147 = !story && crate::story3147_entry::requested(row, &runtime, dungeon)?;
     let story3148 = !story && crate::story3148_entry::requested(row, &runtime, dungeon)?;
     let story3149 = !story && crate::story3149_entry::requested(row, &runtime, dungeon)?;

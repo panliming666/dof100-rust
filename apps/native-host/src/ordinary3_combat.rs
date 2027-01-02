@@ -1984,6 +1984,13 @@ fn plan39_core(
         })
     {
         out.runtime.settlement_started = true;
+        if let Some(info) = crate::ordinary_catalog::anton_progress::clear(
+            &mut out.character,
+            runtime.dungeon_id,
+            context.now,
+        )? {
+            out.packets.push(entry_packet(0, 589, info));
+        }
         if out.runtime.player_dead {
             out.runtime.player_dead = false;
             let mut alive = row.id.to_le_bytes().to_vec();
