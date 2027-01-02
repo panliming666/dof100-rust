@@ -24,9 +24,12 @@ pub(crate) fn response(
             && u16::from_le_bytes(body[4..6].try_into().unwrap()) == 1
             && u32::from_le_bytes(body[6..10].try_into().unwrap()) == 0
     });
+    // C# 原生 C409 的拒绝帧是 [0, 7, 0, quest_id...]。
+    // 20 是通用业务失败码，客户端在这里按回城称号查询的固定帧解析，
+    // 使用 20 会在商店/城镇 UI 并行刷新时走到空指针路径。
     let mut result = match accepted {
         Some(_) => vec![1],
-        None => vec![0, 20, 0],
+        None => vec![0, 7, 0],
     };
     result.extend(title_id.to_le_bytes());
     if let Some(row) = accepted {
@@ -39,4 +42,21 @@ pub(crate) fn response(
 
 pub(crate) fn publish(body: &[u8], send: impl FnOnce(&[u8]) -> io::Result<()>) -> io::Result<()> {
     send(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::response;
+
+    #[test]
+    fn rejected_c409_uses_native_failure_code() {
+        let mut request = Vec::new();
+        request.extend(6539u32.to_le_bytes());
+        request.extend(1u16.to_le_bytes());
+        request.extend(0u32.to_le_bytes());
+        assert_eq!(
+            response(None, false, "Town", &request).unwrap(),
+            [0, 7, 0, 0x8b, 0x19, 0, 0]
+        );
+    }
 }
