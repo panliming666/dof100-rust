@@ -182,9 +182,7 @@ fn positive_packets(
         .any(|key| {
             !next[*key].is_null() && !next[*key].as_object().is_some_and(|map| map.is_empty())
         })
-        || ["jade_inventory", "miang_compasses"].iter().any(|key| {
-            !next[*key].is_null() && !next[*key].as_array().is_some_and(|items| items.is_empty())
-        })
+        || next["miang_compasses"] != old["miang_compasses"]
     {
         return Err(StoreError::InvalidRecord);
     }
@@ -198,7 +196,9 @@ fn positive_packets(
         crate::inventory::main_bag_body(&preview.snapshot, &row, now)?,
     ));
     packets.push(packet(0, 13, vec![47, 0, 0]));
-    packets.push(packet(0, 13, vec![48, 0, 0]));
+    let compasses =
+        crate::compass_display::mail_projection(&next).ok_or(StoreError::InvalidRecord)?;
+    packets.push(packet(0, 13, compasses));
     packets.push(packet(0, 13, crate::medal_rune::medal_inventory(&row)?));
     let cera = next["cera"]
         .as_i64()

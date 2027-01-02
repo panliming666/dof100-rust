@@ -92,7 +92,8 @@ pub(crate) fn execute(
         .iter()
         .find(|i| i.0 == key)
         .map_or(0, |i| i.1);
-    if item > 0 && face(item).is_none() {
+    let voucher = skins::vouchers::find(item);
+    if item > 0 && face(item).is_none() && voucher.is_none() && !crate::campaign86::s_profile() {
         return Ok(None);
     }
     let snapshot = store.account_snapshot(&selected.account_id)?;
@@ -162,18 +163,37 @@ pub(crate) fn execute(
         out.reason = LEDGER.into();
         return Ok(Some(out));
     };
-    let skin = face(item).ok_or(StoreError::InvalidRecord)?;
-    if emotes
-        .account
-        .as_ref()
-        .is_some_and(|v| v.len() == usize::from(u16::MAX))
-    {
-        out.reason = LEDGER.into();
-        return Ok(Some(out));
-    }
-    if emotes.account.as_ref().is_some_and(|v| v.contains(&skin)) {
-        out.reason = "本账号已有这个表情，已保留道具".into();
-        return Ok(Some(out));
+    if let Some(rule) = voucher {
+        let mut projected = skins::read_emotes(&snapshot.globals, &selected.account_id)
+            .ok_or(StoreError::InvalidRecord)?;
+        match skins::vouchers::grant(rule, &mut state, &mut projected, now) {
+            Some(true) => {}
+            Some(false) => {
+                out.reason = "已有该永久皮肤，已保留道具".into();
+                return Ok(Some(out));
+            }
+            None => {
+                out.reason = LEDGER.into();
+                return Ok(Some(out));
+            }
+        }
+    } else {
+        let Some(skin) = face(item) else {
+            out.reason = "未识别的皮肤券，已保留道具".into();
+            return Ok(Some(out));
+        };
+        if emotes
+            .account
+            .as_ref()
+            .is_some_and(|v| v.len() == usize::from(u16::MAX))
+        {
+            out.reason = LEDGER.into();
+            return Ok(Some(out));
+        }
+        if emotes.account.as_ref().is_some_and(|v| v.contains(&skin)) {
+            out.reason = "本账号已有这个表情，已保留道具".into();
+            return Ok(Some(out));
+        }
     }
     if ["equipment_lock", "inventory_locks", "sort_lock"]
         .iter()
@@ -239,10 +259,20 @@ pub(crate) fn execute(
             out.emotes = skins::read_emotes(&prepared.snapshot.globals, &selected.account_id);
             out.prepared = Some(prepared);
             out.remaining = remaining;
-            out.reason = format!(
-                "{}已永久加入账号皮肤仓库，可在表情页设置快捷格",
-                NAMES[(item - 490020245) as usize]
-            );
+            out.reason = if let Some(r) = voucher {
+                let scope = if r.2 { "账号" } else { "角色" };
+                let term = if r.3 == 0 {
+                    "永久".into()
+                } else {
+                    format!("{}天", r.3)
+                };
+                format!("已登记到{scope}皮肤仓库，有效期{term}")
+            } else {
+                format!(
+                    "{}已永久加入账号皮肤仓库，可在表情页设置快捷格",
+                    NAMES[(item - 490020245) as usize]
+                )
+            };
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {
             out.reason = SAVE.into()
@@ -256,6 +286,7 @@ pub(crate) fn playback(
     row: &CharacterRecord,
     phase: &str,
     body: &[u8],
+    now: i64,
 ) -> Result<Option<Vec<u8>>, StoreError> {
     if body.len() != 4 || !matches!(phase, "Town" | "Dungeon") {
         return Ok(None);
@@ -264,7 +295,7 @@ pub(crate) fn playback(
     let Some(emotes) = skins::read_emotes(&snapshot.globals, &row.account_id) else {
         return Ok(None);
     };
-    let views = skins::emote_packets(row, AradCatalog::pinned()?, Some(&emotes))?;
+    let views = skins::skin_packets_for(row, AradCatalog::pinned()?, Some(&emotes), 3..=3, now)?;
     let choice = &views[1].body[1..];
     if body == [0; 4] || !choice.chunks_exact(4).any(|id| id == body) {
         return Ok(None);
@@ -289,7 +320,7 @@ pub(crate) fn select(
     let emotes = skins::read_emotes(&snapshot.globals, &row.account_id);
     let catalog = AradCatalog::pinned()?;
     let restore = skins::request_kind(body)
-        .map(|kind| skins::selection_view(row, catalog, emotes.as_ref(), kind))
+        .map(|kind| skins::selection_at(row, catalog, emotes.as_ref(), kind, now))
         .transpose()?;
     let denied = || Ok((false, None, restore.clone()));
     if !ordinary_town {
@@ -298,6 +329,12 @@ pub(crate) fn select(
     let Some((kind, ids)) = skins::validated_choice(row, catalog, body)? else {
         return denied();
     };
+    if crate::campaign86::s_profile() {
+        let rights = skins::vouchers::Rights::read(&row.state()?, emotes.as_ref(), now);
+        if ids.iter().any(|id| !rights.permits(*id)) {
+            return denied();
+        }
+    }
     let Some(physical) = snapshot
         .characters
         .iter()
@@ -326,6 +363,9 @@ pub(crate) fn select(
     if state.get("skin_choices_cn").is_none_or(Value::is_null) {
         state["skin_choices_cn"] = serde_json::json!({});
     }
+    if crate::campaign86::s_profile() {
+        skins::vouchers::retain_legacy(&mut state, emotes.as_ref());
+    }
     state["skin_choices_cn"][kind.to_string()] = serde_json::json!(ids);
     let mut next = runtime.clone();
     next.state_json = state.to_string();
@@ -333,7 +373,13 @@ pub(crate) fn select(
         return Ok((
             true,
             None,
-            Some(skins::selection_view(&next, catalog, None, kind)?),
+            Some(skins::selection_at(
+                &next,
+                catalog,
+                emotes.as_ref(),
+                kind,
+                now,
+            )?),
         ));
     }
     if crate::selection_session::fixed_view_revision(&snapshot, &row.account_id)?
@@ -345,7 +391,7 @@ pub(crate) fn select(
     let next = crate::selection_switch::commit_projection(&snapshot, physical, &next, now)?;
     match store.save_native_character_no_cera_delta_stage(&snapshot, &next) {
         Ok(saved) => {
-            let body = skins::selection_view(&saved.character, catalog, None, kind)?;
+            let body = skins::selection_at(&saved.character, catalog, emotes.as_ref(), kind, now)?;
             Ok((true, Some(saved), Some(body)))
         }
         Err(StoreError::Unavailable | StoreError::RevisionConflict | StoreError::InvalidRecord) => {

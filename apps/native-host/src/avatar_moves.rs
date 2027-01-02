@@ -161,6 +161,7 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     }
     let mut state = row.state()?;
     let mut bag = avatar_inventory::read_bag(&state);
+    let original_bag = bag.clone();
     if !unique(&bag) {
         return Ok(None);
     }
@@ -396,6 +397,13 @@ fn plan(row: &CharacterRecord, r: Request, now: i64) -> Result<Option<Plan>, Sto
     if !unique(&bag) || moved <= 0 || moved >= i64::from(u32::MAX) {
         return Ok(None);
     }
+    crate::avatar_sort::drag(
+        &mut state,
+        &original_bag,
+        &bag,
+        i32::from(changed[0]),
+        worn_actor.is_none().then_some(second),
+    );
     write_bag(&mut state, &mut bag);
     let mut next = row.clone();
     next.state_json = crate::source_state_json::state(&state)?;
@@ -482,6 +490,7 @@ pub(crate) fn execute(
             avatar_inventory::bag_delta(&saved.character, slot, c.now)?,
         ));
     }
+    packets.extend(crate::avatar_sort::pins(&saved.character)?);
     if let Some(actor) = plan.worn_actor {
         let profile =
             crate::adventure::NativeAdventureProfile::from_snapshot(&saved.snapshot, c.now)?;
@@ -618,14 +627,29 @@ mod tint_exchange_tests {
                 crate::clone_visual::detailed_link(&row, part, donor).unwrap(),
                 [0; 4]
             );
-            for packet in [
-                crate::entry_actor::scene_actor(&row, &context, now).unwrap(),
-                crate::entry_actor::detailed_actor(&row, &context, true, now).unwrap(),
-                crate::entry_actor::dungeon_detailed_actor(&row, &context, now).unwrap(),
+            let link = if crate::campaign86::s_profile() {
+                14
+            } else {
+                12
+            };
+            for (offset, packet) in [
+                (
+                    12,
+                    crate::entry_actor::scene_actor(&row, &context, now).unwrap(),
+                ),
+                (
+                    link,
+                    crate::entry_actor::detailed_actor(&row, &context, true, now).unwrap(),
+                ),
+                (
+                    link,
+                    crate::entry_actor::dungeon_detailed_actor(&row, &context, now).unwrap(),
+                ),
             ] {
-                assert!(packet.windows(16).any(|r| r[0] == part
+                assert!(packet.windows(18).any(|r| r[0] == part
                     && r[1..5] == clear.to_le_bytes()
-                    && r[12..16] == donor.to_le_bytes()));
+                    && r[offset..offset + 4] == donor.to_le_bytes()
+                    && (offset == 12 || r[12..14] == [0, 0])));
             }
             if part == 3 {
                 // A replacement clone inherits the original donor; it must

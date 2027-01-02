@@ -6,8 +6,10 @@ from pathlib import Path
 import re
 import subprocess
 
+import build_collection95_s as growth_s
 from build_story86 import decode, field, numbers
 
+S_SHA = "88c6b9dd0e685e7bd564265483230d98c2dd210f5798244660085d418d6ea8f3"
 J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
 M_SHA = "c7d70dc238f65c58adc81be84c8bc364d931ee59781aca9664d3a823f58341d3"
 N_SHA = "a6c71a25c1d14866966ccf39cb26fd4f5e987991d71d130c8ba9eafdc2666241"
@@ -147,7 +149,7 @@ def children(rule):
         yield from (row[0] for row in group)
 
 
-def growth_inputs(proc):
+def growth_inputs(proc, full=False):
     # LocalCashAvatarCatalog.ParseAbilityCases + FreshRoot AvatarOptionRules.
     cases = {}
     for key, body in re.findall(r"(?s)\[ability case\]\s*(\d+)\s*(.*?)\[/ability case\]",
@@ -157,8 +159,8 @@ def growth_inputs(proc):
     data = " ".join(raw.split(f"[{tag}]")[1].split(f"[/{tag}]")[0] for tag in ("community package", "package"))
     rows = re.findall(r"(15\d{5})\s+(495\d{6})\s+0\s+0\s+(\d+)\s+.[^" + chr(96) + r"]+.\s+[012]\s+0\s+-1\s+-1\s+(-?\d+)", data)
     offers = {int(k): [int(i), int(price), int(job) % 256] for k, i, price, job in rows}
-    # Exclude SKU 1504253 with a nonzero event gate (70289).
-    if len(offers) != len(rows) or len(rows) != 4285:
+    # The S PVF publishes the previously event-only SKU as a regular product.
+    if len(offers) != len(rows) or len(rows) != (4286 if full else 4285):
         raise ValueError(("wardrobe products", len(offers)))
     # LocalPvfCashPackageCatalog: the growth catalogue has no supplemental
     # coupons, purchase periods or bonuses for the imported products.
@@ -193,9 +195,10 @@ def random_outfit(raw):
     return groups, options
 
 
-def build(proc, custody=None, raid=False, event=False):
+def build(proc, custody=None, raid=False, event=False, miang=None):
+    full = miang is not None
     extended = custody is not None
-    cases, offers = growth_inputs(proc) if extended else ({}, {})
+    cases, offers = growth_inputs(proc, full) if extended else ({}, {})
     paths = dict(re.findall(r"(\d+)\s+`([^`]+)`",
                             decode(proc, "list/stackable.lst")))
     gear = dict(re.findall(r"(\d+)\s+\x60([^\x60]+)\x60", decode(proc, "list/equipment.lst")))
@@ -220,11 +223,15 @@ def build(proc, custody=None, raid=False, event=False):
         rules[0] = dict(offers=offers, custody=custody)
         pending.update(v[0] for v in offers.values())
         pending.update((2600014, 490718786))
+    if full:
+        pending.update(growth_s.COMPASS)
     raid_ids = {}
     if raid:
         for shop, npc, name, length in [(10257, 328, "anton", 78), (10258, 460, "luke", 28)]:
             raw = decode(proc, f"itemshop/growth_{name}.shp")
-            if name == "luke":
+            if name == "luke" and full:
+                length += 4
+            elif name == "luke":
                 # Keep Erika's original refund tab out of direct purchases.
                 raw, tabs = re.subn(r"(?s)\[tab\]\s*<5::tab_name_refund>.*?\[/tab\]", "", raw)
                 if tabs != 1:
@@ -278,6 +285,8 @@ def build(proc, custody=None, raid=False, event=False):
                     rules[item] = special
             continue
         raw = decode(proc, paths[str(item)])
+        if full:
+            raw = growth_s.prepare(item, raw)
         kind = re.search(r"\[stackable type\]\s*.\[(.+?)\]", raw)
         if not kind:
             continue
@@ -303,6 +312,10 @@ def build(proc, custody=None, raid=False, event=False):
                 rule["expert"] = True
             if extra:
                 rule["extra"] = extra
+        if full and kind == "material expert job":
+            rule["expert"] = True
+        if full and item in growth_s.JARS:
+            growth_s.legacy(item, kind, raw, paths, gear, rules, pending)
         if extended and kind == "avatar emblem":
             rule["emblem"] = True
         if raid and item == 10094738:
@@ -329,7 +342,7 @@ def build(proc, custody=None, raid=False, event=False):
                     pending.add(reward)
                 else:
                     raise ValueError(("unknown legacy jar reward", reward, n))
-        if extended and kind == "usable cera package" and "wardrobe95/" in paths[str(item)].lower():
+        if extended and kind == "usable cera package" and (full or "wardrobe95/" in paths[str(item)].lower()):
             data = numbers(field(raw, "package data"))
             if data and len(data) % 2 == 0 and min(data) > 0:
                 rule.update(box=True, package=True, jobs=job_mask(raw),
@@ -356,6 +369,8 @@ def build(proc, custody=None, raid=False, event=False):
             # A nominal model number alone is not a duration.
             days = {10089514: 30, 490000396: 30, 497000055: 30, 490004318: 30,
                     10153497: 7, 10097844: 15, 497000029: 120}.get(item, 0)
+            if full and item in (490700958, 490703730, 490703731):
+                days = 15 if item == 490700958 else 30
             if days:
                 rule["days"] = days
             if extended:
@@ -377,6 +392,8 @@ def build(proc, custody=None, raid=False, event=False):
             raid_children.update(children(rule))
         pending.update(children(rule))
 
+    if full:
+        growth_s.finish(rules, miang)
     # Deny the whole transaction if a nested reward cannot be resolved.
     def supported(item, seen):
         if item not in rules or item in seen:
@@ -395,6 +412,13 @@ def build(proc, custody=None, raid=False, event=False):
                    rule.get("box") and not supported(i, set())]
         if missing:
             raise ValueError(("incomplete Cloud offers", missing))
+    if full:
+        for item, rule in rules.items():
+            if rule.get("box") and not supported(item, set()):
+                raise ValueError(("incomplete reward graph", item))
+        for item, _, _ in offers.values():
+            if not rules[item].get("box"):
+                raise ValueError(("no wearable product", item))
     return rules
 
 
@@ -403,18 +427,21 @@ def main():
     for key in ("forge", "pvf", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--custody", type=Path)
+    parser.add_argument("--miang", type=Path)
     args = parser.parse_args()
     digest = hashlib.sha256(args.pvf.read_bytes()).hexdigest()
-    if (digest in (P_SHA, Q_SHA, R_SHA)) != bool(args.custody):
-        raise ValueError("P through R require matching custody rules")
-    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA, Q_SHA, R_SHA):
-        raise ValueError("expected a known growth client (I through R)")
+    if (digest == S_SHA) != bool(args.miang):
+        raise ValueError("S requires --miang")
+    if (digest in (P_SHA, Q_SHA, R_SHA, S_SHA)) != bool(args.custody):
+        raise ValueError("P through S require matching custody rules")
+    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA, Q_SHA, R_SHA, S_SHA):
+        raise ValueError("expected a known growth client (I through S)")
     with subprocess.Popen([args.forge, "run", args.pvf, "--jsonl", "--quiet"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:
         try:
             rules = build(proc, json.loads(args.custody.read_bytes()) if args.custody else None,
-                          digest in (Q_SHA, R_SHA), digest == R_SHA)
+                          digest in (Q_SHA, R_SHA, S_SHA), digest in (R_SHA, S_SHA), args.miang)
         finally:
             proc.stdin.close()
         if proc.wait():

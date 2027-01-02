@@ -342,12 +342,15 @@ fn fixed_token<'a>(
 // C705/706 distinguishes list 2 from the main bag by the leading byte.
 // Reuse the same canonical cargo keys as sort, swap and equipment metadata.
 fn protection_request(opcode: u16, body: &[u8]) -> Option<(u8, Request)> {
-    if matches!(opcode, 705 | 706) && body.first() == Some(&2) && crate::campaign86::k_profile() {
+    if matches!(opcode, 705 | 706)
+        && (body.first() == Some(&2) && crate::campaign86::k_profile()
+            || body.first() == Some(&1) && crate::campaign86::s_profile())
+    {
         if !matches!(body.len(), 3 | 8) || body[3..].iter().any(|&b| b != 0) {
             return None;
         }
         return Some((
-            2,
+            body[0],
             Request {
                 opcode,
                 slot: u16::from_le_bytes([body[1], body[2]]),
@@ -441,7 +444,9 @@ pub fn execute(store: &NativeMysqlStore, scope: Scope<'_>) -> Result<Execution, 
     } else {
         row.clone()
     };
-    let planned = if list == 2 {
+    let planned = if list == 1 {
+        crate::avatar_sort::pin(&logical, request)
+    } else if list == 2 {
         personal_pin(&logical, request, scope.now)
     } else {
         plan(&logical, request, scope.now, known_category)

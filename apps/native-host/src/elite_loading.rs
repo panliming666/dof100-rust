@@ -301,7 +301,8 @@ fn equipment_rows(
             let end = started.wrapping_add(crate::avatar_inventory::duration(period));
             let mut record =
                 avatar_inventory::actor_row(actor_slot(slot), item, 3, 0, ability, now)?;
-            record[12..16].copy_from_slice(&crate::clone_visual::detailed_link(
+            let link = crate::clone_visual::actor_link_offset();
+            record[link..link + 4].copy_from_slice(&crate::clone_visual::detailed_link(
                 row,
                 u8::try_from(slot).map_err(|_| invalid())?,
                 item,

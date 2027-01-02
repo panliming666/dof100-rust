@@ -21,7 +21,7 @@ use crate::{
     quest_progress::{NativeQuestProgressCatalog, NativeQuestProgressView},
     quests::{NativeQuestCatalog, QuestEnvironment},
     skills::{NativeTpCatalog, skill19_body},
-    skins::skin_packets,
+    skins::skin_packets_for,
     store::{CharacterRecord, NativeAccountSnapshot, StoreError},
     worn_inventory::ordinary_worn13_and_weapon14,
 };
@@ -984,10 +984,12 @@ fn guild_packets(
     out.push(packet(1617, TownLiteral::N1617.body()));
     out.push(packet(86, town86_body(row.id)));
     out.push(packet(251, TownLiteral::N251.body()));
-    for skin in skin_packets(
+    for skin in skin_packets_for(
         row,
         catalog,
         crate::skins::read_emotes(&snapshot.globals, &row.account_id).as_ref(),
+        0..=4,
+        now,
     )? {
         out.push(packet(skin.opcode, skin.body));
     }

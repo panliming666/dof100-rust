@@ -108,6 +108,23 @@ pub(crate) fn body(state: &Value) -> Result<Vec<u8>, StoreError> {
     }
     Ok(out)
 }
+// Mail replays dedicated inventories. Retain the old empty-only contract
+// outside S and validate the pre-existing S rows before granting anything.
+pub(crate) fn mail_projection(state: &Value) -> Option<Vec<u8>> {
+    project_for_mail(state, crate::campaign86::s_profile())
+}
+fn project_for_mail(state: &Value, allow_compass: bool) -> Option<Vec<u8>> {
+    if !state["jade_inventory"].is_null()
+        && !state["jade_inventory"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    {
+        return None;
+    }
+    let packet = body(state).ok()?;
+    (allow_compass || packet.len() == 3).then_some(packet)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +136,22 @@ mod tests {
         raw[2..6].copy_from_slice(&item.to_le_bytes());
         raw[140] = 41;
         json!({"Slot":slot,"ItemId":item,"Raw":STANDARD.encode(raw)})
+    }
+    #[test]
+    fn mail_preserves_s_compasses_and_rejects_duplicate_slots() {
+        let item = format_row(96, 490015175);
+        let mut state = json!({"miang_compasses":[item.clone()]});
+        let prior = state.clone();
+        assert_eq!(project_for_mail(&state, true), Some(body(&state).unwrap()));
+        assert_eq!(state, prior);
+        assert_eq!(project_for_mail(&state, false), None);
+        state["miang_compasses"].as_array_mut().unwrap().push(item);
+        assert_eq!(project_for_mail(&state, true), None);
+        assert_eq!(
+            project_for_mail(&json!({"jade_inventory":[{}]}), true),
+            None
+        );
+        assert_eq!(project_for_mail(&json!({}), false), Some(vec![48, 0, 0]));
     }
     #[test]
     fn pinned_catalog_unique_and_strict() {

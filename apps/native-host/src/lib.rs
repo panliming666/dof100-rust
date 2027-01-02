@@ -44,6 +44,7 @@ pub mod avatar_inventory;
 mod avatar_moves;
 pub(crate) mod avatar_option_change;
 pub mod avatar_showcase;
+mod avatar_sort;
 pub mod bag_cash_expansion;
 pub mod bag_delete;
 pub mod bag_protection;
@@ -208,6 +209,7 @@ pub mod title_bead;
 pub use pet_artifact_moves::{
     ExistingOrdinaryPetArtifactFame, observe_existing_ordinary_artifact_fame,
 };
+mod growth_points;
 mod panda_match;
 pub mod pet_bead;
 mod pet_feed;

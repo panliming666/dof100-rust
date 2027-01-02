@@ -65,8 +65,11 @@ fn prepare(
                 .ok_or(BAD)?;
             let jar = stock.rules.get(&item).ok_or(BAD)?;
             let gold = stock.state["gold"].as_i64().ok_or(BAD)?;
-            if (jar.fee <= 0
-                && !(crate::campaign86::q_profile() && item == 10094738 && jar.fee == 0))
+            let free = jar.fee == 0
+                && ((crate::campaign86::q_profile() && item == 10094738)
+                    || (crate::campaign86::s_profile()
+                        && matches!(item, 490703723 | 490700959 | 497000054)));
+            if (jar.fee <= 0 && !free)
                 || gold < jar.fee
                 || jar.lottery.is_empty()
                 || u32::from(row.level) < jar.level
@@ -337,6 +340,29 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "private S index"]
+    fn starter86_s_legacy_jars() {
+        if !crate::campaign86::s_profile() {
+            return;
+        }
+        let c = catalog().unwrap();
+        let row = who();
+        for (item, n) in [(490703723, 8), (490700959, 24), (497000054, 849)] {
+            let jar = &c[&item];
+            assert_eq!(jar.lottery.len(), n);
+            let mut offset = 0;
+            for &[reward, weight, count] in &jar.lottery {
+                let mut s = stock(&row, vec![(81, i64::from(item), 1)]);
+                let result =
+                    prepare(&mut s, &row, 27, &[0, 0, 81, 0], 100000, &mut Pick(offset)).unwrap();
+                assert!(matches!(result,Outcome::Jar(81,_,id,num) if id==reward && num==count));
+                assert_eq!(s.state["gold"], 15000000);
+                assert!(durability(i64::from(reward)).is_some(), "{item} {reward}");
+                offset += i64::from(weight);
+            }
+        }
+    }
+    #[test]
     #[ignore = "private P index"]
     fn starter86_teleport_elvengard_streets_keep_last_resume_point() {
         let row = who();
@@ -484,7 +510,12 @@ mod tests {
                 assert_eq!(s.state["cera"], price);
             }
         }
-        assert_eq!(blocked, vec![1501320, 1501321, 1501322, 1501323, 1502204]);
+        if crate::campaign86::s_profile() {
+            assert_eq!(c[&0].offers.len(), 4286);
+            assert!(blocked.is_empty(), "{blocked:?}");
+        } else {
+            assert_eq!(blocked, vec![1501320, 1501321, 1501322, 1501323, 1502204]);
+        }
     }
     #[test]
     #[ignore = "private P index"]

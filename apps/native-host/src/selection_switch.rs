@@ -487,6 +487,7 @@ pub fn plan_stage_with_perks(
         SelectionStage::Medals => {
             let next = migrate_medals(row, now)?;
             let next = crate::selection_emblems::migrate(&next, now)?;
+            let next = crate::growth_points::migrate(next)?;
             let attempted = next != *row;
             (next, attempted, false)
         }

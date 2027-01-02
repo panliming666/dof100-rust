@@ -1115,6 +1115,16 @@ fn complete_entry_quest_sync(
     Ok(())
 }
 
+fn send_points_wallet(writer: &mut SharedWriter, row: Option<&CharacterRecord>) -> io::Result<()> {
+    if crate::campaign86::s_profile() {
+        let points = match row {
+            Some(r) => crate::growth_points::balance(&r.state().map_err(db)?).map_err(db)?,
+            None => 0,
+        };
+        writer.set_growth_points(points);
+    }
+    send(writer, 0, 53, &close_shop_cera(row))
+}
 fn close_shop_cera(row: Option<&CharacterRecord>) -> [u8; 13] {
     let amount = row
         .and_then(|row| row.state().ok())
@@ -1361,7 +1371,11 @@ fn publish_town_login_switch(
         return Err(error);
     }
     replay.map_err(db)?;
-    for pin in crate::bag_protection::cargo_pins(row, now).map_err(db)? {
+    for pin in crate::bag_protection::cargo_pins(row, now)
+        .map_err(db)?
+        .into_iter()
+        .chain(crate::avatar_sort::pins(row).map_err(db)?)
+    {
         writer.write_c1_packet(
             MessageKey {
                 class: pin.class,
@@ -3611,6 +3625,13 @@ fn try_staged_selection(
             })
             .transpose()
             .map_err(db)?;
+        if crate::campaign86::s_profile()
+            && let Some(r) = session.selected.as_ref()
+        {
+            writer.set_growth_points(
+                crate::growth_points::balance(&r.state().map_err(db)?).map_err(db)?,
+            );
+        }
         // Only an actual completed C4 can retire a previous role marker.
         // Source initial active entry may persist Jar03.Day before C1715,
         // even when the operator closes before the first ready heartbeat.
@@ -9012,6 +9033,7 @@ fn connection(
                         session.jar_free_wood.retire();
                         session.returned9503 = None;
                         session.selected = None;
+                        writer.set_growth_points(0);
                         session.rename_replay = None;
                         session.room_runtime.phase = "CharacterList".to_owned();
                         services
@@ -9076,6 +9098,21 @@ fn connection(
                                 .as_ref()
                                 .and_then(|row| session.roster_authority.get(&row.id))
                                 .and_then(|view| view.fixed_revision),
+                        )
+                        .map_err(db)?
+                    } else if let Some(order) = crate::avatar_sort::request(&packet.body) {
+                        let current = current_town_owner(&session, services)?
+                            && session.room_runtime.phase == "Town";
+                        crate::avatar_sort::execute(
+                            &services.store,
+                            session.selected.as_ref().filter(|_| current),
+                            order,
+                            (now / 1000) as i64,
+                            session
+                                .selected
+                                .as_ref()
+                                .and_then(|row| session.roster_authority.get(&row.id))
+                                .and_then(|v| v.fixed_revision),
                         )
                         .map_err(db)?
                     } else if let Some(order) = crate::rune_moves::sort_request(&packet.body) {
@@ -11213,6 +11250,11 @@ fn connection(
                         .map_err(db)?;
                     session.recent_emotes.clear();
                     session.rename_replay = None;
+                    if crate::campaign86::s_profile() {
+                        let state = selected.state().map_err(db)?;
+                        writer
+                            .set_growth_points(crate::growth_points::balance(&state).map_err(db)?);
+                    }
                     session.selected = Some(selected);
                     session.purify_ready_at.clear();
                     session.ordinary_recovery_ready.clear();
@@ -13771,28 +13813,45 @@ fn connection(
                         if outcome.prepared.is_some() {
                             send(&mut writer, 0, 14, &outcome.inventory_packet().map_err(db)?)?;
                         }
-                        for view in crate::skins::emote_packets(
+                        let voucher = crate::skins::vouchers::find(outcome.item);
+                        let kind = voucher.map_or(3, |r| r.1);
+                        for view in crate::skins::skin_packets_for(
                             &outcome.row,
                             crate::arad_catalog::AradCatalog::pinned().map_err(db)?,
                             outcome.emotes.as_ref(),
+                            kind..=kind,
+                            (now / 1000) as i64,
                         )
                         .map_err(db)?
                         {
                             send(&mut writer, 0, view.opcode, &view.body)?;
                         }
                         if outcome.prepared.is_some() {
-                            let face = crate::instant_emotes::face(outcome.item)
-                                .ok_or_else(|| db(StoreError::InvalidRecord))?;
-                            if !session.recent_emotes.contains(&face) {
-                                session.recent_emotes.push(face);
+                            let ids = voucher.map(|v| v.4.clone()).unwrap_or_else(|| {
+                                crate::instant_emotes::face(outcome.item)
+                                    .into_iter()
+                                    .collect()
+                            });
+                            let mut recent = vec![ids.len() as u8];
+                            for face in ids {
+                                recent.push(kind);
+                                recent.extend(face.to_le_bytes());
+                                if kind != 3 {
+                                    continue;
+                                }
+                                if !session.recent_emotes.contains(&face) {
+                                    session.recent_emotes.push(face);
+                                }
+                                if session.recent_emotes.len() > 255 {
+                                    session.recent_emotes.remove(0);
+                                }
                             }
-                            if session.recent_emotes.len() > 255 {
-                                session.recent_emotes.remove(0);
-                            }
-                            let mut recent = vec![session.recent_emotes.len() as u8];
-                            for id in &session.recent_emotes {
-                                recent.push(3);
-                                recent.extend(id.to_le_bytes());
+                            if kind == 3 {
+                                recent = vec![session.recent_emotes.len() as u8];
+                                for id in &session.recent_emotes {
+                                    recent.push(3);
+                                    recent.extend(id.to_le_bytes());
+                                }
                             }
                             send(&mut writer, 0, 1547, &recent)?;
                         }
@@ -13981,6 +14040,7 @@ fn connection(
                             row,
                             &session.room_runtime.phase,
                             &packet.body,
+                            (now / 1000) as i64,
                         )
                         .map_err(db)?
                     {
@@ -14479,12 +14539,7 @@ fn connection(
                 }
                 63 => {
                     send(&mut writer, 1, 63, &[1])?;
-                    send(
-                        &mut writer,
-                        0,
-                        53,
-                        &close_shop_cera(session.selected.as_ref()),
-                    )?;
+                    send_points_wallet(&mut writer, session.selected.as_ref())?;
                     complete_entry_quest_sync(&mut writer, &mut session, services, now)?;
                 }
                 1715 if packet.body.len() >= 16 => {
@@ -14796,6 +14851,7 @@ fn connection(
                     panda_delivery::clear_selection(&mut session);
                     session.returned9503 = None;
                     session.selected = None;
+                    writer.set_growth_points(0);
                     session.selected_resume_view = None;
                     session
                         .room_runtime

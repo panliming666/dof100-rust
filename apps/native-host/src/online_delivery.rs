@@ -24,6 +24,7 @@ pub(crate) struct SharedWriter {
     inner: Arc<Mutex<NativeServerWriter<TcpStream>>>,
     socket: Arc<TcpStream>,
     retired: Arc<AtomicBool>,
+    points: Arc<std::sync::atomic::AtomicU32>,
 }
 impl SharedWriter {
     pub(crate) fn new(stream: TcpStream) -> io::Result<Self> {
@@ -32,6 +33,7 @@ impl SharedWriter {
             inner: Arc::new(Mutex::new(NativeServerWriter::new(stream))),
             socket,
             retired: Arc::new(AtomicBool::new(false)),
+            points: Default::default(),
         })
     }
     pub(crate) fn retired(&self) -> bool {
@@ -88,7 +90,25 @@ impl SharedWriter {
         }
         self.write_one(key, body, compressed)
     }
+    pub(crate) fn set_growth_points(&self, points: u32) {
+        self.points.store(points, Ordering::Release);
+    }
     fn write_one(&self, key: MessageKey, body: &[u8], compressed: bool) -> io::Result<()> {
+        // All purchase paths emit N53, including the older paid-Cera handlers.
+        // Do not let any of those clear a balance just published by C63.
+        let mut wallet = [0u8; 13];
+        let body = if key.class == 0
+            && key.opcode == 53
+            && body.len() == 13
+            && body[0] == 1
+            && crate::campaign86::s_profile()
+        {
+            wallet.copy_from_slice(body);
+            wallet[5..9].copy_from_slice(&self.points.load(Ordering::Acquire).to_le_bytes());
+            &wallet[..]
+        } else {
+            body
+        };
         if self.retired() {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
