@@ -14,6 +14,27 @@ mod resume;
 mod shop;
 pub(super) use resume::{Resumes, suspend};
 
+// A global raid tab, a bare town location or a team in combat cannot
+// authorize a lobby NPC purchase. The active trial owns the location.
+pub(super) fn exchange_lobby(s: &Session, shop: u32) -> bool {
+    let (Some(t), Some(row)) = (&s.anton86, &s.selected) else {
+        return false;
+    };
+    let room = &s.room_runtime;
+    let area = (room.town, room.area);
+    row.id == t.owner
+        && !t.paid
+        && t.map.is_none()
+        && t.raid.state() == AntonState::Recruiting
+        && matches!(
+            (shop, t.raid.is_luke(), area, t.team.is_some()),
+            (10257, false, (19, 1), false)
+                | (10257, false, (19, 2), true)
+                | (10258, true, (32, 3), false)
+                | (10258, true, (32, 4), true)
+        )
+}
+
 fn physical(s: &Session) -> Result<CharacterRecord, StoreError> {
     let row = s.selected.as_ref().ok_or(StoreError::InvalidRecord)?;
     let snapshot = s.owner_snapshot.as_ref().ok_or(StoreError::InvalidRecord)?;

@@ -29,10 +29,13 @@ type Bag = Vec<(i32, i64, i64)>;
 #[serde(default, deny_unknown_fields)]
 struct Rule {
     shop: u32,
+    raid: u32,
+    extra: [u32; 2],
     price: i64,
     cost: [u32; 2],
     level: u32,
     material: bool,
+    expert: bool,
     #[serde(rename = "box")]
     is_box: bool,
     limit: i64,
@@ -66,7 +69,9 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = std::env::var_os("DNF100_STORY86_DIR")?;
-        let hash = if crate::campaign86::p_profile() {
+        let hash = if crate::campaign86::q_profile() {
+            "ee9b32ee71c8db36424c53eb8e418f812709304b5e728ddd0d4a2decbaf5534b"
+        } else if crate::campaign86::p_profile() {
             "db8159a57301691c109e0a3230fff0c0e1515a6c1f67338ee4b1c653f06a5798"
         } else if crate::campaign86::o_profile() {
             O_HASH
@@ -97,6 +102,8 @@ pub(crate) fn story86_category(item: u32) -> Option<(i32, i32)> {
     let rule = catalog().ok()?.get(&item)?;
     if rule.emblem {
         Some((289, 344))
+    } else if rule.expert {
+        Some((233, 288))
     } else if rule.gear {
         Some((9, 64))
     } else if rule.material {
@@ -223,6 +230,7 @@ fn purchase(body: &[u8], room: &crate::room_loading::RoomRuntime) -> Result<Acti
     let read = |i: usize| u32::from_le_bytes(body[i..i + 4].try_into().unwrap());
     let (item, count, shop, npc) = (read(0), read(4), read(8), read(12));
     let valid = match (room.town, room.area, shop, npc) {
+        (19, 1..=2, 10257, 328) | (32, 3..=4, 10258, 460) => crate::campaign86::q_profile(),
         (39, 0, 10255, 200114) | (39, 0, 10256, 200115) => !hope_goods(item),
         (54, 0..=1, HOPE_BEFORE, 611) | (54, 1, HOPE_AFTER, 100000175) => {
             crate::campaign86::j_profile() && hope_goods(item)
@@ -328,6 +336,8 @@ impl Stock<'_> {
         }
         let slot = (if rule.emblem {
             289..=344
+        } else if rule.expert {
+            233..=288
         } else if rule.hope_equipment || rule.gear {
             9..=64
         } else {
@@ -342,6 +352,8 @@ impl Stock<'_> {
 fn position(state: &Value, rule: &Rule, slot: i32) -> bool {
     if rule.emblem {
         (289..=344).contains(&slot)
+    } else if rule.expert {
+        (233..=264 + crate::tutorial_flags::expansion(state)).contains(&slot)
     } else if rule.hope_equipment || rule.gear {
         (9..=40 + crate::tutorial_flags::expansion(state)).contains(&slot)
     } else if rule.material {
@@ -405,8 +417,22 @@ fn plan(
     let receipt = match action {
         Action::Buy { shop, item, count } => {
             let rule = rules.get(&item).ok_or(BAD)?;
+            let raid = matches!(shop, 10257 | 10258);
+            if raid
+                && (!crate::campaign86::q_profile()
+                    || rule.raid != shop
+                    || physical.level != if shop == 10257 { 86 } else { 90 }
+                    || !crate::store::anton86::inspect(
+                        physical,
+                        u64::try_from(now).map_err(|_| BAD)?,
+                    )?
+                    .quest)
+            {
+                return Err(BAD);
+            }
             if shop == 0
-                || (shop != rule.shop
+                || (!raid
+                    && shop != rule.shop
                     && !(shop == HOPE_AFTER && rule.shop == HOPE_BEFORE && hope_goods(item)))
                 || (rule.is_box && !rule.opens())
                 || count == 0
@@ -428,6 +454,13 @@ fn plan(
                 s.debit(
                     rule.cost[0],
                     i64::from(rule.cost[1]) * i64::from(count),
+                    None,
+                )?;
+            }
+            if rule.extra[0] != 0 {
+                s.debit(
+                    rule.extra[0],
+                    i64::from(rule.extra[1]) * i64::from(count),
                     None,
                 )?;
             }
@@ -615,7 +648,12 @@ pub(super) fn apply(
         }
         let shop = u32::from_le_bytes(body[8..12].try_into().unwrap());
         let item = u32::from_le_bytes(body[..4].try_into().unwrap());
-        if !(matches!(shop, 10255 | 10256) || crate::campaign86::j_profile() && hope_goods(item)) {
+        if !(matches!(shop, 10255 | 10256)
+            // Stale P clients can still submit 257/258. Acknowledge these
+            // with the same denial as a wrong NPC, never a silent drop.
+            || crate::campaign86::q_profile() && matches!(shop, 257 | 258 | 10257 | 10258)
+            || crate::campaign86::j_profile() && hope_goods(item))
+        {
             return Ok(false);
         }
         purchase(body, &s.room_runtime)
@@ -652,10 +690,17 @@ pub(super) fn apply(
             opening(body, item)
         }
     };
+    let lobby_ok = match &action {
+        Ok(Action::Buy {
+            shop: shop @ (10257 | 10258),
+            ..
+        }) => super::anton86::exchange_lobby(s, *shop),
+        _ => s.anton86.is_none(),
+    };
     let result = if current_town_owner(s, svc)?
         && s.room_runtime.phase == "Town"
         && !s.anton_channel
-        && s.anton86.is_none()
+        && lobby_ok
         && s.ordinary_run.is_none()
     {
         action.and_then(|a| commit(s, svc, a, now))
@@ -884,6 +929,88 @@ mod tests {
 
     #[test]
     #[ignore = "private I exchange catalog"]
+    fn starter86_independent_raid_stores() {
+        if !crate::campaign86::q_profile() {
+            return;
+        }
+        let c = catalog().unwrap();
+        let mut total = [0, 0];
+        for (&id, r) in c.iter().filter(|(_, v)| v.raid != 0) {
+            let luke = r.raid == 10258;
+            let (town, area, npc, quest) = if luke {
+                (32, 3, 460, 4872)
+            } else {
+                (19, 1, 328, 12829)
+            };
+            let room = crate::room_loading::RoomRuntime {
+                town,
+                area,
+                ..Default::default()
+            };
+            let packet = |store, npc| {
+                [id, 1, store, npc]
+                    .into_iter()
+                    .flat_map(u32::to_le_bytes)
+                    .chain([0])
+                    .collect::<Vec<_>>()
+            };
+            assert!(purchase(&packet(if luke { 258 } else { 257 }, npc), &room).is_err());
+            assert!(purchase(&packet(r.raid, 0), &room).is_err());
+            assert!(purchase(&packet(r.raid, if luke { 458 } else { 330 }), &room).is_err());
+            let mut row = user(json!([]));
+            if luke {
+                row.level = 90;
+            }
+            let mut state = row.state().unwrap();
+            state["gold"] = json!(r.price);
+            state["inventory"] = json!(
+                [r.cost, r.extra]
+                    .into_iter()
+                    .filter(|a| a[0] != 0)
+                    .enumerate()
+                    .map(|(i, [item, n])| json!([
+                        if c[&item].expert { 233 } else { 121 + i },
+                        item,
+                        n
+                    ]))
+                    .collect::<Vec<_>>()
+            );
+            row.state_json = state.to_string();
+            assert!(run(&row, pool(), buy(r.raid, id, 1), 0).is_err());
+            state["completed_quests"] = json!([quest]);
+            if r.extra[0] != 0 {
+                let mut missing = state.clone();
+                missing["inventory"].as_array_mut().unwrap().pop();
+                row.state_json = missing.to_string();
+                assert!(run(&row, pool(), buy(r.raid, id, 1), 0).is_err());
+            }
+            row.state_json = state.to_string();
+            assert!(run(&row, pool(), buy(20515 - r.raid, id, 1), 0).is_err());
+            let outcome = run(
+                &row,
+                pool(),
+                purchase(&packet(r.raid, npc), &room).unwrap(),
+                0,
+            );
+            if matches!(id, 10159809 | 10159814) {
+                assert!(outcome.is_err());
+                continue;
+            }
+            let (saved, _, _) = outcome.unwrap_or_else(|e| panic!("item {id} {e:?}"));
+            let st = saved.state().unwrap();
+            assert_eq!(st["gold"], 0);
+            assert_eq!(st["inventory"].as_array().unwrap().len(), 1);
+            assert_eq!(st["inventory"][0][1], id);
+            if r.expert {
+                assert_eq!(st["inventory"][0][0], 233);
+            }
+            total[usize::from(luke)] += 1;
+        }
+        assert_eq!(total, [76, 26]);
+    }
+
+    #[test]
+    #[ignore = "private I exchange catalog"]
     fn soul_and_element_offers_spend_real_stock_then_open_btc() {
         let c = catalog().unwrap();
         assert_eq!(c.values().filter(|r| r.shop == 10255).count(), 68);
@@ -1028,6 +1155,12 @@ mod tests {
                     });
                     let mut who = user(json!([[65, item, 1]]));
                     who.job = jobs.trailing_zeros() as u8;
+                    if r.level > u32::from(who.level) {
+                        assert!(
+                            run(&who, pool(), choose(item, *group, *color, &ids, &[]), 0).is_err()
+                        );
+                        who.level = u8::try_from(r.level).unwrap();
+                    }
                     let (next, _, Receipt::Gift(gift)) =
                         run(&who, pool(), choose(item, *group, *color, &ids, &[]), 0)
                             .unwrap_or_else(|err| {

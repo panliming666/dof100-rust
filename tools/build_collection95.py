@@ -11,6 +11,7 @@ from build_story86 import decode, field, numbers
 J_SHA = "9ed0ec04e15acac395ccc868a1afffa7eeb4663849de44b3d586b33dcb39c2e1"
 M_SHA = "c7d70dc238f65c58adc81be84c8bc364d931ee59781aca9664d3a823f58341d3"
 N_SHA = "a6c71a25c1d14866966ccf39cb26fd4f5e987991d71d130c8ba9eafdc2666241"
+Q_SHA = "9df5544feb1087736bdb7032500db7bdcf2286fd3429c17ef7a6e86c9b0dc216"
 P_SHA = "7634e34f9ca9dfb4426b73463d3864458117ac566646e349d6015cf16938676d"
 O_SHA = "ec30d8b5777dea97227204acb372a3d8a5a826ef71071e542ecb9dd6f3ecaf4a"
 L_SHA = "433c7e0ba26ae009c8ed2cdb7f17453be9a2d0a442478021d6ddf1379ff0106e"
@@ -191,7 +192,7 @@ def random_outfit(raw):
     return groups, options
 
 
-def build(proc, custody=None):
+def build(proc, custody=None, raid=False):
     extended = custody is not None
     cases, offers = growth_inputs(proc) if extended else ({}, {})
     paths = dict(re.findall(r"(\d+)\s+`([^`]+)`",
@@ -218,6 +219,24 @@ def build(proc, custody=None):
         rules[0] = dict(offers=offers, custody=custody)
         pending.update(v[0] for v in offers.values())
         pending.update((2600014, 490718786))
+    raid_ids = {}
+    if raid:
+        for shop, npc, name, length in [(10257, 328, "anton", 78), (10258, 460, "luke", 28)]:
+            raw = decode(proc, f"itemshop/growth_{name}.shp")
+            if name == "luke":
+                # Keep Erika's original refund tab out of direct purchases.
+                raw, tabs = re.subn(r"(?s)\[tab\]\s*<5::tab_name_refund>.*?\[/tab\]", "", raw)
+                if tabs != 1:
+                    raise ValueError(shop)
+            ids = numbers(" ".join(re.findall(r"\[item list\]([\s\d]+)\[/item list\]", raw)))
+            if int(field(raw, "NPC")) != npc or len(ids) != length or set(ids) & raid_ids.keys():
+                raise ValueError(shop)
+            for item in ids:
+                # Entry tickets/stone use the existing single-ticket transaction.
+                if item not in (3341, 490014758):
+                    raid_ids[item] = shop
+                    pending.add(item)
+    raid_children = set()
     visited = set()
     while pending:
         item = pending.pop()
@@ -232,6 +251,14 @@ def build(proc, custody=None):
                     if case in cases:
                         old = special["avatar"][2]
                         special["avatar"][2] = sorted(set(old) | cases[case])
+                if not special and (item in raid_ids or item in raid_children):
+                    special = dict(gear=True, limit=1)
+                    if item in raid_ids:
+                        price = numbers(field(equipment(item), "need material"))
+                        if len(price) != 2 or min(price) <= 0:
+                            raise ValueError(item)
+                        special.update(raid=raid_ids[item], cost=price)
+                        pending.add(price[0])
                 if special:
                     rules[item] = special
             continue
@@ -244,13 +271,36 @@ def build(proc, custody=None):
         level = int(field(raw, "minimum level") or 1)
         price = int(field(raw, "price") or 0)
         material = numbers(field(raw, "need material")) or [0, 0]
+        extra = []
+        if item in raid_ids and len(material) == 4:
+            material, extra = material[:2], material[2:]
+            if min(material + extra) <= 0 or extra[0] == material[0]:
+                raise ValueError(item)
+            pending.add(extra[0])
         if len(material) != 2 or maximum < 1 or level < 1 or price < 0 or min(material) < 0:
             raise ValueError((item, maximum, level, price, material))
         rule = rules[item] = dict(shop=products.get(item, 0), price=price, cost=material, level=level,
                                   material=kind == "material", limit=maximum,
                                   box=kind in ("booster", "booster selection"))
+        if item in raid_ids:
+            rule["raid"] = raid_ids[item]
+            if kind == "material expert job":
+                rule["expert"] = True
+            if extra:
+                rule["extra"] = extra
         if extended and kind == "avatar emblem":
             rule["emblem"] = True
+        if raid and item == 10094738:
+            rows = numbers(re.search(r"(?s)\[int data\](.*?)\[/int data\]", raw)[1])
+            if (kind != "upgradable legacy" or field(raw, "lottery use cost")
+                    or not rows or len(rows) % 3 or min(rows) < 1):
+                raise ValueError(item)
+            rule["lottery"] = [rows[i:i+3] for i in range(0, len(rows), 3)]
+            for reward, _, count in rule["lottery"]:
+                if str(reward) not in gear or count != 1:
+                    raise ValueError(reward)
+                raid_children.add(reward)
+                pending.add(reward)
         if extended and item == 497000087:
             values = numbers(re.search(r"(?s)\[int data\](.*?)\[/int data\]", raw)[1])
             if kind != "upgradable legacy" or not values or len(values) % 3 or min(values) < 1:
@@ -301,6 +351,8 @@ def build(proc, custody=None):
             rule["pools"], rule["conditional"] = pools(raw, equipment, item)
             if item == 2683249 and "30天" in raw:
                 rule["days"] = 30
+        if item in raid_ids or item in raid_children:
+            raid_children.update(children(rule))
         pending.update(children(rule))
 
     # Deny the whole transaction if a nested reward cannot be resolved.
@@ -326,15 +378,15 @@ def main():
     parser.add_argument("--custody", type=Path)
     args = parser.parse_args()
     digest = hashlib.sha256(args.pvf.read_bytes()).hexdigest()
-    if (digest == P_SHA) != bool(args.custody):
-        raise ValueError("P requires matching custody rules")
-    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA):
-        raise ValueError("expected a known growth client (I through P)")
+    if (digest in (P_SHA, Q_SHA)) != bool(args.custody):
+        raise ValueError("P and Q require matching custody rules")
+    if digest not in (I_SHA, J_SHA, K_SHA, L_SHA, M_SHA, N_SHA, O_SHA, P_SHA, Q_SHA):
+        raise ValueError("expected a known growth client (I through Q)")
     with subprocess.Popen([args.forge, "run", args.pvf, "--jsonl", "--quiet"],
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as proc:
         try:
-            rules = build(proc, json.loads(args.custody.read_bytes()) if args.custody else None)
+            rules = build(proc, json.loads(args.custody.read_bytes()) if args.custody else None, digest == Q_SHA)
         finally:
             proc.stdin.close()
         if proc.wait():

@@ -303,7 +303,7 @@ pub(super) fn open_box(
                     added.push(append_avatar(&mut s.state, id, period, ability, now)?);
                 }
                 "avatar"
-            } else if product.hope_equipment {
+            } else if product.hope_equipment || product.gear {
                 if qty != 1 || option.is_some() {
                     return Err(BAD);
                 }
