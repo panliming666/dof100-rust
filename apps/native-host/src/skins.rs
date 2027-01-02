@@ -3,6 +3,8 @@ use crate::{
     arad_catalog::AradCatalog,
     store::{CharacterRecord, StoreError},
 };
+#[path = "skin_vouchers.rs"]
+pub(crate) mod vouchers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -27,6 +29,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(default, rename_all = "PascalCase")]
 pub struct InstantEmotes {
     pub account: Option<Vec<i32>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub vouchers: BTreeMap<i32, i64>,
     pub selected: Option<BTreeMap<i32, Option<Vec<i32>>>>,
 }
 /// Known source skin categories; category 4 also projects the equipped appearance.
@@ -190,7 +194,16 @@ pub(crate) fn selection_view(
     old: Option<&InstantEmotes>,
     kind: u8,
 ) -> Result<Vec<u8>, StoreError> {
-    Ok(skin_packets_for(row, catalog, old, kind..=kind)?
+    selection_at(row, catalog, old, kind, 0)
+}
+pub(crate) fn selection_at(
+    row: &CharacterRecord,
+    catalog: &AradCatalog,
+    old: Option<&InstantEmotes>,
+    kind: u8,
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
+    Ok(skin_packets_for(row, catalog, old, kind..=kind, now)?
         .remove(1)
         .body)
 }
@@ -241,23 +254,19 @@ pub fn skin_packets(
     catalog: &AradCatalog,
     old: Option<&InstantEmotes>,
 ) -> Result<Vec<SkinPacket>, StoreError> {
-    skin_packets_for(row, catalog, old, 0..=4)
+    skin_packets_for(row, catalog, old, 0..=4, 0)
 }
-pub(crate) fn emote_packets(
-    row: &CharacterRecord,
-    catalog: &AradCatalog,
-    old: Option<&InstantEmotes>,
-) -> Result<Vec<SkinPacket>, StoreError> {
-    skin_packets_for(row, catalog, old, 3..=3)
-}
-fn skin_packets_for(
+pub(crate) fn skin_packets_for(
     row: &CharacterRecord,
     catalog: &AradCatalog,
     old: Option<&InstantEmotes>,
     kinds: std::ops::RangeInclusive<u8>,
+    now: i64,
 ) -> Result<Vec<SkinPacket>, StoreError> {
     let state = row.state()?;
     let old = old.filter(|v| v.valid());
+    let rights = (now > 0 && crate::campaign86::s_profile())
+        .then(|| vouchers::Rights::read(&state, old, now));
     let trained = if kinds.contains(&4) {
         weapon_trained_for_display(row, &state)?
     } else {
@@ -285,11 +294,18 @@ fn skin_packets_for(
                 }
             }
         }
+        if let Some(rights) = &rights {
+            for &id in &list.ids {
+                if rights.view(id).0 && !account.contains(&id) {
+                    account.push(id);
+                }
+            }
+        }
         let public = list
             .ids
             .iter()
             .copied()
-            .filter(|id| !account.contains(id))
+            .filter(|id| !account.contains(id) && rights.as_ref().is_none_or(|r| r.permits(*id)))
             .collect::<Vec<_>>();
         let mut warehouse = vec![kind];
         warehouse.extend(
@@ -300,7 +316,7 @@ fn skin_packets_for(
         for id in public {
             warehouse.extend(id.to_le_bytes());
             if kind != 4 {
-                warehouse.extend(0i32.to_le_bytes());
+                warehouse.extend(rights.as_ref().map_or(0, |r| r.view(id).1).to_le_bytes());
             }
         }
         warehouse.extend(
@@ -310,7 +326,7 @@ fn skin_packets_for(
         );
         for id in account {
             warehouse.extend(id.to_le_bytes());
-            warehouse.extend(0i32.to_le_bytes());
+            warehouse.extend(rights.as_ref().map_or(0, |r| r.view(id).1).to_le_bytes());
         }
         result.push(SkinPacket {
             opcode: 1545,
@@ -367,6 +383,13 @@ fn skin_packets_for(
                 };
             }
         }
+        if let Some(rights) = &rights {
+            for id in &mut selected {
+                if !rights.permits(*id) {
+                    *id = 0;
+                }
+            }
+        }
         let mut selection = vec![kind];
         if kind == 1 {
             selected.retain(|id| *id != 0);
@@ -399,6 +422,47 @@ mod tests {
             other: Default::default(),
             state_json: json!({"skills":[[1,1,0]],"test_marker":1}).to_string(),
         }
+    }
+    #[test]
+    #[ignore = "private S profile"]
+    fn starter86_s_vouchers_restore_location_and_expire_selected() {
+        assert!(crate::campaign86::s_profile());
+        let now = 1_800_000_000;
+        let mut row = row();
+        let mut state = row.state().unwrap();
+        let mut old = InstantEmotes::default();
+        let cat = AradCatalog::pinned().unwrap();
+        let faces = vouchers::find(490009899).unwrap();
+        let font = vouchers::find(10160911).unwrap();
+        assert_eq!(
+            vouchers::grant(faces, &mut state, &mut old, now),
+            Some(true)
+        );
+        assert_eq!(vouchers::grant(font, &mut state, &mut old, now), Some(true));
+        state["skin_choices_cn"] = json!({"3":faces.4,"2":[3]});
+        row.state_json = state.to_string();
+        let reloaded =
+            read_emotes(&json!({"AdventureAccounts":{"a":{"Emotes":old}}}), "a").unwrap();
+        let frames = skin_packets_for(&row, cat, Some(&reloaded), 2..=3, now).unwrap();
+        assert_eq!(frames[1].body, [2, 3, 0, 0, 0]);
+        let body = &frames[0].body;
+        assert!(
+            body[3..]
+                .chunks_exact(8)
+                .any(|v| v[..4] == 3i32.to_le_bytes()
+                    && v[4..] == ((now + 90 * 86400) as u32).to_le_bytes())
+        );
+        let body = &frames[2].body;
+        let at = 3 + 8 * usize::from(u16::from_le_bytes([body[1], body[2]]));
+        assert_eq!(&body[at..at + 2], &4u16.to_le_bytes());
+        for (i, id) in faces.4.iter().enumerate() {
+            assert_eq!(body[at + 2 + i * 8..at + 6 + i * 8], id.to_le_bytes());
+            assert_eq!(frames[3].body[1 + i * 4..5 + i * 4], id.to_le_bytes());
+        }
+        let expired =
+            skin_packets_for(&row, cat, Some(&reloaded), 2..=3, now + 90 * 86400).unwrap();
+        assert_eq!(expired[1].body, [2, 0, 0, 0, 0]);
+        assert_eq!(expired[3].body, frames[3].body);
     }
     fn form(kind: i32, choices: &[i32]) -> [u8; 44] {
         let mut body = [0; 44];
@@ -468,6 +532,7 @@ mod tests {
         let row = row();
         let owned = InstantEmotes {
             account: Some(vec![410000054]),
+            vouchers: Default::default(),
             selected: Some(BTreeMap::from([(1, Some(vec![410000054, 0, 0, 0]))])),
         };
         let view = selection_view(&row, catalog, Some(&owned), 3).unwrap();
@@ -533,7 +598,7 @@ mod tests {
                 state_json: json!({"grow_type":grow,"skills":starter,"skin_choices_cn":{"4":[known_weapon]}}).to_string(),
                 ..template.clone()
             };
-            let reference = skin_packets_for(&explicit, catalog, None, 4..=4).unwrap();
+            let reference = skin_packets_for(&explicit, catalog, None, 4..=4, 0).unwrap();
             assert_eq!(
                 weapon_trained_for_display(&explicit, &explicit.state().unwrap()).unwrap(),
                 expected
@@ -552,7 +617,7 @@ mod tests {
                     weapon_trained_for_display(&existing, &state).unwrap(),
                     expected
                 );
-                let observed = skin_packets_for(&existing, catalog, None, 4..=4).unwrap();
+                let observed = skin_packets_for(&existing, catalog, None, 4..=4, 0).unwrap();
                 assert_eq!(observed.len(), reference.len());
                 for (got, want) in observed.iter().zip(&reference) {
                     assert_eq!(got.opcode, want.opcode);
@@ -573,7 +638,7 @@ mod tests {
         };
         for skills in [json!(null), json!({})] {
             let existing = make(skills);
-            assert!(skin_packets_for(&existing, catalog, None, 4..=4).is_err());
+            assert!(skin_packets_for(&existing, catalog, None, 4..=4, 0).is_err());
             assert!(validated_choice(&existing, catalog, &form(4, &[27000])).is_err());
         }
         for skills in [

@@ -65,10 +65,12 @@ pub fn profile(
     out.push(packet(1617, TownLiteral::N1617.body()));
     out.push(packet(86, town86_body(row.id)));
     out.push(packet(251, TownLiteral::N251.body()));
-    for skin in crate::skins::skin_packets(
+    for skin in crate::skins::skin_packets_for(
         row,
         AradCatalog::pinned()?,
         crate::skins::read_emotes(&snapshot.globals, &row.account_id).as_ref(),
+        0..=4,
+        now,
     )? {
         out.push(packet(skin.opcode, skin.body));
     }

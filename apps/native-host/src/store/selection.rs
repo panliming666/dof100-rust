@@ -479,7 +479,7 @@ impl NativeMysqlStore {
         if next.account_id != expected.account.id || source_cera(before)? != source_cera(next)? {
             return Err(StoreError::InvalidRecord);
         }
-        let skin = crate::instant_emotes::face(item).ok_or(StoreError::InvalidRecord)?;
+        let rule = crate::skins::vouchers::find(item);
         let mut globals = expected.globals.clone();
         let previous = globals
             .get("AdventureAccounts")
@@ -487,16 +487,30 @@ impl NativeMysqlStore {
         let mut data = crate::adventure_account::normalized_account(previous, now)?;
         let mut emotes = crate::skins::read_emotes(&expected.globals, &expected.account.id)
             .ok_or(StoreError::InvalidRecord)?;
-        let owned = emotes.account.get_or_insert_with(Vec::new);
-        if owned.len() == usize::from(u16::MAX) || owned.contains(&skin) {
-            return Err(StoreError::InvalidRecord);
+        if let Some(rule) = rule {
+            let mut state = before.state()?;
+            if crate::skins::vouchers::grant(rule, &mut state, &mut emotes, now) != Some(true)
+                || state["growth_skin_vouchers"] != next.state()?["growth_skin_vouchers"]
+            {
+                return Err(StoreError::InvalidRecord);
+            }
+            if rule.2 {
+                data["Emotes"]["Vouchers"] = serde_json::json!(emotes.vouchers);
+            }
+        } else {
+            let skin = crate::instant_emotes::face(item).ok_or(StoreError::InvalidRecord)?;
+            let owned = emotes.account.get_or_insert_with(Vec::new);
+            if owned.len() == usize::from(u16::MAX) || owned.contains(&skin) {
+                return Err(StoreError::InvalidRecord);
+            }
+            owned.push(skin);
+            let selected = data["Emotes"]
+                .get("Selected")
+                .cloned()
+                .unwrap_or(Value::Null);
+            data["Emotes"]["Account"] = serde_json::json!(owned);
+            data["Emotes"]["Selected"] = selected;
         }
-        owned.push(skin);
-        let selected = data["Emotes"]
-            .get("Selected")
-            .cloned()
-            .unwrap_or(Value::Null);
-        data["Emotes"] = serde_json::json!({"Account": owned, "Selected":selected});
         let data = crate::adventure_account::account_challenges(previous, &data, now)?;
         if globals.get("AdventureAccounts").is_none() {
             globals["AdventureAccounts"] = serde_json::json!({});

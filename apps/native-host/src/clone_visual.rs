@@ -192,7 +192,17 @@ pub fn exchange(
     crate::source_state_json::state(&root)
 }
 
-/// Serve100 LocalEquipmentPackets.ActorRowBody and AvatarSuffix carry
+/// LocalEquipmentPackets.NativeActorFields reserves two bytes after
+/// durability, before the linked template. The native Mode1 dye block
+/// starts at +34 and expiry is at +39. Mode0 remains a separate +12 row.
+pub(crate) fn actor_link_offset() -> usize {
+    if crate::campaign86::s_profile() {
+        14
+    } else {
+        12
+    }
+}
+/// Serve100 LocalEquipmentPackets.NativeActorRow and AvatarSuffix carry
 /// the linked template separately from the wearer's option and durability.
 pub(crate) fn detailed_link(
     row: &CharacterRecord,

@@ -491,9 +491,7 @@ impl VisibleEarnedAttachment {
             || ["equipment_lock", "sort_lock", "inventory_locks"].iter().any(|key| {
                 !old[*key].is_null() && !old[*key].as_object().is_some_and(|map| map.is_empty())
             })
-            || ["jade_inventory", "miang_compasses"]
-                .iter()
-                .any(|key| !old[*key].is_null() && !old[*key].as_array().is_some_and(Vec::is_empty))
+            || crate::compass_display::mail_projection(&old).is_none()
             || expected_attachment_slot(&old, now) != Some(observed.slot)
         {
             return Ok(None);

@@ -1555,16 +1555,9 @@ fn claim_mail_inner(
     };
     let prior = row.clone();
     let state = row.state()?;
-    // Do not publish an empty dedicated inventory over stored jade/compass rows.
-    if ["jade_inventory", "miang_compasses"]
-        .iter()
-        .any(|key| match state.get(*key) {
-            None | Some(Value::Null) => false,
-            Some(v) => v.as_array().is_none_or(|a| !a.is_empty()),
-        })
-    {
+    let Some(compass_packet) = crate::compass_display::mail_projection(&state) else {
         return Ok(None);
-    }
+    };
     if shared.is_none() {
         if live {
             crate::ordinary3_session::initialize_shared_auction_cache(store, &snapshot, shared)?;
@@ -1690,6 +1683,10 @@ fn claim_mail_inner(
                 continue;
             }
         };
+        if candidate.state()?["miang_compasses"] != state["miang_compasses"] {
+            deferred.push(issue("司南栏发生变化，请重新打开邮箱"));
+            continue;
+        }
         if indices.iter().any(|&i| raw_stone(m, i).is_some())
             && crate::medal_rune::talisman_inventory(&candidate).is_err()
         {
@@ -1885,9 +1882,8 @@ fn claim_mail_inner(
             13,
             crate::inventory::main_bag_body(&snapshot, &row, now)?,
         ));
-        for c in [47, 48] {
-            out.push(packet(0, 13, vec![c, 0, 0]));
-        }
+        out.push(packet(0, 13, vec![47, 0, 0]));
+        out.push(packet(0, 13, compass_packet));
         out.push(packet(0, 13, crate::medal_rune::medal_inventory(&row)?));
         if pet_food_received {
             let pets = crate::pet_inventory::read_pets(&row)?;

@@ -17,21 +17,22 @@ pub(crate) fn extra_avatar(item: i64) -> Option<&'static Avatar> {
         .as_ref()
 }
 pub(crate) fn timed_item(item: i64, days: i64) -> bool {
-    let source = match days {
-        15 => 10097844,
-        120 => 497000029,
+    let sources: &[u32] = match days {
+        15 => &[10097844, 490700958],
+        120 => &[497000029],
         _ => return false,
     };
     crate::campaign86::single_awakening()
-        && catalog()
-            .ok()
-            .and_then(|c| c.get(&source))
-            .is_some_and(|r| {
-                i64::from(r.days) == days
-                    && r.choices
-                        .iter()
-                        .any(|(_, _, g)| g.iter().any(|v| i64::from(v[0]) == item))
+        && catalog().is_ok_and(|c| {
+            sources.iter().any(|source| {
+                c.get(source).is_some_and(|r| {
+                    i64::from(r.days) == days
+                        && r.choices
+                            .iter()
+                            .any(|(_, _, g)| g.iter().any(|v| i64::from(v[0]) == item))
+                })
             })
+        })
 }
 
 // Original NewAvatar916 uses the plain row, not an update for an existing slot.
@@ -221,6 +222,75 @@ fn append_pet(state: &mut Value, id: u32) -> Result<(), StoreError> {
     Ok(())
 }
 
+// FreshRoot MiangCatalog chooses a weighted option in each distinct group.
+// Only validated copies are committed by the caller's inventory transaction.
+fn weighted(
+    weights: impl Iterator<Item = u32> + Clone,
+    random: &mut impl LootRandom,
+) -> Result<usize, StoreError> {
+    let total = weights.clone().map(i64::from).sum::<i64>();
+    if total <= 0 {
+        return Err(BAD);
+    }
+    let mut roll = random.draw(DrawKind::NextMax, 0, total)?;
+    if !(0..total).contains(&roll) {
+        return Err(BAD);
+    }
+    weights
+        .enumerate()
+        .find_map(|(i, weight)| {
+            roll -= i64::from(weight);
+            (roll < 0).then_some(i)
+        })
+        .ok_or(BAD)
+}
+
+fn append_compass(
+    state: &mut Value,
+    id: u32,
+    floor: u8,
+    (count, groups): &CompassFloor,
+    random: &mut impl LootRandom,
+) -> Result<(), StoreError> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let existing = crate::compass_display::body(state)?;
+    let mut used = [false; 100];
+    for row in existing[3..].chunks_exact(153) {
+        used[usize::from(u16::from_le_bytes([row[0], row[1]]))] = true;
+    }
+    let slot = used.iter().position(|&x| !x).ok_or(BAD)?;
+    let mut raw = [0u8; 153];
+    raw[2..6].copy_from_slice(&id.to_le_bytes());
+    raw[6] = 1;
+    let mut remaining: Vec<_> = groups.iter().collect();
+    if !(1..=8).contains(count) {
+        return Err(BAD);
+    }
+    for dst in &mut raw[128..128 + usize::from(*count)] {
+        let index = weighted(remaining.iter().map(|g| g.0), random)?;
+        let choices = &remaining.remove(index).1;
+        *dst = choices[weighted(choices.iter().map(|o| o.0), random)?].1;
+    }
+    let pair = match floor {
+        11 => [1, 39],
+        12 | 13 => [2, 39],
+        14 => [2, 40],
+        15 => [3, 40],
+        16 | 17 => [3, 41],
+        _ => return Err(BAD),
+    };
+    raw[136..138].copy_from_slice(&pair);
+    if state["miang_compasses"].is_null() {
+        state["miang_compasses"] = json!([]);
+    }
+    state["miang_compasses"]
+        .as_array_mut()
+        .ok_or(BAD)?
+        .push(json!({"Slot":slot,"ItemId":id,"Raw":STANDARD.encode(raw)}));
+    crate::compass_display::body(state)?;
+    Ok(())
+}
+
 pub(super) fn open_box(
     s: &mut Stock<'_>,
     row: &CharacterRecord,
@@ -288,7 +358,18 @@ pub(super) fn open_box(
         for (id, qty, model, option) in grants {
             let product = s.rules.get(&id).ok_or(BAD)?;
             let mut ability = 0;
-            let kind = if let Some(avatar) = &product.avatar {
+            let kind = if product.compass != 0 {
+                if qty != 1 || option.is_some() {
+                    return Err(BAD);
+                }
+                let plan = s
+                    .rules
+                    .get(&0)
+                    .and_then(|r| r.floors.get(&product.compass))
+                    .ok_or(BAD)?;
+                append_compass(&mut s.state, id, product.compass, plan, random)?;
+                "compass"
+            } else if let Some(avatar) = &product.avatar {
                 ability = avatar_option(row, id, avatar, option)?;
                 let period = match rule.days {
                     0 => 3,

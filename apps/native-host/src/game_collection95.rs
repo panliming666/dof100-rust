@@ -24,6 +24,8 @@ const BAD: StoreError = StoreError::InvalidRecord;
 const HASH: &str = "d70d09b4867e158cf35b78b30f10642ad6a5fbfc780ea37b09b2ceec9ffd77b8";
 const O_HASH: &str = "32c6fafee3deee47f68a0b1c0b6cad8e94e865cbeec4d85067f331fbf6d88b85";
 type Catalog = BTreeMap<u32, Rule>;
+type CompassGroup = (u32, Vec<(u32, u8)>);
+type CompassFloor = (u8, Vec<CompassGroup>);
 type Bag = Vec<(i32, i64, i64)>;
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
@@ -56,6 +58,8 @@ struct Rule {
     fee: i64,
     abilities: Vec<Vec<u8>>,
     lottery: Vec<[u32; 3]>,
+    compass: u8,
+    floors: BTreeMap<u8, CompassFloor>,
     offers: BTreeMap<u32, [u32; 3]>,
     custody: BTreeMap<String, BTreeSet<u32>>,
 }
@@ -70,7 +74,9 @@ fn catalog() -> Result<&'static Catalog, StoreError> {
     static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
     DATA.get_or_init(|| {
         let root = std::env::var_os("DNF100_STORY86_DIR")?;
-        let hash = if crate::campaign86::r_profile() {
+        let hash = if crate::campaign86::s_profile() {
+            "8a9a26f6569402ca12fab067cbeee74e4f90a8a91855633237c8843721396a9a"
+        } else if crate::campaign86::r_profile() {
             "c3f732f5f0357860666c4f3830bffe4d1fc7f7f87e4938ceaaaa13685633b4ae"
         } else if crate::campaign86::q_profile() {
             "ee9b32ee71c8db36424c53eb8e418f812709304b5e728ddd0d4a2decbaf5534b"
@@ -320,6 +326,9 @@ impl Stock<'_> {
         Ok(())
     }
     fn credit(&mut self, item: u32, count: i64) -> Result<(i32, i64), StoreError> {
+        if i64::from(item) == crate::growth_points::ITEM && crate::campaign86::s_profile() {
+            return crate::growth_points::credit(&mut self.state, count).map(|n| (2, n));
+        }
         if let Some(k) = Fixed::from_item(item) {
             return self.fixed(k, count);
         }
@@ -614,6 +623,10 @@ fn publish_gift(
     for packet in choices::new_avatars(&saved.character, &gift, now).map_err(db)? {
         send(w, 0, 916, &packet)?;
     }
+    if gift.rewards.iter().any(|r| r.kind == "compass") {
+        let state = saved.character.state().map_err(db)?;
+        send(w, 0, 13, &crate::compass_display::body(&state).map_err(db)?)?;
+    }
     if gift.rewards.iter().any(|r| r.kind == "creature") {
         let pets = crate::pet_inventory::read_pets(&saved.character).map_err(db)?;
         send(
@@ -642,6 +655,12 @@ fn publish_inventory(
         .map_err(db)?
         .state()
         .map_err(db)?;
+    if crate::campaign86::s_profile()
+        && crate::growth_points::balance(&before).map_err(db)?
+            != crate::growth_points::balance(&after).map_err(db)?
+    {
+        send_points_wallet(w, Some(&saved.character))?;
+    }
     let old = crate::period_inventory::effective_inventory(&before, now);
     let current = crate::period_inventory::effective_inventory(&after, now);
     for slot in old
@@ -822,6 +841,91 @@ mod tests {
         pick: i64,
     ) -> Result<(CharacterRecord, Value, Receipt), StoreError> {
         plan(catalog()?, row, pool, action, 1798300000, &mut Pick(pick))
+    }
+    #[test]
+    #[ignore = "private S index"]
+    fn starter86_s_compass_and_children() {
+        if !crate::campaign86::s_profile() {
+            return;
+        }
+        let c = catalog().unwrap();
+        for id in [490711039, 490711114, 490711115] {
+            let mut who = user(json!([[65, id, 2]]));
+            for n in 1..=2 {
+                let (saved, _, Receipt::Gift(g)) = run(&who, pool(), open(id), 0).unwrap() else {
+                    panic!()
+                };
+                let state = saved.state().unwrap();
+                let packet = crate::compass_display::body(&state).unwrap();
+                assert_eq!(packet.len(), 3 + 153 * n);
+                assert_eq!(g.rewards[0].kind, "compass");
+                let entry = &packet[3 + 153 * (n - 1)..];
+                assert_eq!(usize::from(entry[0]), n - 1);
+                assert_eq!(
+                    u32::from_le_bytes(entry[2..6].try_into().unwrap()),
+                    g.rewards[0].item as u32
+                );
+                assert_ne!(entry[128], 0);
+                assert!((39..=41).contains(&entry[137]));
+                who = saved;
+            }
+            assert!(run(&who, pool(), open(id), 0).is_err());
+            let mut state = who.state().unwrap();
+            state["inventory"] = json!([[65, id, 1]]);
+            let sample = state["miang_compasses"][0].clone();
+            state["miang_compasses"] = json!(
+                (0..100)
+                    .map(|n| {
+                        let mut e = sample.clone();
+                        e["Slot"] = json!(n);
+                        e
+                    })
+                    .collect::<Vec<_>>()
+            );
+            who.state_json = state.to_string();
+            assert!(run(&who, pool(), open(id), 0).is_err());
+        }
+        for id in [10159810, 10159815] {
+            let who = user(json!([[65, id, 1]]));
+            assert_eq!(c[&id].choices.len(), 41);
+            for (cat, sub, group) in &c[&id].choices {
+                run(&who, pool(), choose(id, *cat, *sub, &[group[0][0]], &[]), 0)
+                    .unwrap_or_else(|e| panic!("category {id} {cat} {sub} {e:?}"));
+            }
+            assert!(
+                run(
+                    &who,
+                    pool(),
+                    choose(id, 8, 4, &[c[&id].choices[0].2[0][0]], &[]),
+                    0
+                )
+                .is_err()
+            );
+        }
+        for id in [
+            2680814, 2680815, 2680816, 2680817, 2680818, 2749508, 2749643, 10005523, 490000091,
+            2683249, 10002842, 10002843,
+        ] {
+            for job in 0..16 {
+                if !c[&id].conditional.iter().any(|(j, _, _, _)| *j == job) {
+                    continue;
+                }
+                let mut who = user(json!([[65, id, 1]]));
+                who.job = job;
+                for level in [86, 90, 100] {
+                    who.level = level;
+                    run(&who, pool(), open(id), 0)
+                        .unwrap_or_else(|e| panic!("conditional {id} {job} {level} {e:?}"));
+                }
+            }
+        }
+        let who = user(json!([[65, 490700958, 1]]));
+        let (_, _, Receipt::Gift(g)) =
+            run(&who, pool(), choose(490700958, 0, 0, &[101600037], &[]), 0).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(g.new_avatar_slots.len(), 1);
     }
     #[test]
     #[ignore = "private J profile"]
@@ -1006,7 +1110,13 @@ mod tests {
                     .filter(|a| a[0] != 0)
                     .enumerate()
                     .map(|(i, [item, n])| json!([
-                        if c[&item].expert { 233 } else { 121 + i },
+                        if c[&item].expert {
+                            233
+                        } else if c[&item].material {
+                            121 + i
+                        } else {
+                            65 + i
+                        },
                         item,
                         n
                     ]))
@@ -1029,7 +1139,7 @@ mod tests {
                 purchase(&packet(r.raid, npc), &room).unwrap(),
                 0,
             );
-            if matches!(id, 10159809 | 10159814) {
+            if !crate::campaign86::s_profile() && matches!(id, 10159809 | 10159814) {
                 assert!(outcome.is_err());
                 continue;
             }
@@ -1043,7 +1153,14 @@ mod tests {
             }
             total[usize::from(luke)] += 1;
         }
-        assert_eq!(total, [76, 26]);
+        assert_eq!(
+            total,
+            if crate::campaign86::s_profile() {
+                [76, 32]
+            } else {
+                [76, 26]
+            }
+        );
     }
 
     #[test]
@@ -1191,10 +1308,18 @@ mod tests {
         assert!(run(&locked, pool(), buy(10256, 490986805, 1), 0).is_err());
         let (held, updated, _) = run(&row, pool(), buy(10256, 490986813, 1), 0).unwrap();
         let (paid, _, _) = run(&held, updated, open(490986813), 0).unwrap();
-        assert_eq!(
-            paid.state().unwrap()["inventory"],
-            json!([[121, 2681762, 1000]])
-        );
+        if crate::campaign86::s_profile() {
+            assert_eq!(paid.state().unwrap()["inventory"], json!([]));
+            assert_eq!(
+                crate::growth_points::balance(&paid.state().unwrap()).unwrap(),
+                1000
+            );
+        } else {
+            assert_eq!(
+                paid.state().unwrap()["inventory"],
+                json!([[121, 2681762, 1000]])
+            );
+        }
         let full = user(json!(
             (65..=96).map(|s| json!([s, 1111, 1])).collect::<Vec<_>>()
         ));

@@ -292,6 +292,27 @@ impl SkillSwitchCatalog {
         })
     }
 }
+pub(crate) fn sort_avatar_refs(
+    state: &mut Value,
+    row: &CharacterRecord,
+    slots: &std::collections::BTreeMap<i32, i32>,
+) -> Result<bool, StoreError> {
+    if state["skill_switch_cn"].is_null() {
+        return Ok(true);
+    }
+    let Some(mut loadout) = stored(row, state) else {
+        return Ok(false);
+    };
+    for p in &mut loadout.parts {
+        if p.list == 1
+            && let Some(&new) = slots.get(&i32::from(p.slot))
+        {
+            p.slot = u16::try_from(new).map_err(|_| invalid())?;
+        }
+    }
+    state["skill_switch_cn"] = serde_json::to_value(loadout).map_err(|_| invalid())?;
+    Ok(true)
+}
 /// Original SkillSwitchCN.Move: move instance references with their actual
 /// items before CommitCharacterState verifies/prunes missing references.
 pub(crate) fn relocate_avatar_refs(
