@@ -527,7 +527,17 @@ pub(crate) mod tests {
                 runtime: &RoomRuntime {
                     phase: "Town".to_owned(),
                     town,
-                    area: if town == 40 { 7 } else { 2 },
+                    area: if town == 40 {
+                        7
+                    } else if town == 20
+                        && crate::ordinary_catalog::awakening(u32::from_le_bytes(
+                            body[..4].try_into().unwrap(),
+                        ))
+                    {
+                        1
+                    } else {
+                        2
+                    },
                     ..Default::default()
                 },
                 actor: &actor,
@@ -618,28 +628,62 @@ pub(crate) mod tests {
     }
     #[test]
     fn starter86_anton_ordinary_hunts_pay_once_and_reach_each_boss() {
-        for dungeon in [9595, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606] {
+        for dungeon in [
+            9595, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606, 9596, 9607, 243, 244, 245,
+            246, 247,
+        ] {
             let mut body = request(dungeon);
             body[4] = 2;
             body[7] = 0;
-            if !crate::campaign86::k_profile() {
+            if !crate::campaign86::k_profile()
+                || (matches!(dungeon, 243..=247 | 9596 | 9607) && !crate::campaign86::t_profile())
+            {
                 assert!(!crate::ordinary_catalog::native_ordinary(dungeon));
                 continue;
             }
             let mut snap = fixture(json!([[121, 3341, 7]]));
             let mut state = snap.characters[0].state().unwrap();
-            state["completed_quests"] = json!([3757]);
+            state["completed_quests"] = json!([3757, 3778]);
+            state["accepted_quests"] = json!([2683, 10019]);
+            assert!(crate::ordinary3_combat::ordinary_quest_scope(
+                dungeon,
+                &[2683, 10019, 13050, 13053]
+            ));
+            assert!(!crate::ordinary3_combat::ordinary_quest_scope(
+                dungeon,
+                &[2683, 10019, 3146]
+            ));
+            assert!(crate::campaign86::allows_dungeon(dungeon).unwrap());
             snap.characters[0].state_json = state.to_string();
-            let short = enter(&snap, 20, &body);
-            assert!(!short.admitted);
-            assert_eq!(short.character, snap.characters[0]);
-            state["inventory"] = json!([[121, 3341, 5], [122, 3341, 4]]);
-            snap.characters[0].state_json = state.to_string();
+            let wrong_town = enter(&snap, 14, &body);
+            assert!(!wrong_town.admitted);
+            if !crate::ordinary_catalog::awakening(dungeon) {
+                let short = enter(&snap, 20, &body);
+                assert!(!short.admitted);
+                assert_eq!(short.character, snap.characters[0]);
+                state["inventory"] = json!([[121, 3341, 5], [122, 3341, 4]]);
+                snap.characters[0].state_json = state.to_string();
+            } else {
+                state["inventory"] = json!([]);
+                snap.characters[0].state_json = state.to_string();
+            }
+            let fatigue = if crate::ordinary_catalog::awakening(dungeon) {
+                92
+            } else {
+                96
+            };
             let entered = enter(&snap, 20, &body);
             assert!(entered.admitted, "{dungeon}");
             let paid = entered.character.state().unwrap();
-            assert_eq!(paid["fatigue"], 96);
-            assert_eq!(paid["inventory"], json!([[122, 3341, 1]]));
+            assert_eq!(paid["fatigue"], fatigue);
+            assert_eq!(
+                paid["inventory"],
+                if crate::ordinary_catalog::awakening(dungeon) {
+                    json!([])
+                } else {
+                    json!([[122, 3341, 1]])
+                }
+            );
             assert_eq!(entered.runtime.dungeon_difficulty, 2);
             snap.characters[0] = entered.character;
             let mut rt = loaded(&snap, &entered.runtime);
@@ -652,6 +696,12 @@ pub(crate) mod tests {
             )
             .unwrap();
             for (index, room) in layout.rooms.iter().enumerate() {
+                if matches!(dungeon, 244 | 9596) && index > 1 {
+                    let start = layout.rooms[0];
+                    let back = travel(&snap, &rt, [start.x, start.y]);
+                    rt = loaded(&snap, &back.runtime);
+                    assert_eq!(rt.map_id, start.map);
+                }
                 if index > 0 {
                     let moved = travel(&snap, &rt, [room.x, room.y]);
                     rt = loaded(&snap, &moved.runtime);
@@ -667,7 +717,7 @@ pub(crate) mod tests {
                 }
             }
             assert!(rt.settlement_started, "{dungeon}");
-            assert_eq!(snap.characters[0].state().unwrap()["fatigue"], 96);
+            assert_eq!(snap.characters[0].state().unwrap()["fatigue"], fatigue);
         }
     }
     #[test]
@@ -835,6 +885,10 @@ pub(crate) mod tests {
         assert!(entered.admitted);
         s.characters[0] = entered.character;
         let mut rt = loaded(&s, &entered.runtime);
+        // Full-map payout is phased per visit. For 101 this visit awards
+        // the first unit in room 42101, so the pickup/cargo test can stay
+        // in this room without forcing loot or changing production rates.
+        rt.dungeon_entered_at_ticks = TICKS + 25;
         let n29 = &entered
             .packets
             .iter()

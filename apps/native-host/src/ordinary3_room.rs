@@ -521,6 +521,8 @@ pub fn plan(
         || runtime.player_dead
         || target.is_none()
         || (crate::ordinary_catalog::anton_hunt(runtime.dungeon_id)
+            // Both Tremor variants branch from the start to two side rooms and the boss.
+            && !matches!(runtime.dungeon_id,244 | 9596)
             && target.is_some_and(|(index, _)| (index as i32).abs_diff(runtime.room) != 1))
         || !cleared
         || runtime.hell86.as_ref().is_some_and(|r| r.pending(runtime))

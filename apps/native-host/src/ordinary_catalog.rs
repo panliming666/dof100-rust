@@ -45,7 +45,125 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 31;
+pub const ADDITIONAL_COUNT: usize = 38;
+
+// The 95 fleet selectors use gate 28 (ordinary) and gate 41 (awakening).
+use dof100_domain::native_ordinary_hunt_route_metadata::{LayoutMetadata, RoomMetadata};
+pub(crate) fn awakening(dungeon: u32) -> bool {
+    matches!(dungeon, 243..=247)
+}
+const fn room(map: u32, x: u8, y: u8) -> RoomMetadata {
+    RoomMetadata {
+        map,
+        x,
+        y,
+        layer: false,
+    }
+}
+const EXTRA_HUNTS: [LayoutMetadata; 7] = [
+    LayoutMetadata {
+        dungeon: 243,
+        source_level: 85,
+        maze: 0,
+        first_map: 58436,
+        boss_map: 58439,
+        rooms: &[
+            room(58436, 0, 0),
+            room(58437, 1, 0),
+            room(58438, 2, 0),
+            room(58439, 3, 0),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 244,
+        source_level: 85,
+        maze: 0,
+        first_map: 58440,
+        boss_map: 58443,
+        rooms: &[
+            room(58440, 1, 1),
+            room(58441, 0, 1),
+            room(58442, 2, 1),
+            room(58443, 1, 0),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 245,
+        source_level: 85,
+        maze: 0,
+        first_map: 58444,
+        boss_map: 58448,
+        rooms: &[
+            room(58444, 0, 4),
+            room(58445, 0, 3),
+            room(58446, 0, 2),
+            room(58447, 0, 1),
+            room(58448, 0, 0),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 246,
+        source_level: 85,
+        maze: 0,
+        first_map: 58460,
+        boss_map: 58457,
+        rooms: &[
+            room(58460, 3, 2),
+            room(58456, 3, 1),
+            room(58452, 3, 0),
+            room(58451, 2, 0),
+            room(58455, 2, 1),
+            room(58458, 2, 2),
+            room(58459, 1, 2),
+            room(58454, 1, 1),
+            room(58450, 1, 0),
+            room(58449, 0, 0),
+            room(58453, 0, 1),
+            room(58457, 0, 2),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 247,
+        source_level: 85,
+        maze: 0,
+        first_map: 58461,
+        boss_map: 58467,
+        rooms: &[
+            room(58461, 0, 1),
+            room(58462, 1, 1),
+            room(58463, 1, 0),
+            room(58464, 2, 0),
+            room(58465, 3, 0),
+            room(58466, 3, 1),
+            room(58467, 4, 1),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 9596,
+        source_level: 85,
+        maze: 0,
+        first_map: 310357,
+        boss_map: 310360,
+        rooms: &[
+            room(310357, 1, 1),
+            room(310358, 0, 1),
+            room(310359, 2, 1),
+            room(310360, 1, 0),
+        ],
+    },
+    LayoutMetadata {
+        dungeon: 9607,
+        source_level: 85,
+        maze: 0,
+        first_map: 310422,
+        boss_map: 310423,
+        rooms: &[room(310422, 0, 0), room(310423, 1, 0)],
+    },
+];
+fn extra_hunt(dungeon: u32) -> Option<&'static LayoutMetadata> {
+    EXTRA_HUNTS.iter().find(|layout| layout.dungeon == dungeon)
+}
+
 pub(crate) const SKY_SOURCE_COMMIT: &str = "c1a8d2be81b08db83ca07f8595bc9188253f1f09";
 pub(crate) fn sky_castle(dungeon: u32) -> bool {
     matches!(dungeon, 10 | 12..=15 | 17)
@@ -53,6 +171,7 @@ pub(crate) fn sky_castle(dungeon: u32) -> bool {
 /// Gate 28 uses ordinary monster placements. It is independent of team raid state.
 pub(crate) fn anton_hunt(dungeon: u32) -> bool {
     matches!(dungeon, 9595 | 9597 | 9599..=9606)
+        || (crate::campaign86::t_profile() && extra_hunt(dungeon).is_some())
 }
 pub(crate) fn hunt_layout(
     dungeon: u32,
@@ -60,9 +179,45 @@ pub(crate) fn hunt_layout(
     if !anton_hunt(dungeon) || !crate::campaign86::k_profile() {
         return None;
     }
-    dof100_domain::native_ordinary_hunt_route_metadata::layout(dungeon, 0)
+    extra_hunt(dungeon)
+        .or_else(|| dof100_domain::native_ordinary_hunt_route_metadata::layout(dungeon, 0))
 }
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
+    AdditionalBase {
+        dungeon: 243,
+        monster_level: 105,
+        metadata: include_bytes!("../resources/native-entry/ordinary243-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 244,
+        monster_level: 105,
+        metadata: include_bytes!("../resources/native-entry/ordinary244-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 245,
+        monster_level: 105,
+        metadata: include_bytes!("../resources/native-entry/ordinary245-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 246,
+        monster_level: 105,
+        metadata: include_bytes!("../resources/native-entry/ordinary246-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 247,
+        monster_level: 105,
+        metadata: include_bytes!("../resources/native-entry/ordinary247-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9596,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9596-source-catalog.json"),
+    },
+    AdditionalBase {
+        dungeon: 9607,
+        monster_level: 115,
+        metadata: include_bytes!("../resources/native-entry/ordinary9607-source-catalog.json"),
+    },
     AdditionalBase {
         dungeon: 9595,
         monster_level: 115,
@@ -220,6 +375,9 @@ const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     },
 ];
 pub fn additional(dungeon: u32) -> Option<(usize, &'static AdditionalBase)> {
+    if extra_hunt(dungeon).is_some() && !crate::campaign86::t_profile() {
+        return None;
+    }
     if (sky_castle(dungeon) || anton_hunt(dungeon)) && !crate::campaign86::k_profile() {
         return None;
     }
@@ -296,6 +454,7 @@ pub(crate) fn district(dungeon: u32) -> Option<OrdinaryDistrict> {
 /// admitted to the native ordinary gate selector synchronization.
 pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
     matches!((town, area), (38, 2) | (14, 2) | (22, 2))
+        || ((town, area) == (20, 1) && crate::campaign86::t_profile())
         || ((town, area) == (54, 4) && crate::campaign86::j_profile())
         || (matches!((town, area), (40, 7) | (20, 2)) && crate::campaign86::k_profile())
 }

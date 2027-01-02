@@ -1050,7 +1050,11 @@ pub fn roll_loot(
     // These ordinary Anton placements have no C# independent rows and
     // do not use the story drop table. Do not substitute a raid reward.
     if crate::ordinary_catalog::hunt_layout(context.dungeon).is_some() {
-        if context.difficulty != 2 || context.level != 115 || !source_placement(context)? {
+        if context.difficulty != 2
+            || crate::ordinary_catalog::monster_level(context.dungeon).map(i32::from)
+                != Some(context.level)
+            || !source_placement(context)?
+        {
             return Err(invalid());
         }
         return Ok(Vec::new());
@@ -1459,7 +1463,10 @@ pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// objectives. Story mazes and quest reward callbacks own separate plans.
 pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
     quests.is_empty()
-        || (crate::campaign86::k_profile() && quests.iter().all(|id| matches!(*id, 13050 | 13053)))
+        // CN100 auto-accepts dailies in Black Fog and Energy. Both remain
+        // active on return to town, including when visiting another district.
+        || (crate::campaign86::k_profile()
+            && quests.iter().all(|id| matches!(*id, 13050 | 13053 | 2683 | 10019)))
         || crate::ordinary_catalog::district(dungeon)
             .is_some_and(|district| quests.iter().all(|id| *id == district.auto_quest))
 }

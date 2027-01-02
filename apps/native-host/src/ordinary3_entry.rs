@@ -124,6 +124,12 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
             if let Some(layout) = crate::ordinary_catalog::hunt_layout(dungeon) {
                 let door = value.door.as_ref().ok_or_else(invalid)?;
                 let gate = value.gate.as_ref().ok_or_else(invalid)?;
+                let (cost, fatigue, area, gate_id) = if crate::ordinary_catalog::awakening(dungeon)
+                {
+                    (None, 8, 1, 41)
+                } else {
+                    (Some([3341, 8]), 4, 2, 28)
+                };
                 if value.dungeon != dungeon
                     || value.first_map != layout.first_map
                     || !value
@@ -137,12 +143,13 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                         .map(|r| r.map)
                         .eq(value.rooms.iter().copied())
                     || value.origin_town != Some(20)
-                    || value.origin_area != Some(2)
-                    || value.cost != Some([3341, 8])
-                    || gate["Id"] != 28
+                    || value.origin_area != Some(area)
+                    || value.cost != cost
+                    || gate["Id"] != gate_id
                     || gate["Finished"] != 3757
-                    || door["Gate"] != 28
-                    || door["StartCost"] != 4
+                    || door["Gate"] != gate_id
+                    || door["StartCost"] != fatigue
+                    || door["Fatigue"] != fatigue
                     || door["Level"] != 85
                     || door["Party"] != 0
                     || door["DifficultyMask"] != 31
@@ -809,7 +816,9 @@ pub fn plan(
     let limit = raw_limit.clamp(0, 65535);
     let current = number(state.get("fatigue"), limit).clamp(0, limit);
     let hunt = !story && crate::ordinary_catalog::anton_hunt(dungeon);
-    let remaining = if hunt {
+    let remaining = if hunt && crate::ordinary_catalog::awakening(dungeon) {
+        current.saturating_sub(8).max(0)
+    } else if hunt {
         let cost = entry(dungeon)?.cost.ok_or_else(invalid)?;
         let Some(next) = hunt_payment(&state, context.now, cost)? else {
             packets.push(packet(1, 16, vec![0, 20, 0]));
@@ -976,7 +985,7 @@ pub fn plan(
             0,
         ],
     ));
-    if hunt || runtime.hell86.is_some() {
+    if (hunt && !crate::ordinary_catalog::awakening(dungeon)) || runtime.hell86.is_some() {
         packets.extend(crate::wisdom_pillar::entry::inventory_changes(
             row,
             &character,
