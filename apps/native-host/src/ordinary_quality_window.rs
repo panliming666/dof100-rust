@@ -1,5 +1,5 @@
-//! Original ordinary C44 non-consuming quality box and extractor windows. The
-//! confirmation, grade draw, extraction, acquisition and all other tools remain closed.
+//! Original ordinary C44 non-consuming quality box and extractor windows.
+//! Campaign quality tools share the existing C81 scope; C44 never consumes a box.
 use crate::{
     store::{CharacterRecord, NativeMysqlStore, StoreError},
     town_entry::EntryPacket,
@@ -9,6 +9,8 @@ use serde_json::Value;
 
 const TOOL: u32 = 15;
 const EXTRACTOR: u32 = 2600463;
+// Exact normal and silver box families already admitted by campaign C81.
+const CAMPAIGN_QUALITY_TOOLS: [u32; 4] = [897, 490711025, 490025786, 490710318];
 
 #[derive(Clone, Copy)]
 pub(super) struct Request {
@@ -26,9 +28,23 @@ pub(super) struct Context {
 
 // Match only the source-proven compact ordinary tool. If a wrong item code
 // arrives for that same existing own slot, route it to the original deny.
-// Every unrelated C44, including all other tools, keeps the existing path.
+// Other box families are recognized only in the mode with their existing C81.
 pub(super) fn recognize(selected: Option<&CharacterRecord>, body: &[u8]) -> Option<Request> {
-    recognize_tool(selected, body, TOOL)
+    recognize_tool(selected, body, TOOL).or_else(|| {
+        let request = recognize_campaign_quality(selected, body)?;
+        crate::campaign86::configured()
+            .is_ok_and(|campaign| campaign.is_some())
+            .then_some(request)
+    })
+}
+
+fn recognize_campaign_quality(selected: Option<&CharacterRecord>, body: &[u8]) -> Option<Request> {
+    for tool in CAMPAIGN_QUALITY_TOOLS {
+        if let Some(request) = recognize_tool(selected, body, tool) {
+            return Some(request);
+        }
+    }
+    None
 }
 
 pub(super) fn recognize_extractor(
@@ -73,19 +89,41 @@ fn failure(body: &[u8]) -> Vec<EntryPacket> {
     vec![packet(1, 44, crate::pet_rename::item_use_rejection(body))]
 }
 
-// Verify only the actual permanent ordinary held item. In this first
-// scope base consumable slots 65..96 are admitted, not quickbar or unknown
-// expansion, and no malformed/extra attributes are interpreted as a tool.
+// Verify only the actual permanent ordinary held item. The legacy base
+// consumable scope stays unchanged; the campaign extension uses the same
+// canonical bag, slot and position limits as the existing C81 handler.
 fn replies(
     row: &CharacterRecord,
     request: Request,
     now: i64,
+    campaign: bool,
 ) -> Result<Option<Vec<EntryPacket>>, StoreError> {
     let tool = request.tool;
-    if request.code != tool || !(65..=96).contains(&request.slot) || row.level == 0 {
+    if request.code != tool || row.level == 0 {
         return Ok(None);
     }
     let state = row.state()?;
+    let base_slot = (65..=96).contains(&request.slot);
+    if tool == EXTRACTOR {
+        if !base_slot {
+            return Ok(None);
+        }
+    } else if tool != TOOL || !base_slot {
+        let slot = i32::from(request.slot);
+        let extra = crate::tutorial_flags::expansion(&state);
+        if !campaign
+            || !(tool == TOOL || CAMPAIGN_QUALITY_TOOLS.contains(&tool))
+            || state.get("inventory_expansion_stage").is_some_and(|v| {
+                !v.is_null() && !matches!(v.as_i64(), Some(0..=3))
+            })
+            || !((3..=8).contains(&slot) || (65..=96 + extra).contains(&slot))
+            || !crate::ordinary_starter_disassembly::canonical_inventory(&state, now, true)
+            || !crate::ordinary_starter_disassembly::canonical_position_metadata(&state)
+            || !crate::main_bag_moves::gear_positions_known(&state, &[slot])
+        {
+            return Ok(None);
+        }
+    }
     // Fixed ExpertJobs.CanExtract source rule, restricted to the actual
     // verified existing alchemy rank1. Never learn or change a profession.
     if tool == EXTRACTOR
@@ -235,7 +273,8 @@ pub(super) fn execute(
     }
     // The observed ordinary tool is on the actual physical row, not a
     // projected account pool row. No save API or timer is called.
-    match replies(physical, request, context.now) {
+    let campaign = crate::campaign86::configured().is_ok_and(|v| v.is_some());
+    match replies(physical, request, context.now, campaign) {
         Ok(Some(packets)) => Ok(packets),
         _ => deny(),
     }
@@ -274,7 +313,7 @@ mod tests {
         for instance in [42, 43, 49] {
             let request = body(65, instance, TOOL);
             let req = recognize(Some(&row), &request).unwrap();
-            let packets = replies(&row, req, NOW).unwrap().unwrap();
+            let packets = replies(&row, req, NOW, false).unwrap().unwrap();
             let mut expected = vec![1, 65, 0, 0];
             expected.extend(instance.to_le_bytes());
             expected.extend(TOOL.to_le_bytes());
@@ -308,7 +347,7 @@ mod tests {
         ] {
             let req = body(slot, instance, code);
             let parsed = recognize(Some(&row), &req).unwrap();
-            assert!(replies(&row, parsed, NOW).unwrap().is_none());
+            assert!(replies(&row, parsed, NOW, false).unwrap().is_none());
             let packets = failure(&req);
             let mut expected = vec![0, 20, 0, 0];
             expected.extend(instance.to_le_bytes());
@@ -317,7 +356,7 @@ mod tests {
             assert_eq!((packets[0].class, packets[0].opcode), (1, 44));
             assert_eq!(packets[0].body, expected);
         }
-        assert!(recognize(Some(&row), &body(69, 1, 897)).is_none());
+        assert!(recognize_campaign_quality(Some(&row), &body(69, 1, 898)).is_none());
         assert!(recognize(Some(&row), &[0; 15]).is_none());
         assert!(recognize(None, &body(65, 1, TOOL)).is_some());
         for mutation in ["duplicate", "raw", "expiry", "seal", "nul-seal", "count"] {
@@ -337,10 +376,81 @@ mod tests {
             }
             altered.state_json = state.to_string();
             let request = recognize(Some(&altered), &body(65, 42, TOOL)).unwrap();
-            assert!(replies(&altered, request, NOW).unwrap().is_none());
+            assert!(replies(&altered, request, NOW, false).unwrap().is_none());
         }
         assert_eq!(row, fixture());
     }
+    #[test]
+    fn campaign_quality_windows_match_existing_confirmation_scope() {
+        for tool in std::iter::once(TOOL).chain(CAMPAIGN_QUALITY_TOOLS) {
+            for (slot, expansion) in [(3, 0), (65, 0), (104, 1), (120, 3)] {
+                let mut row = fixture();
+                row.state_json =
+                    json!({"inventory":[[slot,tool,2]],"inventory_expansion_stage":expansion})
+                        .to_string();
+                let original = row.clone();
+                let raw = body(slot, 42, tool);
+                let request = if tool == TOOL {
+                    recognize_tool(Some(&row), &raw, TOOL)
+                } else {
+                    recognize_campaign_quality(Some(&row), &raw)
+                }
+                .unwrap();
+                let packets = replies(&row, request, NOW, true).unwrap().unwrap();
+                let mut expected = vec![1];
+                expected.extend(slot.to_le_bytes());
+                expected.push(0);
+                expected.extend(42_u32.to_le_bytes());
+                expected.extend(tool.to_le_bytes());
+                assert_eq!(packets[0].body, expected);
+                assert_eq!((packets[0].class, packets[0].opcode), (1, 44));
+                assert_eq!((packets[1].class, packets[1].opcode), (0, 14));
+                assert_eq!(packets[1].body.len(), 156);
+                assert_eq!(&packets[1].body[3..5], &slot.to_le_bytes());
+                assert_eq!(&packets[1].body[5..9], &tool.to_le_bytes());
+                assert_eq!(&packets[1].body[9..13], &2_u32.to_le_bytes());
+                assert!(packets[1].body[13..].iter().all(|&v| v == 0));
+                if tool != TOOL || slot != 65 {
+                    assert!(replies(&row, request, NOW, false).unwrap().is_none());
+                }
+                assert_eq!(row, original);
+            }
+        }
+    }
+
+    #[test]
+    fn campaign_quality_windows_reject_noncanonical_or_unheld_tools() {
+        let tool = CAMPAIGN_QUALITY_TOOLS[0];
+        let mut row = fixture();
+        for (slot, expansion) in [(2, 0), (9, 0), (97, 0), (105, 1), (97, -1), (97, 4)] {
+            row.state_json =
+                json!({"inventory":[[slot,tool,2]],"inventory_expansion_stage":expansion})
+                    .to_string();
+            let request = recognize_campaign_quality(Some(&row), &body(slot, 42, tool)).unwrap();
+            assert!(replies(&row, request, NOW, true).unwrap().is_none());
+        }
+        for state in [
+            json!({"inventory":[[3,tool,2]],"inventory_locks":{"3":true}}),
+            json!({"inventory":[[3,tool,2]],"sort_lock":{"03":true}}),
+            json!({"inventory":[[3,tool,2]],"adventure_item_expiry":{"3":[tool,NOW+1]}}),
+            json!({"inventory":[[3,tool,2]],"equipment_craft":{"3":{"Item":tool}}}),
+            json!({"inventory":[[3,tool,2],[3,tool,2]]}),
+            json!({"inventory":[[3,tool,2,0]]}),
+            json!({"inventory":[[3,tool,0]]}),
+            json!({"inventory":[[4,tool,2]]}),
+            json!({"inventory":[[3,tool,2]],"inventory_expansion_stage":"1"}),
+        ] {
+            row.state_json = state.to_string();
+            let request = recognize_campaign_quality(Some(&row), &body(3, 42, tool)).unwrap();
+            assert!(replies(&row, request, NOW, true).unwrap().is_none());
+            assert_eq!(row.state().unwrap(), state);
+        }
+        row.state_json = json!({"inventory":[[3,tool,2]]}).to_string();
+        let wrong = recognize_campaign_quality(Some(&row), &body(3, 42, 999)).unwrap();
+        assert!(replies(&row, wrong, NOW, true).unwrap().is_none());
+        assert!(recognize_campaign_quality(None, &body(3, 42, 490025682)).is_none());
+    }
+
     #[test]
     fn original_extractor_window_requires_existing_ordinary_job_and_keeps_tool() {
         let mut row = fixture();
@@ -355,7 +465,7 @@ mod tests {
         let raw = body(65, 42, EXTRACTOR);
         assert!(recognize(Some(&row), &raw).is_none());
         let request = recognize_extractor(Some(&row), &raw).unwrap();
-        let packets = replies(&row, request, NOW).unwrap().unwrap();
+        let packets = replies(&row, request, NOW, false).unwrap().unwrap();
         let mut ack = vec![1, 65, 0, 0];
         ack.extend(42_u32.to_le_bytes());
         ack.extend(EXTRACTOR.to_le_bytes());
@@ -376,7 +486,7 @@ mod tests {
             (97, EXTRACTOR),
         ] {
             let request = recognize_extractor(Some(&row), &body(slot, 43, code)).unwrap();
-            assert!(replies(&row, request, NOW).unwrap().is_none());
+            assert!(replies(&row, request, NOW, false).unwrap().is_none());
         }
         for job in [
             Value::Null,
@@ -390,13 +500,13 @@ mod tests {
             let mut state = altered.state().unwrap();
             state["expert_job"] = job;
             altered.state_json = state.to_string();
-            assert!(replies(&altered, request, NOW).unwrap().is_none());
+            assert!(replies(&altered, request, NOW, false).unwrap().is_none());
         }
         let mut wrong_count = row.clone();
         let mut state = wrong_count.state().unwrap();
         state["inventory"][0][2] = json!(2);
         wrong_count.state_json = state.to_string();
-        assert!(replies(&wrong_count, request, NOW).unwrap().is_none());
+        assert!(replies(&wrong_count, request, NOW, false).unwrap().is_none());
         assert!(recognize_extractor(Some(&row), &body(69, 1, 2600464)).is_none());
         assert_eq!(row, original);
     }
