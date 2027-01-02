@@ -25,8 +25,7 @@ pub(crate) fn response(
             && u32::from_le_bytes(body[6..10].try_into().unwrap()) == 0
     });
     // C# 原生 C409 的拒绝帧是 [0, 7, 0, quest_id...]。
-    // 20 是通用业务失败码，客户端在这里按回城称号查询的固定帧解析，
-    // 使用 20 会在商店/城镇 UI 并行刷新时走到空指针路径。
+    // 20 是通用业务失败码；该查询按固定的回城称号帧解析，必须使用 7。
     let mut result = match accepted {
         Some(_) => vec![1],
         None => vec![0, 7, 0],
