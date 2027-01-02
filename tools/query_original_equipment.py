@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read only identified equipment IDs from the pinned C# 100CN derived catalogs."""
+"""Read explicit item IDs from pinned C# 100CN reference catalogs (no gameplay authority)."""
 import argparse
 import gzip
 import hashlib
@@ -13,6 +13,8 @@ TABLES = {
     "equipment-kinds.json.gz": "6efd417a711d8fe198f70443bfc681e7b66d75be",
     "wear-sale.json.gz": "92734eb0c0187bc4fc62ca05dbca5252f5edd2ae",
     "equipment-repair.json": "e6ef26aedf248f5636f71d56974bfbac132f304e",
+    "equipment-price.json.gz": "e5309ee61d87532212d7bd0058981beb123ec7fe",
+    "gift-resources.json.gz": "9fc39c82ea9961c6a3803560b9cbb3a81579c094",
 }
 
 
@@ -29,8 +31,27 @@ def read_catalog(root):
         data = json.loads(gzip.decompress(raw) if name.endswith(".gz") else raw)
         if not isinstance(data, dict):
             raise ValueError(f"{name}: expected ID-keyed object")
-        tables[name] = data
+        # The gift snapshot is an existence-only reference. Do not retain or
+        # expose its definition strings in the query model.
+        tables[name] = frozenset(data) if name == "gift-resources.json.gz" else data
     return tables
+
+
+def coverage(tables):
+    """Counts overlap; the union is not a complete client PVF inventory."""
+    ids = set()
+    table_counts = {}
+    for name in TABLES:
+        keys = tables[name].keys() if isinstance(tables[name], dict) else tables[name]
+        if any(not (isinstance(key, str) and key.isascii() and key.isdecimal()
+                    and key == str(int(key)) and 1 <= int(key) <= 0xFFFFFFFF)
+               for key in keys):
+            raise ValueError(f"{name}: invalid item ID key")
+        table_counts[name] = len(keys)
+        ids.update(keys)
+    return {"table_entries": table_counts, "distinct_reference_ids": len(ids),
+            "scope": "union of pinned reference tables; not full client inventory or gameplay authority",
+            "item_names_available": False, "complete_stackable_catalog": False}
 
 
 def integers(tables, table, key, n):
@@ -44,7 +65,7 @@ def integers(tables, table, key, n):
 
 def lookup(tables, item):
     if type(item) is not int or not (1 <= item <= 0xFFFFFFFF):
-        raise ValueError("equipment ID must be a positive u32")
+        raise ValueError("item ID must be a positive u32")
     key = str(item)
     meta = integers(tables, "equipment-meta.json.gz", key, 3)
     wear = integers(tables, "wear-sale.json.gz", key, 2)
@@ -52,8 +73,13 @@ def lookup(tables, item):
     kind = tables["equipment-kinds.json.gz"].get(key)
     if kind is not None and not isinstance(kind, str):
         raise ValueError(f"equipment-kinds.json.gz: invalid row for {key}")
+    price = tables["equipment-price.json.gz"].get(key)
+    if price is not None and type(price) is not int:
+        raise ValueError(f"equipment-price.json.gz: invalid row for {key}")
     return {
         "id": item,
+        "equipment_price": price,
+        "has_gift_reference": key in tables["gift-resources.json.gz"],
         "rarity": meta[0] if meta is not None else None,
         "minimum_level": meta[1] if meta is not None else None,
         "kind": kind,
@@ -71,15 +97,17 @@ def main():
     parser.add_argument("ids", nargs="+", type=int)
     args = parser.parse_args()
     if len(args.ids) > 50:
-        parser.error("query at most 50 explicit equipment IDs")
+        parser.error("query at most 50 explicit item IDs")
     try:
         tables = read_catalog(args.csharp_root)
         rows = [lookup(tables, item) for item in args.ids]
+        counts = coverage(tables)
     except (OSError, ValueError, EOFError) as exc:
         parser.exit(1, f"catalog query failed: {exc}\n")
-    print(json.dumps({"source_commit": SOURCE_COMMIT, "items": rows},
+    print(json.dumps({"source_commit": SOURCE_COMMIT, "coverage": counts, "items": rows},
                      ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":
     main()
+
