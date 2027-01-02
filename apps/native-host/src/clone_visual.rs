@@ -30,6 +30,21 @@ struct Catalog {
     clones: Vec<Clone>,
     worn_ranges: Vec<[i64; 3]>,
 }
+/// R: equivalent of Serve100 LocalAvatarCloneCatalog.Parse. Exported with
+/// AradForge from the Q growth client: intersect equipment.lst with exact
+/// [item category] "clear avatar" and the eight wearable avatar types.
+/// No names, icons or grade heuristics. Includes all original fd72 clones.
+fn clear_ids() -> &'static [i64] {
+    static IDS: OnceLock<Vec<i64>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        serde_json::from_str(include_str!("clone_r.json")).expect("R clear avatar IDs")
+    })
+}
+fn visual_part(job: u8, part: i32, item: i64) -> bool {
+    crate::skill_switch_projection::SkillSwitchCatalog::pinned()
+        .is_ok_and(|c| c.visual_part(item, part, job))
+}
+
 impl Catalog {
     fn pinned() -> Result<&'static Self, StoreError> {
         static DATA: OnceLock<Option<Catalog>> = OnceLock::new();
@@ -67,6 +82,9 @@ impl Catalog {
         .ok_or(StoreError::InvalidRecord)
     }
     fn clone_part(&self, job: u8, part: i32, item: i64) -> bool {
+        if crate::campaign86::r_profile() {
+            return clear_ids().binary_search(&item).is_ok() && visual_part(job, part, item);
+        }
         job < 16
             && self
                 .clones
@@ -80,6 +98,9 @@ impl Catalog {
     fn donor_part(&self, job: u8, part: i32, item: i64) -> bool {
         if item <= 0 || item >= i64::from(u32::MAX) || self.clone_part(job, part, item) {
             return false;
+        }
+        if crate::campaign86::r_profile() {
+            return visual_part(job, part, item);
         }
         let index = self.worn_ranges.partition_point(|range| range[0] <= item);
         index > 0 && {
@@ -171,9 +192,22 @@ pub fn exchange(
     crate::source_state_json::state(&root)
 }
 
+/// Serve100 LocalEquipmentPackets.ActorRowBody and AvatarSuffix carry
+/// the linked template separately from the wearer's option and durability.
+pub(crate) fn detailed_link(
+    row: &CharacterRecord,
+    part: u8,
+    worn: u32,
+) -> Result<[u8; 4], StoreError> {
+    if !crate::campaign86::r_profile() || part >= 8 {
+        return Ok([0; 4]);
+    }
+    Ok(visual(row, i32::from(part), i64::from(worn))?.to_le_bytes())
+}
+
 /// The source's mode-0 summary overlay runs before aura/pet/dye insertions.
-/// Zero references leave the template bytes unchanged. Mode-1 detailed actor
-/// rows have their own source layout and receive no clone visual injection.
+/// Zero references leave the template bytes unchanged. The R profile also
+/// writes the same appearance into the separate detailed actor layout.
 pub fn overlay_summary(
     row: &CharacterRecord,
     avatars: &BTreeMap<u8, u32>,
@@ -212,6 +246,48 @@ mod tests {
     use super::*;
     use base64::{Engine, engine::general_purpose::STANDARD};
 
+    #[test]
+    fn starter86_clear_avatars_include_fd72_and_event_grades() {
+        let ids = clear_ids();
+        assert!(ids.windows(2).all(|p| p[0] > 0 && p[0] < p[1]));
+        assert!(
+            Catalog::pinned()
+                .unwrap()
+                .clones
+                .iter()
+                .all(|r| ids.binary_search(&r.item).is_ok())
+        );
+        for item in [101500846, 101511003] {
+            assert!(ids.binary_search(&item).is_ok());
+        }
+        for item in [101500807, 101510965] {
+            assert!(ids.binary_search(&item).is_err());
+        }
+    }
+    #[test]
+    #[ignore = "private R profile"]
+    fn starter86_all_clear_avatars_have_valid_job_and_part() {
+        assert!(crate::campaign86::r_profile());
+        let catalog = Catalog::pinned().unwrap();
+        let models = crate::skill_switch_projection::SkillSwitchCatalog::pinned().unwrap();
+        let mut coverage = [0u8; 16];
+        for &id in clear_ids() {
+            let part = models
+                .avatar_slot(id)
+                .unwrap_or_else(|| panic!("missing avatar model {id}"));
+            assert!(part < 8);
+            let mut valid = false;
+            for (job, mask) in coverage.iter_mut().enumerate() {
+                if catalog.clone_part(job as u8, i32::from(part), id) {
+                    valid = true;
+                    *mask |= 1 << part;
+                    assert!(!catalog.donor_part(job as u8, i32::from(part), id));
+                }
+            }
+            assert!(valid, "no eligible job for {id}");
+        }
+        assert_eq!(coverage, [u8::MAX; 16]);
+    }
     #[test]
     #[ignore = "actual fd72 summary then original AvatarTintRows.Scene ordering"]
     fn actual_fd72_clone_visual_dyed_summary_matches_source() {

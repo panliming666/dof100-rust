@@ -139,14 +139,33 @@ impl TownResumeCatalog {
         Ok(data)
     }
     pub fn allowed(&self, row: &CharacterRecord, position: Position) -> Result<bool, StoreError> {
+        self.check_position(row, position, false)
+    }
+
+    /// FreshRoot TownResume.PrivilegeOnly includes streets that are walkable
+    /// but cannot be saved as a login destination. Keep Seria's room separate.
+    pub(crate) fn potion_allowed(
+        &self,
+        row: &CharacterRecord,
+        position: Position,
+    ) -> Result<bool, StoreError> {
+        self.check_position(row, position, true)
+    }
+
+    fn check_position(
+        &self,
+        row: &CharacterRecord,
+        position: Position,
+        travel: bool,
+    ) -> Result<bool, StoreError> {
         if position.dir > 7 || position.x <= 0 || position.y <= 0 {
             return Ok(false);
         }
-        let Some(entry) = self
-            .regions
-            .iter()
-            .find(|e| e.public && e.town == position.town && e.area == position.area)
-        else {
+        let Some(entry) = self.regions.iter().find(|e| {
+            e.town == position.town
+                && e.area == position.area
+                && (e.public || travel && matches!((e.town, e.area), (35, 0..=2) | (38, 0 | 2..=6)))
+        }) else {
             return Ok(false);
         };
         let market = position.town == 54 && crate::campaign86::j_profile();

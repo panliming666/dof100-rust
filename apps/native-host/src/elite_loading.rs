@@ -281,7 +281,12 @@ fn craft_encoder_state(state: &Value, rows: &[(i32, u32)]) -> Result<Value, Stor
     }
     Ok(view)
 }
-fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8>, StoreError> {
+fn equipment_rows(
+    row: &CharacterRecord,
+    state: &Value,
+    rows: &[(i32, u32)],
+    now: i64,
+) -> Result<Vec<u8>, StoreError> {
     let avatars = avatar_inventory::read_worn(state);
     let craft = NativeCraftView::read(&craft_encoder_state(state, rows)?)?;
     let durability = durability(state);
@@ -296,6 +301,11 @@ fn equipment_rows(state: &Value, rows: &[(i32, u32)], now: i64) -> Result<Vec<u8
             let end = started.wrapping_add(crate::avatar_inventory::duration(period));
             let mut record =
                 avatar_inventory::actor_row(actor_slot(slot), item, 3, 0, ability, now)?;
+            record[12..16].copy_from_slice(&crate::clone_visual::detailed_link(
+                row,
+                u8::try_from(slot).map_err(|_| invalid())?,
+                item,
+            )?);
             if period != 3 {
                 let value = if end <= now {
                     u32::MAX
@@ -404,7 +414,7 @@ pub fn elite_characters_body(
             .and_then(|v| i32::try_from(v).ok())
             .unwrap_or(0);
         body.push(slot_stat as u8);
-        body.extend(equipment_rows(&state, &equipment, now)?);
+        body.extend(equipment_rows(row, &state, &equipment, now)?);
         body.extend([0; 8]);
         body.extend([skills.len() as u8, 0]);
         for (&id, &(rank, slot)) in skills {

@@ -227,6 +227,18 @@ impl SkillSwitchCatalog {
             .and_then(|rule| u8::try_from(rule.slot).ok())
             .or_else(|| crate::game::collection95::extra_avatar(item).map(|a| a.0))
     }
+    // Visual donors are existing items. A visual lookup has no option
+    // choice of its own. Verify the same model, actor slot and job mask.
+    pub(crate) fn visual_part(&self, item: i64, part: i32, job: u8) -> bool {
+        if job >= 16 || !(0..8).contains(&part) {
+            return false;
+        }
+        if let Some(rule) = self.avatars.get(&item) {
+            return rule.slot == part && rule.jobs & (1 << job) != 0;
+        }
+        crate::game::collection95::extra_avatar(item)
+            .is_some_and(|(slot, jobs, _)| i32::from(*slot) == part && jobs & (1 << job) != 0)
+    }
     pub(crate) fn avatar_allowed(
         &self,
         row: &CharacterRecord,

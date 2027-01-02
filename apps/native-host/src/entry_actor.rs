@@ -384,6 +384,7 @@ fn detailed_source_profile(
                 a.map_or(0, |a| a.ability),
                 now,
             )?;
+            record[12..16].copy_from_slice(&crate::clone_visual::detailed_link(row, slot, item)?);
             if extras {
                 avatar_inventory::color_actor(&mut record, &colors);
             }

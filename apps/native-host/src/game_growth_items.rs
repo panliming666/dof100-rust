@@ -113,19 +113,22 @@ fn prepare(
                 .get("teleport_potion_ms")
                 .map_or(Some(0), Value::as_i64)
                 .ok_or(BAD)?;
+            let destinations = TownResumeCatalog::pinned()?;
             if item != 2600014
                 || row.level < 60
                 || last < 0
                 || millis.saturating_sub(last) < 10000
                 || pos.x >= 32767
                 || pos.y >= 32767
-                || !TownResumeCatalog::pinned()?.allowed(row, pos)?
+                || !destinations.potion_allowed(row, pos)?
             {
                 return Err(BAD);
             }
             stock.debit(item, 1, Some(slot))?;
             stock.state["teleport_potion_ms"] = json!(millis);
-            stock.state["last_public_town"] = json!(pos);
+            if destinations.contains_public_region(pos.town, pos.area) {
+                stock.state["last_public_town"] = json!(pos);
+            }
             Ok(Outcome::Warp(pos))
         }
         _ => Err(BAD),
@@ -331,6 +334,56 @@ mod tests {
             bag,
             pool: Value::Null,
             changed: false,
+        }
+    }
+    #[test]
+    #[ignore = "private P index"]
+    fn starter86_teleport_elvengard_streets_keep_last_resume_point() {
+        let row = who();
+        for (area, x, y) in [(2u8, 379u16, 274u16), (2, 771, 260), (0, 1020, 224)] {
+            let mut s = stock(&row, vec![(69, 2600014, 200000)]);
+            let prior = json!({"Town":39,"Area":0,"X":1658,"Y":287,"Dir":5});
+            s.state["last_public_town"] = prior.clone();
+            let packet = |area, x: u16, y: u16| {
+                let mut b = [69, 0, 78, 172, 39, 0, 0, 38, 0, 0, 0, area, 0, 0, 0, 0, 1];
+                b[12..14].copy_from_slice(&x.to_le_bytes());
+                b[14..16].copy_from_slice(&y.to_le_bytes());
+                b
+            };
+            for invalid in [
+                packet(1, 450, 234),
+                packet(3, 150, 260),
+                packet(2, 1, 240),
+                packet(255, 300, 230),
+            ] {
+                assert!(prepare(&mut s, &row, 237, &invalid, 100000, &mut Pick(0)).is_err());
+                assert_eq!(s.bag[0].2, 200000);
+                assert!(s.state["teleport_potion_ms"].is_null());
+            }
+            let req = packet(area, x, y);
+            let Ok(Outcome::Warp(dest)) = prepare(&mut s, &row, 237, &req, 100000, &mut Pick(0))
+            else {
+                panic!("valid C237 rejected")
+            };
+            assert_eq!(
+                dest,
+                Position {
+                    town: 38,
+                    area: area.into(),
+                    x: x.into(),
+                    y: y.into(),
+                    dir: 5
+                }
+            );
+            assert!(
+                !TownResumeCatalog::pinned()
+                    .unwrap()
+                    .allowed(&row, dest)
+                    .unwrap()
+            );
+            assert!(prepare(&mut s, &row, 237, &req, 109999, &mut Pick(0)).is_err());
+            assert_eq!(s.bag[0].2, 199999);
+            assert_eq!(s.state["last_public_town"], prior);
         }
     }
     #[test]

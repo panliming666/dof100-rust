@@ -1059,17 +1059,10 @@ pub fn roll_loot(
         return Err(invalid());
     }
     let data = loot_catalog(context.dungeon, context.level)?;
-    let mut loot = roll_loot_data(data, context, random)?;
-    // Ordinary monster placements only. Story objects and hell APCs have separate paths.
-    if context.allow_items && crate::ordinary_catalog::native_ordinary(context.dungeon) {
-        crate::campaign86::expedition::append(
-            context.level,
-            context.world_percent,
-            random,
-            &mut loot,
-        )?;
-    }
-    Ok(loot)
+    let world_pool = crate::campaign86::single_awakening()
+        && (1..=101).contains(&context.level)
+        && crate::ordinary_catalog::native_ordinary(context.dungeon);
+    roll_loot_data_for(data, context, random, world_pool)
 }
 // The growth pack has both difficulties and uses the same base placements.
 // Quest 3163/3164 belongs to the separate tower, never to this provider.
@@ -1106,6 +1099,14 @@ fn roll_loot_data(
     data: &Catalog,
     context: &LootContext,
     random: &mut impl LootRandom,
+) -> Result<Vec<LootItem>, StoreError> {
+    roll_loot_data_for(data, context, random, false)
+}
+fn roll_loot_data_for(
+    data: &Catalog,
+    context: &LootContext,
+    random: &mut impl LootRandom,
+    world_pool: bool,
 ) -> Result<Vec<LootItem>, StoreError> {
     let rules = &data.rules;
     let mut loot = Vec::new();
@@ -1171,8 +1172,20 @@ fn roll_loot_data(
             }
         }
     }
-    for world in &data.world_materials {
-        if context.level >= world.min && context.level <= world.max {
+    let eligible = data
+        .world_materials
+        .iter()
+        .filter(|world| (world.min..=world.max).contains(&context.level));
+    if world_pool {
+        crate::campaign86::expedition::append_material(
+            context.level,
+            context.world_percent,
+            eligible.map(|w| (w.item, w.rate)),
+            random,
+            &mut loot,
+        )?;
+    } else {
+        for world in eligible {
             let rate = (i64::from(world.rate) * i64::from(context.world_percent) / 100).min(10000);
             if draw(random, DrawKind::NextMax, 0, 10000)? < rate {
                 loot.push(LootItem {
@@ -1974,6 +1987,57 @@ fn plan39_core(
     }
     Ok(out)
 }
+fn ordinary_population(dungeon: u32) -> Result<BTreeSet<(u32, u32)>, StoreError> {
+    let level = crate::ordinary_catalog::monster_level(dungeon).ok_or_else(invalid)?;
+    let mut placements = BTreeSet::new();
+    for room in &maps(dungeon)?.maps {
+        if !crate::ordinary_catalog::base_map(dungeon, room.map)? {
+            continue;
+        }
+        for monster in &room.actors {
+            if !monster.friend && monster.special == 0 && monster.level == level {
+                placements.insert((room.map, monster.id));
+            }
+        }
+    }
+    Ok(placements)
+}
+
+// plan39_core has already rejected replays, summons and unknown actors.
+// Only count static placements of the admitted base map, including side
+// rooms. Each award is a single pickup, just like the original PVF row.
+fn ordinary_payout(
+    rt: &RoomRuntime,
+    actor: u32,
+    loot: &mut Vec<LootItem>,
+) -> Result<(), StoreError> {
+    use crate::campaign86::expedition::{ITEM, active, ordinary_share};
+    if !active(ITEM)
+        || rt.hell86.is_some()
+        || rt.campaign86
+        || !crate::ordinary_catalog::native_ordinary(rt.dungeon_id)
+        || crate::ordinary_catalog::anton_hunt(rt.dungeon_id)
+    {
+        return Ok(());
+    }
+    let placements = ordinary_population(rt.dungeon_id)?;
+    let Some(index) = placements.iter().position(|&key| key == (rt.map_id, actor)) else {
+        return Ok(());
+    };
+    let digest = Sha256::new()
+        .chain_update(rt.dungeon_entered_at_ticks.to_le_bytes())
+        .chain_update(rt.dungeon_id.to_le_bytes())
+        .finalize();
+    let phase = u64::from_le_bytes(digest[..8].try_into().map_err(|_| invalid())?);
+    for _ in 0..ordinary_share(placements.len(), index, phase) {
+        loot.push(LootItem {
+            item: ITEM,
+            count: 1,
+        });
+    }
+    Ok(())
+}
+
 pub fn plan39(
     snapshot: &NativeAccountSnapshot,
     row: &CharacterRecord,
@@ -1982,7 +2046,7 @@ pub fn plan39(
     random: &mut impl LootRandom,
 ) -> Result<OrdinaryCombatPlan, StoreError> {
     plan39_core(snapshot, row, body, context, CombatRoute::Base, |monster| {
-        roll_loot(
+        let mut loot = roll_loot(
             &LootContext {
                 dungeon: context.runtime.dungeon_id,
                 map: context.runtime.map_id,
@@ -1997,7 +2061,11 @@ pub fn plan39(
                 world_percent: context.world_percent,
             },
             random,
-        )
+        )?;
+        if context.world_percent > 0 {
+            ordinary_payout(context.runtime, monster.id, &mut loot)?;
+        }
+        Ok(loot)
     })
 }
 /// A host adapter can supply an already rolled structured outcome. This is
@@ -2392,6 +2460,30 @@ mod story3148_combat_catalog_tests {
 #[cfg(test)]
 mod story3149_combat_catalog_tests {
     use super::*;
+    #[test]
+    fn starter86_ordinary_placement_denominator() {
+        for (dungeon, expected) in [(5, 50), (9, 55), (101, 88), (194, 130)] {
+            let placements = ordinary_population(dungeon).unwrap();
+            assert_eq!(placements.len(), expected);
+            if !crate::campaign86::single_awakening() {
+                continue;
+            }
+            let mut rt = RoomRuntime {
+                dungeon_id: dungeon,
+                dungeon_entered_at_ticks: 321_654_987,
+                ..Default::default()
+            };
+            let mut loot = Vec::new();
+            for (map, actor) in placements {
+                rt.map_id = map;
+                ordinary_payout(&rt, actor, &mut loot).unwrap();
+            }
+            assert!((7..=8).contains(&loot.len()));
+            let clear = loot.clone();
+            ordinary_payout(&rt, u32::MAX, &mut loot).unwrap();
+            assert_eq!(loot, clear);
+        }
+    }
     #[test]
     fn actual_story3149_provider_has_only_its_original_level() {
         assert!(story3149_loot_catalog(13).is_ok());

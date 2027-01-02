@@ -18,7 +18,47 @@ pub struct Rule {
     pub seconds: i64,
 }
 pub fn rule(item: i64) -> Option<Rule> {
+    if crate::campaign86::r_profile()
+        && let Some(rule) = event_contract(item)
+    {
+        return Some(rule);
+    }
     contract_rule(item, crate::campaign86::k_profile())
+}
+// FreshRoot PremiumContracts: production IDs only, never the Cera preview row.
+fn event_contract(item: i64) -> Option<Rule> {
+    let kind = match item {
+        33 => 22,
+        45 => 27,
+        2660410 | 2660411 => 84,
+        10000389 => 97,
+        _ => return None,
+    };
+    Some(Rule {
+        item,
+        kind,
+        seconds: if item == 2660411 { 15 } else { 7 } * 86400,
+    })
+}
+#[test]
+fn starter86_event_contract_terms() {
+    for (id, kind, days) in [
+        (33, 22, 7),
+        (45, 27, 7),
+        (2660410, 84, 7),
+        (2660411, 84, 15),
+        (10000389, 97, 7),
+    ] {
+        assert_eq!(
+            event_contract(id),
+            Some(Rule {
+                item: id,
+                kind,
+                seconds: days * 86400
+            })
+        );
+    }
+    assert_eq!(event_contract(490700021), None);
 }
 fn contract_rule(item: i64, growth: bool) -> Option<Rule> {
     let (kind, seconds) = match item {

@@ -603,7 +603,9 @@ pub(crate) fn commit_candidate(
 ) -> Result<CharacterRecord, StoreError> {
     // The new drop pool never includes an account-fixed material. Source strips
     // only its transient fixed-cell projection before persisting the character.
-    if let Some(items) = next.get_mut("inventory").and_then(Value::as_array_mut) {
+    if !crate::legacy_fixed::eligible_row(snapshot, row)?
+        && let Some(items) = next.get_mut("inventory").and_then(Value::as_array_mut)
+    {
         items.retain(|item| {
             !item
                 .as_array()
@@ -619,18 +621,7 @@ pub(crate) fn commit_candidate(
         .as_array()
         .is_some_and(|counts| counts.iter().any(|n| n.as_i64().is_some_and(|n| n > 0)))
     {
-        // Selected already carries the positive fixed view after a source
-        // refresh. Validate and undo that view before projecting it once;
-        // physical callers and a stale zero-to-positive Selected stay raw.
-        let physical = if crate::inventory::rows(&row.state()?)?
-            .iter()
-            .any(|(slot, _, _)| (363..=374).contains(slot))
-        {
-            crate::selection_switch::source_selected_physical(snapshot, row)?
-        } else {
-            row.clone()
-        };
-        crate::inventory::runtime_row(snapshot, &physical, now)?
+        crate::ordinary3_cards::inventory_view(snapshot, row, now)?
     } else {
         row.clone()
     };
@@ -1090,11 +1081,12 @@ fn plan43_inner(
             // Wisdom receives the retained Source Selected view, including
             // its twelve account-fixed cells. GetInventory reads that view
             // directly; projecting it as physical SQL would add/audit twice.
-            // Keep the original byte-fence input and ordinary route unchanged.
+            // Ordinary C43 also receives Selected after a kill. Match the
+            // view against the fixed pool before projecting it exactly once.
             let original = if wisdom_options.is_some() {
                 row.clone()
             } else {
-                crate::inventory::runtime_row(snapshot, row, context.now)?
+                crate::ordinary3_cards::inventory_view(snapshot, row, context.now)?
             };
             let before = crate::tutorial_flags::inventory(&original.state()?, context.now);
             let mut items = before.clone();
