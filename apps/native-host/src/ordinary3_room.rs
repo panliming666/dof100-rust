@@ -521,8 +521,9 @@ pub fn plan(
         || runtime.player_dead
         || target.is_none()
         || (crate::ordinary_catalog::anton_hunt(runtime.dungeon_id)
-            // Both Tremor variants branch from the start to two side rooms and the boss.
-            && !matches!(runtime.dungeon_id,244 | 9596)
+            // Tremor branches from the start. All other hunt paths, including
+            // the two rows of 61086, require consecutive room indices.
+            && runtime.dungeon_id != 9596
             && target.is_some_and(|(index, _)| (index as i32).abs_diff(runtime.room) != 1))
         || !cleared
         || runtime.hell86.as_ref().is_some_and(|r| r.pending(runtime))
@@ -574,6 +575,64 @@ mod pure_preflight {
         "roundTrips",
         "bossRooms",
     ];
+
+    #[test]
+    fn annihilation_path_has_no_vertical_shortcuts() {
+        for dungeon in 243..=247 {
+            assert!(!crate::ordinary_catalog::native_ordinary(dungeon));
+        }
+        let Some(layout) = crate::ordinary_catalog::hunt_layout(61086) else {
+            assert!(!crate::campaign86::t_profile());
+            return;
+        };
+        let snapshot = crate::ordinary_hell::tests::fixture(json!([]));
+        let row = &snapshot.characters[0];
+        let (cells, maps) = base_catalog(61086).unwrap();
+        assert_eq!((cells.len(), maps.len()), (18, 18));
+        let mut runtime = RoomRuntime {
+            phase: "Dungeon".to_owned(),
+            dungeon_id: 61086,
+            dungeon_difficulty: 2,
+            map_id: layout.first_map,
+            room: 0,
+            ..Default::default()
+        };
+        for (i, cell) in cells.iter().enumerate() {
+            assert_eq!((runtime.map_id, runtime.room), (cell.id, i as i32));
+            assert_eq!(maps[i].map, cell.id);
+            let go = |runtime: &RoomRuntime, x, y| {
+                plan(
+                    row,
+                    &[x, y],
+                    &Ordinary3RoomContext {
+                        selected: true,
+                        current_owner: true,
+                        now: 1798300000,
+                        loopback: true,
+                        siroco_chain_quest: 0,
+                        runtime,
+                    },
+                )
+                .unwrap()
+            };
+            let Some(next) = cells.get(i + 1) else { break };
+            let locked = go(&runtime, next.x, next.y);
+            assert_eq!(locked.packets[0].body, [0, 20, 0]);
+            runtime
+                .killed_by_map
+                .insert(cell.id, maps[i].actors.iter().map(|a| a.id).collect());
+            if cell.x < 8 {
+                let shortcut = go(&runtime, cell.x, 1 - cell.y);
+                assert_eq!(shortcut.packets[0].body, [0, 20, 0]);
+                assert_eq!(shortcut.runtime.map_id, cell.id);
+            }
+            let moved = go(&runtime, next.x, next.y);
+            assert_eq!(moved.packets[0].body, [1]);
+            assert_eq!(moved.packets[1].opcode, 29);
+            runtime = moved.runtime;
+        }
+        assert_eq!(runtime.map_id, layout.boss_map);
+    }
 
     #[test]
     #[ignore = "requires an explicit local summary from the fixed C# source"]

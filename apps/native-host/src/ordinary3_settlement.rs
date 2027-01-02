@@ -347,6 +347,19 @@ impl Default for OrdinaryCardState {
     }
 }
 impl OrdinaryCardState {
+    /// Annihilation pays in the final monster transaction, including on
+    /// reconnect. Do not carry in a stale draw, owner map or automatic timer.
+    pub(super) fn suppress_annihilation_cards(&mut self, dungeon: u32) -> bool {
+        if dungeon != 61086 || !crate::campaign86::t_profile() {
+            return false;
+        }
+        *self = Self {
+            free_card_claimed: true,
+            ..Self::default()
+        };
+        true
+    }
+
     /// Solo rounds hold the same GameSession reference through C4/C7. The
     /// selected character is only its current observable projection; zero
     /// means that this session is temporarily deselected, never a role id.
@@ -690,8 +703,12 @@ fn plan46_inner(
         out.packets.push(packet(0, 32, life));
     }
     out.runtime.settlement_published = true;
-    if out.runtime.campaign86 && out.runtime.dungeon_id == 5100 {
-        // StoryEntry.NoResultCard for the 75 trial. Never open a claimable round.
+    let no_cards = out
+        .cards
+        .suppress_annihilation_cards(out.runtime.dungeon_id)
+        || (out.runtime.campaign86 && out.runtime.dungeon_id == 5100);
+    if no_cards {
+        // Same native empty result as the level 75 trial.
         out.cards.free_card_claimed = true;
     }
     let mut award = if out.runtime.campaign86 {
@@ -712,7 +729,7 @@ fn plan46_inner(
     };
     award.experience =
         crate::premium_reconcile::stage86_xp(persisted, u64::from(award.experience))? as u32;
-    let rewards = if out.runtime.campaign86 && out.runtime.dungeon_id == 5100 {
+    let rewards = if no_cards {
         // Packets.ClearReward with all 64 groups empty and no paid-card price.
         let mut empty = vec![0; 261];
         empty[..4].copy_from_slice(&award.experience.to_le_bytes());
@@ -876,6 +893,131 @@ fn plan46_inner(
     fatigue.extend([0; 6]);
     out.packets.push(packet(0, 36, fatigue));
     Ok(out.synchronized())
+}
+
+#[cfg(test)]
+#[test]
+fn annihilation_reward_suppresses_only_61086_cards() {
+    use crate::{
+        ordinary3_cards::{CardClaimContext, plan_exit_free, plan71, plan72},
+        room_loading::RoomRuntime,
+    };
+    if !crate::campaign86::t_profile() {
+        return;
+    }
+    #[derive(Default)]
+    struct Draws(usize);
+    impl LootRandom for Draws {
+        fn draw(&mut self, _kind: DrawKind, min: i64, max: i64) -> Result<i64, StoreError> {
+            assert!(min < max);
+            self.0 += 1;
+            Ok(min)
+        }
+    }
+    let snap = crate::ordinary_hell::tests::fixture(serde_json::json!([]));
+    let row = &snap.characters[0];
+    for dungeon in [
+        9595, 9596, 9597, 9599, 9600, 9601, 9602, 9603, 9604, 9605, 9606, 9607, 61086,
+    ] {
+        let challenge = dungeon == 61086;
+        let mut random = Draws::default();
+        let mut runtime = RoomRuntime {
+            phase: "Dungeon".into(),
+            dungeon_id: dungeon,
+            dungeon_difficulty: 2,
+            map_id: crate::ordinary_catalog::hunt_layout(dungeon)
+                .unwrap()
+                .boss_map,
+            settlement_started: true,
+            dungeon_entered_at_ticks: 100_000_000,
+            ..Default::default()
+        };
+        if challenge {
+            // A stale round from an earlier dungeon must never be claimable.
+            let draw = CardDraw {
+                free: 100330492,
+                paid: 100330493,
+                gold: 16000,
+            };
+            runtime.cards = OrdinaryCardState {
+                round: Some(OrdinaryCardRound::solo(row.id, draw)),
+                card_equipment: draw.free,
+                card_layout_ready: true,
+                auto_card_due_ticks: 123,
+                ..Default::default()
+            };
+        }
+        let context = OrdinarySettlementContext {
+            runtime: &runtime,
+            cards: &runtime.cards,
+            current_owner: true,
+            now: 1_798_300_000,
+            now_ticks: 200_000_000,
+            adventure_level: 1,
+            remaining_fatigue: 100,
+            fatigue_limit: 156,
+            boosts: ClearBoosts::default(),
+            opal_active: false,
+            activities_master_enabled: false,
+            guild_present: false,
+            guild_solo: false,
+            store_ok: true,
+        };
+        let result = plan46(&snap, row, &[0; 11], &context, &mut random).unwrap();
+        assert!(result.runtime.settlement_published);
+        let rewards = &result.packets.iter().find(|p| p.opcode == 35).unwrap().body;
+        assert_eq!(rewards.len(), if challenge { 261 } else { 293 });
+        assert_eq!(rewards[164..172] == [0; 8], challenge);
+        assert_eq!(result.cards.free_card_claimed, challenge);
+        assert_eq!(result.cards.round.is_none(), challenge);
+        assert_eq!(result.runtime.cards, result.cards);
+        let ui = CardUiContext {
+            phase: "Dungeon",
+            settlement_published: true,
+            current_owner: true,
+            now_ticks: context.now_ticks,
+            remaining_fatigue: 100,
+            free_fatigue: false,
+        };
+        let scroll = plan_ui(row, &result.cards, 69, &[], &ui, &mut random).unwrap();
+        let layout = plan_ui(row, &scroll.cards, 70, &[], &ui, &mut random).unwrap();
+        assert_eq!(layout.cards.card_layout_ready, !challenge);
+        let claim = CardClaimContext {
+            runtime: &result.runtime,
+            cards: &layout.cards,
+            current_owner: true,
+            now: context.now,
+            now_ticks: context.now_ticks,
+            mailbox: None,
+            persisted_mailbox: None,
+            asset_store_ok: true,
+            reserve_store_ok: true,
+            mail_store_ok: true,
+            confirm_store_ok: true,
+        };
+        let grant = plan71(&snap, row, &[0], &claim).unwrap();
+        assert_eq!(grant.asset_candidate.is_none(), challenge);
+        if challenge {
+            assert_eq!(grant.character, *row);
+            assert_eq!(grant.globals, snap.globals);
+            assert_eq!(layout.cards.auto_card_due_ticks, 0);
+            assert!(
+                !plan_exit_free(&snap, row, &claim, &mut random)
+                    .unwrap()
+                    .attempted
+            );
+            assert!(
+                !plan72(&snap, row, &[1, 0], &claim, &mut random)
+                    .unwrap()
+                    .attempted
+            );
+            assert_eq!(random.0, 0);
+        } else {
+            assert_eq!(random.0, 3);
+            assert_eq!(grant.stored_character.state().unwrap()["gold"], 86 * 170);
+            assert!(grant.cards.free_card_claimed);
+        }
+    }
 }
 
 #[cfg(test)]

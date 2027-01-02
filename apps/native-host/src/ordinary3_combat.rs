@@ -1462,7 +1462,7 @@ pub type OrdinaryCombatPlan = TutorialCombatPlan;
 /// Initial complete scope is the ordinary six-room route with no active quest
 /// objectives. Story mazes and quest reward callbacks own separate plans.
 pub(crate) fn ordinary_quest_scope(dungeon: u32, quests: &[u32]) -> bool {
-    quests.is_empty()
+    (dungeon == 61086 && crate::campaign86::t_profile()) || quests.is_empty()
         // CN100 auto-accepts dailies in Black Fog and Energy. Both remain
         // active on return to town, including when visiting another district.
         || (crate::campaign86::k_profile()
@@ -1984,6 +1984,16 @@ fn plan39_core(
         })
     {
         out.runtime.settlement_started = true;
+        if runtime.dungeon_id == 61086 && crate::campaign86::t_profile() {
+            out.packets
+                .extend(crate::ordinary_catalog::annihilation_reward::clear(
+                    snapshot,
+                    &mut out.character,
+                    &mut out.globals,
+                    runtime.dungeon_entered_at_ticks,
+                    context.now,
+                )?);
+        }
         if let Some(info) = crate::ordinary_catalog::anton_progress::clear(
             &mut out.character,
             runtime.dungeon_id,

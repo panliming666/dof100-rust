@@ -317,18 +317,20 @@ where
         None
     };
 
-    if base.cards.round.is_none() {
-        let draw = draw_round(before.level, base.cards.card_equipment, random)
-            .map_err(|error| fault(OrdinaryStage::SettlementAdopted, error))?;
-        base.cards.card_equipment = draw.free;
-        base.cards.round = Some(OrdinaryCardRound::solo(before.id, draw));
+    if !base.cards.suppress_annihilation_cards(base.dungeon_id) {
+        if base.cards.round.is_none() {
+            let draw = draw_round(before.level, base.cards.card_equipment, random)
+                .map_err(|error| fault(OrdinaryStage::SettlementAdopted, error))?;
+            base.cards.card_equipment = draw.free;
+            base.cards.round = Some(OrdinaryCardRound::solo(before.id, draw));
+        }
+        base.cards
+            .round
+            .as_mut()
+            .ok_or_else(|| fault(OrdinaryStage::SettlementAdopted, StoreError::InvalidRecord))?
+            .rewards
+            .insert(0, base.cards.card_equipment);
     }
-    base.cards
-        .round
-        .as_mut()
-        .ok_or_else(|| fault(OrdinaryStage::SettlementAdopted, StoreError::InvalidRecord))?
-        .rewards
-        .insert(0, base.cards.card_equipment);
     result.state.runtime.cards = base.cards.clone();
     publish(
         result,

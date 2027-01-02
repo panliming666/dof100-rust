@@ -227,7 +227,7 @@ pub(crate) fn rewards(row: &CharacterRecord) -> Result<Vec<Loot>, StoreError> {
 }
 
 // A21 server, not the client's different weights. No PC-room entitlement.
-fn pool(phase: u8, kind: u8) -> &'static [(u32, u32, u32)] {
+pub(crate) fn pool(phase: u8, kind: u8) -> &'static [(u32, u32, u32)] {
     match (phase, kind) {
         (0, 1) => &[(10094735, 1, 0)],
         (0, 3) => &[
@@ -254,7 +254,7 @@ fn pool(phase: u8, kind: u8) -> &'static [(u32, u32, u32)] {
     }
 }
 
-fn weighted(rows: &[(u32, u32, u32)]) -> Result<usize, StoreError> {
+pub(crate) fn weighted(rows: &[(u32, u32, u32)]) -> Result<usize, StoreError> {
     let total: u32 = rows.iter().map(|row| row.1).sum();
     if total == 0 {
         return Err(StoreError::InvalidRecord);
@@ -316,7 +316,7 @@ fn resolve(phase: u8, kind: u8, card: u8, rank: u8, round: &Value) -> Result<Loo
     })
 }
 
-fn award(
+pub(crate) fn award(
     snapshot: &super::NativeAccountSnapshot,
     row: &CharacterRecord,
     loot: &Loot,
@@ -532,7 +532,7 @@ impl NativeMysqlStore {
 
 // A21 server etc/raid/anton.etc and stackable/*.stk [int data]. Identical
 // boxes share one table. Preserve duplicate entries and source weights.
-fn contents(id: u32) -> &'static [(u32, u32, u32)] {
+pub(crate) fn contents(id: u32) -> &'static [(u32, u32, u32)] {
     match id {
         10094735 => &[(10093974, 100, 3), (10093974, 100, 4)],
         10157773 | 10157778 => &[

@@ -1,5 +1,6 @@
 //! Source story/circulation directory is evidence and lookup metadata, not
 //! permission to open a map. Only separately implemented routes are admitted.
+pub(crate) mod annihilation_reward;
 pub(crate) mod anton_progress;
 use crate::store::StoreError;
 use serde_json::Value;
@@ -46,13 +47,10 @@ pub struct AdditionalBase {
     pub monster_level: u8,
     pub metadata: &'static [u8],
 }
-pub const ADDITIONAL_COUNT: usize = 38;
+pub const ADDITIONAL_COUNT: usize = 34;
 
-// The 95 fleet selectors use gate 28 (ordinary) and gate 41 (awakening).
+// Gate 28 also hosts the independent 18-room challenge in the T profile.
 use dof100_domain::native_ordinary_hunt_route_metadata::{LayoutMetadata, RoomMetadata};
-pub(crate) fn awakening(dungeon: u32) -> bool {
-    matches!(dungeon, 243..=247)
-}
 const fn room(map: u32, x: u8, y: u8) -> RoomMetadata {
     RoomMetadata {
         map,
@@ -61,82 +59,34 @@ const fn room(map: u32, x: u8, y: u8) -> RoomMetadata {
         layer: false,
     }
 }
-const EXTRA_HUNTS: [LayoutMetadata; 7] = [
+const EXTRA_HUNTS: [LayoutMetadata; 3] = [
     LayoutMetadata {
-        dungeon: 243,
-        source_level: 85,
+        dungeon: 61086,
+        source_level: 86,
         maze: 0,
-        first_map: 58436,
-        boss_map: 58439,
+        first_map: 960000,
+        boss_map: 960017,
+        // The second row runs right-to-left. The boss room
+        // is adjacent to the spawn visually, but reachable only via (8,1).
         rooms: &[
-            room(58436, 0, 0),
-            room(58437, 1, 0),
-            room(58438, 2, 0),
-            room(58439, 3, 0),
-        ],
-    },
-    LayoutMetadata {
-        dungeon: 244,
-        source_level: 85,
-        maze: 0,
-        first_map: 58440,
-        boss_map: 58443,
-        rooms: &[
-            room(58440, 1, 1),
-            room(58441, 0, 1),
-            room(58442, 2, 1),
-            room(58443, 1, 0),
-        ],
-    },
-    LayoutMetadata {
-        dungeon: 245,
-        source_level: 85,
-        maze: 0,
-        first_map: 58444,
-        boss_map: 58448,
-        rooms: &[
-            room(58444, 0, 4),
-            room(58445, 0, 3),
-            room(58446, 0, 2),
-            room(58447, 0, 1),
-            room(58448, 0, 0),
-        ],
-    },
-    LayoutMetadata {
-        dungeon: 246,
-        source_level: 85,
-        maze: 0,
-        first_map: 58460,
-        boss_map: 58457,
-        rooms: &[
-            room(58460, 3, 2),
-            room(58456, 3, 1),
-            room(58452, 3, 0),
-            room(58451, 2, 0),
-            room(58455, 2, 1),
-            room(58458, 2, 2),
-            room(58459, 1, 2),
-            room(58454, 1, 1),
-            room(58450, 1, 0),
-            room(58449, 0, 0),
-            room(58453, 0, 1),
-            room(58457, 0, 2),
-        ],
-    },
-    LayoutMetadata {
-        dungeon: 247,
-        source_level: 85,
-        maze: 0,
-        first_map: 58461,
-        boss_map: 58467,
-        rooms: &[
-            room(58461, 0, 1),
-            room(58462, 1, 1),
-            room(58463, 1, 0),
-            room(58464, 2, 0),
-            room(58465, 3, 0),
-            room(58466, 3, 1),
-            room(58467, 4, 1),
+            room(960000, 0, 0),
+            room(960001, 1, 0),
+            room(960002, 2, 0),
+            room(960003, 3, 0),
+            room(960004, 4, 0),
+            room(960005, 5, 0),
+            room(960006, 6, 0),
+            room(960007, 7, 0),
+            room(960008, 8, 0),
+            room(960009, 8, 1),
+            room(960010, 7, 1),
+            room(960011, 6, 1),
+            room(960012, 5, 1),
+            room(960013, 4, 1),
+            room(960014, 3, 1),
+            room(960015, 2, 1),
+            room(960016, 1, 1),
+            room(960017, 0, 1),
         ],
     },
     LayoutMetadata {
@@ -185,29 +135,9 @@ pub(crate) fn hunt_layout(
 }
 const ADDITIONAL: [AdditionalBase; ADDITIONAL_COUNT] = [
     AdditionalBase {
-        dungeon: 243,
-        monster_level: 105,
-        metadata: include_bytes!("../resources/native-entry/ordinary243-source-catalog.json"),
-    },
-    AdditionalBase {
-        dungeon: 244,
-        monster_level: 105,
-        metadata: include_bytes!("../resources/native-entry/ordinary244-source-catalog.json"),
-    },
-    AdditionalBase {
-        dungeon: 245,
-        monster_level: 105,
-        metadata: include_bytes!("../resources/native-entry/ordinary245-source-catalog.json"),
-    },
-    AdditionalBase {
-        dungeon: 246,
-        monster_level: 105,
-        metadata: include_bytes!("../resources/native-entry/ordinary246-source-catalog.json"),
-    },
-    AdditionalBase {
-        dungeon: 247,
-        monster_level: 105,
-        metadata: include_bytes!("../resources/native-entry/ordinary247-source-catalog.json"),
+        dungeon: 61086,
+        monster_level: 86,
+        metadata: include_bytes!("../resources/native-entry/ordinary61086-source-catalog.json"),
     },
     AdditionalBase {
         dungeon: 9596,
@@ -455,7 +385,6 @@ pub(crate) fn district(dungeon: u32) -> Option<OrdinaryDistrict> {
 /// admitted to the native ordinary gate selector synchronization.
 pub(crate) fn native_gate_location(town: u32, area: u32) -> bool {
     matches!((town, area), (38, 2) | (14, 2) | (22, 2))
-        || ((town, area) == (20, 1) && crate::campaign86::t_profile())
         || ((town, area) == (54, 4) && crate::campaign86::j_profile())
         || (matches!((town, area), (40, 7) | (20, 2)) && crate::campaign86::k_profile())
 }
@@ -497,4 +426,49 @@ pub fn base_boss(dungeon: u32, map: u32) -> Result<bool, StoreError> {
             .iter()
             .any(|room| room["Id"] == map && room["Boss"] == true)
     }))
+}
+
+#[cfg(test)]
+mod anton_tests {
+    use super::*;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+
+    #[test]
+    fn hunt_placements_use_native_u32_slot_and_u16_actor() {
+        for route in ADDITIONAL
+            .iter()
+            .filter(|route| matches!(route.dungeon, 9595..=9607 | 61086))
+        {
+            let data: Value = serde_json::from_slice(route.metadata).unwrap();
+            let maps = data["Maps"].as_array().unwrap();
+            let mut actor = 402u16;
+            for map in maps {
+                let bytes = STANDARD.decode(map["Body29"].as_str().unwrap()).unwrap();
+                let actors = map["Actors"].as_array().unwrap();
+                assert_eq!(bytes.len(), 23 + 22 * actors.len());
+                assert_eq!(usize::from(bytes[18]), actors.len());
+                for (i, entry) in actors.iter().enumerate() {
+                    // Keep room 10's first placement reserved for the off-map marker.
+                    let placement = i as u32 + u32::from(map["Map"] == 960009);
+                    let chunk = &bytes[19 + 22 * i..][..22];
+                    assert_eq!(&chunk[2..6], placement.to_le_bytes());
+                    assert_eq!(&chunk[6..8], actor.to_le_bytes());
+                    assert_eq!(entry["Id"], actor);
+                    assert_eq!(
+                        entry["Code"],
+                        u32::from_le_bytes(chunk[8..12].try_into().unwrap())
+                    );
+                    assert_eq!(chunk[12], route.monster_level);
+                    assert_eq!(entry["Kind"], chunk[13]);
+                    actor += 1;
+                }
+            }
+            if route.dungeon == 61086 {
+                assert_eq!(maps.len(), 18);
+                assert_eq!(actor - 402, 33);
+                assert_eq!(maps[9]["Actors"][0]["Code"], 960013);
+                assert_eq!(maps[17]["Actors"][0]["Code"], 960023);
+            }
+        }
+    }
 }

@@ -882,13 +882,9 @@ fn plan_inner(
         }
     }
     if runtime.location.town == 20
-        && matches!(runtime.location.area, 1 | 2)
+        && runtime.location.area == 2
         && let Some(row) = row
-        && let Some(info) = crate::ordinary_catalog::anton_progress::info(
-            row,
-            if runtime.location.area == 2 { 28 } else { 41 },
-            context.now,
-        )?
+        && let Some(info) = crate::ordinary_catalog::anton_progress::info(row, 28, context.now)?
     {
         packets.push(packet(0, 589, info, false));
     }

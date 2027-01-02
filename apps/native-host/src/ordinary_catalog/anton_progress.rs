@@ -1,5 +1,5 @@
-//! Character-local progression for the two ordinary Anton selectors only.
-//! Gate 28 has four paired Energy/Volcano layouts. Gate 41 is linear.
+//! Character-local progression for the six normal Anton stages.
+//! Gate 28 has four paired Energy/Volcano layouts.
 use crate::store::{CharacterRecord, StoreError};
 use serde_json::{Value, json};
 
@@ -19,7 +19,6 @@ fn stage(dungeon: u32) -> Option<(u32, u8)> {
         9599..=9602 => (28, 3),
         9603..=9606 => (28, 4),
         9607 => (28, 5),
-        243..=247 => (41, (dungeon - 243) as u8),
         _ => return None,
     })
 }
@@ -40,10 +39,8 @@ impl Progress {
         if data["day"].as_str() != Some(day) {
             return fresh;
         }
-        let cleared = data[if gate == 28 { "normal" } else { "awakening" }]
-            .as_u64()
-            .unwrap_or(0);
-        if cleared > if gate == 28 { 6 } else { 5 } {
+        let cleared = data["normal"].as_u64().unwrap_or(0);
+        if cleared > 6 {
             return fresh;
         }
         let branch = if gate == 28 && cleared >= 4 {
@@ -63,8 +60,11 @@ impl Progress {
         // CN100 C863 -> N589, as in LukeNormal.Packet. No quota change here.
         let mut body = vec![0; 17];
         body[..4].copy_from_slice(&gate.to_le_bytes());
-        body[4] = self.cleared;
-        body[5..9].copy_from_slice(&((1u32 << self.cleared) - 1).to_le_bytes());
+        // Slot 0 is the independent challenge. Advance the client cursor
+        // past it. Bit 0 only satisfies the UI prerequisite for Black Fog.
+        // No challenge credit or ordinary clear is persisted for this slot.
+        body[4] = self.cleared + 1;
+        body[5..9].copy_from_slice(&((1u32 << (self.cleared + 1)) - 1).to_le_bytes());
         body[9] = self.branch;
         body[13] = 1;
         body
@@ -83,7 +83,7 @@ pub(crate) fn info(
     gate: u32,
     now: i64,
 ) -> Result<Option<Vec<u8>>, StoreError> {
-    if !matches!(gate, 28 | 41) || !crate::campaign86::t_profile() {
+    if gate != 28 || !crate::campaign86::t_profile() {
         return Ok(None);
     }
     let day = crate::period_inventory::calendar(now).day;
@@ -104,7 +104,7 @@ pub(crate) fn blocked(
     let day = crate::period_inventory::calendar(now).day;
     let p = Progress::read(&row.state()?, &day, gate);
     let reason = if index > p.cleared {
-        let mode = if gate == 28 { "普通" } else { "暴走" };
+        let mode = "普通";
         format!(
             "{mode}安徒恩 · 请先通关「{}」。",
             NAMES[usize::from(p.cleared)]
@@ -142,7 +142,7 @@ pub(crate) fn clear(
         state[KEY]["branch"] = json!(progress.branch);
     }
     progress.cleared += 1;
-    state[KEY][if gate == 28 { "normal" } else { "awakening" }] = json!(progress.cleared);
+    state[KEY]["normal"] = json!(progress.cleared);
     row.state_json = crate::source_state_json::state(&state)?;
     Ok(Some(progress.info(gate)))
 }

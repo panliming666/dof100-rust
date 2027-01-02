@@ -124,11 +124,10 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
             if let Some(layout) = crate::ordinary_catalog::hunt_layout(dungeon) {
                 let door = value.door.as_ref().ok_or_else(invalid)?;
                 let gate = value.gate.as_ref().ok_or_else(invalid)?;
-                let (cost, fatigue, area, gate_id) = if crate::ordinary_catalog::awakening(dungeon)
-                {
-                    (None, 8, 1, 41)
+                let (cost, fatigue, level, finished) = if dungeon == 61086 {
+                    (Some([3341, 50]), 0, 86, 0)
                 } else {
-                    (Some([3341, 8]), 4, 2, 28)
+                    (Some([3341, 8]), 4, 85, 3757)
                 };
                 if value.dungeon != dungeon
                     || value.first_map != layout.first_map
@@ -143,14 +142,14 @@ fn entry(dungeon: u32) -> Result<&'static Entry, StoreError> {
                         .map(|r| r.map)
                         .eq(value.rooms.iter().copied())
                     || value.origin_town != Some(20)
-                    || value.origin_area != Some(area)
+                    || value.origin_area != Some(2)
                     || value.cost != cost
-                    || gate["Id"] != gate_id
-                    || gate["Finished"] != 3757
-                    || door["Gate"] != gate_id
+                    || gate["Id"] != 28
+                    || gate["Finished"] != finished
+                    || door["Gate"] != 28
                     || door["StartCost"] != fatigue
                     || door["Fatigue"] != fatigue
-                    || door["Level"] != 85
+                    || door["Level"] != level
                     || door["Party"] != 0
                     || door["DifficultyMask"] != 31
                     || door["FixedDifficulty"] != 2
@@ -426,6 +425,9 @@ pub(crate) fn minimum_level(dungeon: u32) -> Result<u8, StoreError> {
         return Ok(1);
     }
     let info = entry(dungeon)?;
+    if crate::campaign86::t_profile() && crate::ordinary_catalog::anton_hunt(dungeon) {
+        return Ok(86);
+    }
     let door_level = info
         .door
         .as_ref()
@@ -485,7 +487,8 @@ fn admission_feedback(
     if selected_difficulty(dungeon, requested).is_err() {
         return Ok(Some("入场 · 请按当前剧情可选的难度重新选图。".to_owned()));
     }
-    if crate::ordinary_catalog::anton_hunt(dungeon)
+    if dungeon != 61086
+        && crate::ordinary_catalog::anton_hunt(dungeon)
         && !crate::quests::NativeQuestCatalog::pinned()?
             .effective_completed(row)?
             .contains(&3757)
@@ -799,7 +802,8 @@ pub fn plan(
         .and_then(|value| i32::try_from(value).ok())
         .map_or(156, |value| value.clamp(0, raw_limit.max(0)));
     let tournament = story && matches!(dungeon, 123 | 124);
-    if readable <= 0 && !tournament {
+    let challenge = !story && dungeon == 61086 && crate::campaign86::t_profile();
+    if readable <= 0 && !tournament && !challenge {
         packets.push(packet(1, 16, vec![0, 20, 0]));
         feedback(&mut packets, "疲劳值已耗尽，请恢复疲劳后再进入地下城。")?;
         return Ok(finish(row.clone(), runtime, packets, false));
@@ -825,17 +829,40 @@ pub fn plan(
     let limit = raw_limit.clamp(0, 65535);
     let current = number(state.get("fatigue"), limit).clamp(0, limit);
     let hunt = !story && crate::ordinary_catalog::anton_hunt(dungeon);
-    let remaining = if hunt && crate::ordinary_catalog::awakening(dungeon) {
-        current.saturating_sub(8).max(0)
-    } else if hunt {
+    let remaining = if hunt {
         let cost = entry(dungeon)?.cost.ok_or_else(invalid)?;
-        let Some(next) = hunt_payment(&state, context.now, cost)? else {
-            packets.push(packet(1, 16, vec![0, 20, 0]));
-            feedback(&mut packets, "安徒恩 · 入场需要 8 个魔刹石。")?;
-            return Ok(finish(row.clone(), context.runtime.clone(), packets, false));
+        let paid = hunt_payment(&state, context.now, cost)?;
+        let gold = number(state.get("gold"), 0);
+        let reason = if paid.is_none() || (challenge && gold < 100_000) {
+            Some(
+                if challenge {
+                    "湮灭安图恩 · 入场需要 50 个魔刹石和 10 万金币。"
+                } else {
+                    "安徒恩 · 入场需要 8 个魔刹石。"
+                }
+                .to_owned(),
+            )
+        } else if challenge {
+            crate::ordinary_catalog::annihilation_reward::admission_feedback(
+                row,
+                context.now,
+                &snapshot.globals,
+            )?
+        } else {
+            None
         };
-        state = next;
-        current.saturating_sub(4).max(0)
+        if let Some(message) = reason {
+            packets.push(packet(1, 16, vec![0, 20, 0]));
+            feedback(&mut packets, &message)?;
+            return Ok(finish(row.clone(), context.runtime.clone(), packets, false));
+        }
+        state = paid.ok_or_else(invalid)?;
+        if challenge {
+            state["gold"] = json!(gold - 100_000);
+            current
+        } else {
+            current.saturating_sub(4).max(0)
+        }
     } else if tournament {
         current
     } else {
@@ -994,7 +1021,21 @@ pub fn plan(
             0,
         ],
     ));
-    if (hunt && !crate::ordinary_catalog::awakening(dungeon)) || runtime.hell86.is_some() {
+    if challenge {
+        let gold = state["gold"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok())
+            .ok_or_else(invalid)?;
+        packets.push(packet(
+            0,
+            14,
+            dof100_wire::GoldWallet14::new(gold)
+                .map_err(|_| invalid())?
+                .encode()
+                .to_vec(),
+        ));
+    }
+    if hunt || runtime.hell86.is_some() {
         packets.extend(crate::wisdom_pillar::entry::inventory_changes(
             row,
             &character,
