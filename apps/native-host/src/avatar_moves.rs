@@ -478,7 +478,17 @@ fn plan_dungeon_unequip(
         // stored duration and option; no synthetic worn metadata is allowed.
         return Ok(None);
     };
-    if avatar_inventory::expiry(existing.period, existing.started, now)?.0 == u32::MAX {
+    // An already worn, expired avatar may be returned to the bag, not worn
+    // again. Keep the strict expiry calculation and require a real,
+    // representable deadline before moving an expired record.
+    let (remaining, deadline) = avatar_inventory::expiry(existing.period, existing.started, now)?;
+    if remaining == u32::MAX
+        && (existing.started <= 0
+            || existing
+                .started
+                .checked_add(avatar_inventory::duration(existing.period))
+                != Some(i64::from(deadline)))
+    {
         return Ok(None);
     }
     let Some(equipment) = state.get("equipment").and_then(Value::as_array) else {
@@ -954,6 +964,63 @@ mod tint_exchange_tests {
         ] {
             assert!(plan_dungeon_unequip(&row, rejected, now).unwrap().is_none());
         }
+        for started in [now - 7 * 86400, now - 8 * 86400] {
+            let mut expired = original.clone();
+            expired["worn_avatars"][0][3] = json!(started);
+            let expired_row = CharacterRecord {
+                state_json: expired.to_string(),
+                ..row.clone()
+            };
+            let actual = plan_dungeon_unequip(&expired_row, request, now)
+                .unwrap()
+                .unwrap();
+            let state = actual.row.state().unwrap();
+            assert_eq!(state["equipment"], json!([[11, 101030782]]));
+            assert_eq!(state["worn_avatars"], json!([]));
+            assert_eq!(
+                state["avatar_inventory"],
+                json!([
+                    [4, 101500008, 1, started, 1, 0],
+                    [7, 101500807, 3, now - 120, 1, 0]
+                ])
+            );
+            assert_eq!(
+                avatar_inventory::expiry(1, started, now).unwrap(),
+                (u32::MAX, (started + 7 * 86400) as u32)
+            );
+            for key in ["skills", "gold", "avatar_locks"] {
+                assert_eq!(state[key], expired[key]);
+            }
+            // The existing ordinary move still denies wearing an expired item.
+            let rewear = Request {
+                first_list: 1,
+                first: 4,
+                first_code: 101500008,
+                second_list: 3,
+                second: 3,
+                second_code: 0,
+                count: 1,
+            };
+            assert!(plan(&actual.row, rewear, now).unwrap().is_none());
+            assert!(
+                plan_dungeon_unequip(&actual.row, request, now)
+                    .unwrap()
+                    .is_none()
+            );
+            for key in ["4", "3", "65539"] {
+                let mut state = expired.clone();
+                state["avatar_locks"][key] = json!(true);
+                let locked = CharacterRecord {
+                    state_json: state.to_string(),
+                    ..row.clone()
+                };
+                assert!(
+                    plan_dungeon_unequip(&locked, request, now)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
         for state in [
             json!({
                 "equipment":original["equipment"], "skills":original["skills"],
@@ -966,7 +1033,7 @@ mod tint_exchange_tests {
             }),
             json!({
                 "equipment":original["equipment"], "skills":original["skills"],
-                "worn_avatars":[[3,101500008,1,now-8*86400,0]], "avatar_inventory":original["avatar_inventory"]
+                "worn_avatars":[[3,101500008,1,0,0]], "avatar_inventory":original["avatar_inventory"]
             }),
             json!({
                 "equipment":original["equipment"], "skills":original["skills"],
