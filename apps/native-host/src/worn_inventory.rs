@@ -38,7 +38,11 @@ pub(crate) fn internal_slot(actor: u8) -> u8 {
 fn row153(state: &Value, actor: u8, internal: u8, item: u32) -> Result<[u8; 153], StoreError> {
     let mut row = InventoryRow153 {
         slot: u16::from(actor),
-        template: if item == 0 { u32::MAX } else { item },
+        template: if item == 0 {
+            u32::MAX
+        } else {
+            crate::starter86::client_template(i64::from(item)) as u32
+        },
         quantity: if item > 0 && internal == 32 {
             999999998
         } else {

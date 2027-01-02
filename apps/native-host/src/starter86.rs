@@ -61,6 +61,43 @@ pub(crate) fn wear_rule(
     }
     catalog().ok()?.wearable(item.try_into().ok()?, job)
 }
+
+fn legacy_client_template(item: i64) -> i64 {
+    match item {
+        498100003 => 401030066,
+        498100004 => 401010061,
+        498100005 => 401020065,
+        498100006 => 401040059,
+        other => other,
+    }
+}
+
+/// The growth PVF retains these four starter weapon instances under legacy
+/// server IDs which the client also uses for unrelated stackable items. Keep
+/// the server identity for rental/craft/repair compatibility, but project the
+/// original weapon template on the wire.
+pub(crate) fn client_template(item: i64) -> i64 {
+    if enabled() {
+        legacy_client_template(item)
+    } else {
+        item
+    }
+}
+
+/// Native wear requests echo the wire template. Normalize it back to the
+/// retained starter instance before validating the authoritative bag.
+pub(crate) fn canonical_template(item: i64) -> i64 {
+    if !enabled() {
+        return item;
+    }
+    match item {
+        401030066 => 498100003,
+        401010061 => 498100004,
+        401020065 => 498100005,
+        401040059 => 498100006,
+        other => other,
+    }
+}
 fn place(state: &Value, bag: &mut Vec<(i32, i64, i64)>, grant: &Grant) -> Option<i32> {
     let first = match grant.id {
         498100001 | 498100002 => 9,
@@ -399,6 +436,15 @@ mod tests {
     use super::*;
     use crate::growth_equip_ticket::plan;
     const NOW: i64 = 1798300000;
+
+    #[test]
+    fn starter86_legacy_weapon_wire_aliases_are_exact() {
+        assert_eq!(legacy_client_template(498100003), 401030066);
+        assert_eq!(legacy_client_template(498100004), 401010061);
+        assert_eq!(legacy_client_template(498100005), 401020065);
+        assert_eq!(legacy_client_template(498100006), 401040059);
+        assert_eq!(legacy_client_template(498100007), 498100007);
+    }
     fn role() -> CharacterRecord {
         CharacterRecord{id:1,account_id:"trial".into(),slot:0,name:"test".into(),level:1,job:2,state_json:json!({"level":1,"job":2,"grow_type":1,"gold":999,"inventory":[[65,GIFT,1]],"equipment":[],"created":1700000000,"tutorial_finished":true,"accepted_quests":[],"completed_quests":[3145],"skills":[]}).to_string(),favorite_slot:0,other:Default::default()}
     }

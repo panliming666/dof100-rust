@@ -65,7 +65,7 @@ fn equipment_projection(state: &serde_json::Value, now: i64) -> Result<Worn86, S
         }
         worn.push(ObservedWornSetTemplate {
             slot,
-            template: item,
+        template: crate::starter86::client_template(i64::from(item)) as u32,
         });
         let Some((required_level, rarity)) = epic_meta(item)
             .or_else(|| crate::reinforce_fixed::paid::gear_metadata(item))

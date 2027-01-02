@@ -189,6 +189,7 @@ pub fn eligible_targets() -> Result<Vec<(u32, u8)>, StoreError> {
         .collect())
 }
 pub(crate) fn eligible(item: i64, level: u8) -> Result<bool, StoreError> {
+    let item = crate::starter86::client_template(item);
     let Ok(item) = u32::try_from(item) else {
         return Ok(false);
     };
@@ -247,7 +248,9 @@ fn request(body: &[u8]) -> Option<Request> {
     Some(Request {
         action: body[0],
         target: i32::from(u16::from_le_bytes([body[1], body[2]])),
-        item: i64::from(u32::from_le_bytes(body[3..7].try_into().ok()?)),
+        item: crate::starter86::canonical_template(
+            i64::from(u32::from_le_bytes(body[3..7].try_into().ok()?)),
+        ),
         book: i32::from(u16::from_le_bytes([body[7], body[8]])),
         book_id: i64::from(u32::from_le_bytes(body[9..13].try_into().ok()?)),
         choice: body[13],

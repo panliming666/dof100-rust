@@ -247,7 +247,7 @@ pub fn quickbar_updates(
         .into_iter()
         .map(|(slot, item, count)| {
             let mut body = vec![0, 1, 0];
-            let template = item.clamp(0, i64::from(u32::MAX)) as u32;
+            let template = crate::starter86::client_template(item).clamp(0, i64::from(u32::MAX)) as u32;
             let mut attributes = [0; 143];
             // The fixed known ordinary singletons include the source-verified
             // starter and earned coats. This is not a
@@ -318,7 +318,7 @@ pub fn main_bag_body(
         apply_seal(&mut wallet.attributes, &state, i32::from(wallet.slot));
     }
     for (slot, item, count) in inventory {
-        let template = item.clamp(0, i64::from(u32::MAX)) as u32;
+        let template = crate::starter86::client_template(item).clamp(0, i64::from(u32::MAX)) as u32;
         let mut attributes = [0; 143];
         apply_seal(&mut attributes, &state, slot);
         let maximum = max_durability(template)?;

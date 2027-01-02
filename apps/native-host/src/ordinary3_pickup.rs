@@ -683,7 +683,7 @@ pub(crate) fn item_update(
     body.extend(
         dof100_wire::InventoryRow153 {
             slot: slot.clamp(0, 65535) as u16,
-            template: item.clamp(0, i64::from(u32::MAX)) as u32,
+            template: crate::starter86::client_template(item).clamp(0, i64::from(u32::MAX)) as u32,
             quantity: count.clamp(0, i64::from(u32::MAX)) as u32,
             attributes,
         }

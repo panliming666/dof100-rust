@@ -26,7 +26,11 @@ pub(crate) struct Request {
     count: u32,
 }
 fn code(item: u32) -> i64 {
-    if item == u32::MAX { 0 } else { i64::from(item) }
+    if item == u32::MAX {
+        0
+    } else {
+        crate::starter86::canonical_template(i64::from(item))
+    }
 }
 const EARNED_COAT: i64 = 400080187;
 const STARTER_COAT: i64 = 400080184;

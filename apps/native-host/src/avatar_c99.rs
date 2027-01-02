@@ -396,7 +396,7 @@ fn tool_delta(slot: u16, item: u32, count: u32) -> EntryPacket {
     body.extend(
         dof100_wire::InventoryRow153 {
             slot,
-            template: item,
+            template: crate::starter86::client_template(i64::from(item)) as u32,
             quantity: count,
             attributes: [0; 143],
         }

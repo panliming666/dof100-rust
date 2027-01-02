@@ -88,6 +88,7 @@ fn targets() -> Result<&'static Vec<Range>, StoreError> {
     .map_err(|e| *e)
 }
 fn target(item: u32, level: u8) -> Result<Option<u8>, StoreError> {
+    let item = crate::starter86::client_template(i64::from(item)) as u32;
     let ranges = targets()?;
     Ok(ranges
         .partition_point(|r| r.0 <= item)
@@ -286,7 +287,8 @@ fn parse(body: &[u8]) -> Option<Request> {
         method: body[0],
         list: body[1],
         slot: u16::from_le_bytes(body[2..4].try_into().ok()?),
-        item: u32::from_le_bytes(body[4..8].try_into().ok()?),
+        item: crate::starter86::canonical_template(u32::from_le_bytes(body[4..8].try_into().ok()?) as i64)
+            as u32,
         material: material as u16,
     })
 }

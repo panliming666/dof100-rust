@@ -229,7 +229,7 @@ pub fn accepted(
     body.extend(
         InventoryRow153 {
             slot: grant.slot as u16,
-            template: grant.item as u32,
+            template: crate::starter86::client_template(grant.item) as u32,
             quantity: grant.count as u32,
             attributes,
         }

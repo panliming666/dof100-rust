@@ -555,7 +555,7 @@ fn durability(state: &Value, part: i32, maximum: u16) -> i32 {
 fn worn_update(state: &Value, part: i32, item: u32) -> Result<Vec<u8>, StoreError> {
     let mut row = dof100_wire::InventoryRow153 {
         slot: actor_slot(part).clamp(0, 65535) as u16,
-        template: item,
+        template: crate::starter86::client_template(i64::from(item)) as u32,
         quantity: 1,
         attributes: [0; 143],
     };
