@@ -130,6 +130,61 @@ pub(crate) fn growth_slot_evidence(state: &Value, key: i32) -> bool {
 fn slot_evidence(state: &Value, key: i32) -> bool {
     has_slot_evidence(state, key, crate::campaign86::k_profile())
 }
+// A number in another subsystem is not a bag reference. Recognize the
+// independent records here so bag moves, sorting, cargo and use agree.
+// Unknown fields/extended records still go through the opaque-link check.
+fn independent_growth_record(name: &str, value: &Value) -> bool {
+    fn loot(rows: &Value) -> bool {
+        rows.as_array().is_some_and(|rows| {
+            rows.iter().all(|r| {
+                r.as_object().is_some_and(|m| m.len() == 5)
+                    && ["kind", "card", "item", "count", "flags"]
+                        .iter()
+                        .all(|k| r[*k].is_u64())
+            })
+        })
+    }
+    let Some(fields) = value.as_object() else {
+        return false;
+    };
+    match name {
+        "last_public_town" => {
+            fields.len() == 5
+                && ["Town", "Area", "X", "Y", "Dir"]
+                    .iter()
+                    .all(|k| value[*k].is_i64())
+        }
+        "worn_clone_visuals" => fields.iter().all(|(part, pair)| {
+            part.parse::<u8>().is_ok_and(|n| n <= 10)
+                && pair
+                    .as_array()
+                    .is_some_and(|a| a.len() == 2 && a.iter().all(Value::is_u64))
+        }),
+        "skin_choices_cn" => fields.iter().all(|(kind, ids)| {
+            matches!(kind.as_str(), "0" | "1" | "2" | "3" | "4")
+                && ids.as_array().is_some_and(|a| a.iter().all(Value::is_i64))
+        }),
+        "growth_skin_vouchers" => fields
+            .iter()
+            .all(|(id, end)| id.parse::<u32>().is_ok() && end.is_u64()),
+        "avatar_locks" | "npc_quest_ready" | "wisdom_map_ready" | "story_map_ready" => fields
+            .iter()
+            .all(|(id, flag)| id.parse::<u32>().is_ok() && flag.is_boolean()),
+        "anton86_round" | "luke90_round" => fields.iter().all(|(key, v)| match key.as_str() {
+            "stage" | "cards_phase" => v.is_u64(),
+            "receipt" => <[u8; 16] as serde::Deserialize>::deserialize(v).is_ok(),
+            "draws" if name == "luke90_round" => v.is_u64(),
+            "draws" => <[[[usize; 2]; 2]; 2] as serde::Deserialize>::deserialize(v).is_ok(),
+            "cards" => loot(v),
+            _ => false,
+        }),
+        "annihilation_anton_reward" => {
+            fields.len() == 2 && value["entry"].is_u64() && loot(&value["grants"])
+        }
+        _ => false,
+    }
+}
+
 fn has_slot_evidence(state: &Value, key: i32, growth: bool) -> bool {
     fn same(text: &str, key: i32) -> bool {
         !text.is_empty()
@@ -195,6 +250,7 @@ fn has_slot_evidence(state: &Value, key: i32, growth: bool) -> bool {
                     {
                         return true;
                     }
+                    _ if independent_growth_record(name, value) => return false,
                     _ => (),
                 }
             }
@@ -1491,6 +1547,140 @@ mod remy_move_tests {
             count,
             target,
             second,
+        }
+    }
+
+    #[test]
+    fn growth_slot_checks_distinguish_non_bag_numbers_from_real_links() {
+        let loot = json!({"kind":1,"card":4,"item":123,"count":69,"flags":0});
+        for (field, value, key) in [
+            (
+                "last_public_town",
+                json!({"Town":20,"Area":2,"X":55,"Y":405,"Dir":5}),
+                5,
+            ),
+            ("worn_clone_visuals", json!({"6":[101520631,40356]}), 6),
+            ("skin_choices_cn", json!({"3":[410000112,0,0,0]}), 3),
+            ("growth_skin_vouchers", json!({"3":0}), 3),
+            ("avatar_locks", json!({"4":true}), 4),
+            ("npc_quest_ready", json!({"69":true}), 69),
+            ("wisdom_map_ready", json!({"69":true}), 69),
+            ("story_map_ready", json!({"69":true}), 69),
+            (
+                "anton86_round",
+                json!({"receipt":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15]}),
+                4,
+            ),
+            (
+                "anton86_round",
+                json!({"draws":[[[0,5],[2,84]],[[0,1],[1,3]]]}),
+                84,
+            ),
+            ("luke90_round", json!({"draws":6,"cards":[loot]}), 6),
+            (
+                "annihilation_anton_reward",
+                json!({"entry":123,"grants":[loot]}),
+                69,
+            ),
+        ] {
+            let mut state = json!({(field):value});
+            assert!(!growth_slot_evidence(&state, key), "{field}");
+            assert!(has_slot_evidence(&state, key, false));
+            state[field]["future_slot"] = json!(key);
+            assert!(growth_slot_evidence(&state, key), "{field}");
+        }
+        for name in [
+            "equipment_lock",
+            "inventory_locks",
+            "sort_lock",
+            "durability",
+            "adventure_item_expiry",
+            "other_links",
+            "equipment_craft",
+        ] {
+            assert!(
+                growth_slot_evidence(&json!({(name):{"4":true}}), 4),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "requires private growth profile"]
+    fn starter86_quickbar_after_travel_clone_and_raid() {
+        let now = 1798300000;
+        let supplies: &[(u16, u32, u32)] = &[
+            (65, 15, 10026),
+            (66, 899, 2),
+            (67, 1085, 56),
+            (68, 1198, 1),
+            (69, 2600014, 199995),
+            (70, 2660671, 36),
+            (71, 2660672, 110),
+            (72, 5050520, 1),
+            (73, 10007850, 1),
+            (74, 490703929, 42),
+            (75, 490704046, 10),
+            (76, 490709218, 4),
+            (77, 490711015, 9899),
+            (78, 490711025, 3),
+            (79, 2749508, 1),
+            (80, 2600656, 1),
+            (81, 490703721, 41),
+            (82, 490711026, 3),
+            (83, 490703730, 1),
+            (84, 491000415, 1),
+            (88, 2681593, 6),
+            (120, 490711027, 6),
+        ];
+        let mut s = fixture(json!(supplies));
+        let mut state = s.characters[0].state().unwrap();
+        state["inventory_expansion_stage"] = json!(3);
+        state["sort_lock"] = json!({"120":490711027});
+        state["last_public_town"] = json!({"Town":20,"Area":2,"X":55,"Y":405,"Dir":5});
+        state["worn_clone_visuals"] = json!({"4":[101511003,101510965],"6":[101520631,40356]});
+        state["skin_choices_cn"] = json!({"3":[410000112,410000109,0,0]});
+        state["anton86_round"] = json!({"stage":0,"cards":[],"draws":[[[0,0],[2,84]],[[0,5],[0,166]]],
+            "receipt":[69,120,7,8,31,32,33,34,35,36,37,38,39,40,41,42]});
+        s.characters[0].state_json = state.to_string();
+        for quick in 3..=8 {
+            for &(pos, item, qty) in supplies {
+                for drag in [
+                    request(quick, 0, pos, item, 0),
+                    request(pos, item, quick, u32::MAX, 0),
+                ] {
+                    let Plan::Changed { character, .. } =
+                        plan(&s, &s.characters[0], drag, "Town", now).unwrap()
+                    else {
+                        panic!("drag {item} at {pos} -> {quick} rejected");
+                    };
+                    let next = character.state().unwrap();
+                    assert!(
+                        next["inventory"]
+                            .as_array()
+                            .unwrap()
+                            .contains(&json!([quick, item, qty]))
+                    );
+                    let mut moved = s.clone();
+                    moved.characters[0] = character;
+                    let Plan::Changed { character, .. } = plan(
+                        &moved,
+                        &moved.characters[0],
+                        request(quick, item, pos, 0, 0),
+                        "Town",
+                        now,
+                    )
+                    .unwrap() else {
+                        panic!("return {quick} -> {pos} rejected");
+                    };
+                    let mut restored = character.state().unwrap();
+                    restored["inventory"]
+                        .as_array_mut()
+                        .unwrap()
+                        .sort_by_key(|v| v[0].as_i64());
+                    assert_eq!(restored, state);
+                }
+            }
         }
     }
 
