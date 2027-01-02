@@ -16,13 +16,14 @@ RADIO = "E3E50D5E769FC4363C5317002B6CA9535B139543A12A0A186EF7B14114C9FA04"
 J_PVF = "9ED0EC04E15ACAC395CCC868A1AFFFA7EEB4663849DE44B3D586B33DCB39C2E1"
 M_PVF = "C7D70DC238F65C58ADC81BE84C8BC364D931EE59781ACA9664D3A823F58341D3"
 N_PVF = "A6C71A25C1D14866966CCF39CB26FD4F5E987991D71D130C8BA9EAFDC2666241"
+Q_PVF = "9DF5544FEB1087736BDB7032500DB7BDCF2286FD3429C17EF7A6E86C9B0DC216"
 P_PVF = "7634E34F9CA9DFB4426B73463D3864458117AC566646E349D6015CF16938676D"
 O_PVF = "EC30D8B5777DEA97227204ACB372A3D8A5A826EF71071E542ECB9DD6F3ECAF4A"
 L_PVF = "433C7E0BA26AE009C8ED2CDB7F17453BE9A2D0A442478021D6DDF1379FF0106E"
 K_PVF = "C6DCA0B2B10E2CA803654BD198CE451FE68C3E667FDE4B5AB951E2DE40C6E427"
 
 
-def prepare(root, name, bind, port, anton=False, j_profile=False, k_profile=False, l_profile=False, m_profile=False, n_profile=False, o_profile=False, p_profile=False):
+def prepare(root, name, bind, port, anton=False, j_profile=False, k_profile=False, l_profile=False, m_profile=False, n_profile=False, o_profile=False, p_profile=False, q_profile=False):
     if os.geteuid() != 0:
         raise SystemExit("Run as root on the new Linux host to set file owners for UID 10001")
     if not (1024 <= port <= 65535) or port in {3306, 7001, 10019, 20181, *range(20000, 20019)}:
@@ -53,8 +54,8 @@ def prepare(root, name, bind, port, anton=False, j_profile=False, k_profile=Fals
     for item in indexes:
         if item.is_symlink() or not item.is_file():
             raise SystemExit(f"Missing regular index file: {item}")
-    anton = anton or j_profile or k_profile or l_profile or m_profile or n_profile or o_profile or p_profile
-    pvf = P_PVF if p_profile else O_PVF if o_profile else N_PVF if n_profile else M_PVF if m_profile else L_PVF if l_profile else K_PVF if k_profile else J_PVF if j_profile else RADIO if anton else BASE
+    anton = anton or j_profile or k_profile or l_profile or m_profile or n_profile or o_profile or p_profile or q_profile
+    pvf = Q_PVF if q_profile else P_PVF if p_profile else O_PVF if o_profile else N_PVF if n_profile else M_PVF if m_profile else L_PVF if l_profile else K_PVF if k_profile else J_PVF if j_profile else RADIO if anton else BASE
     os.umask(0o077)
     private = Path("private")
     private.mkdir(mode=0o700)
@@ -97,9 +98,10 @@ if __name__ == "__main__":
     profiles.add_argument("--j", action="store_true", help="Use radio J (includes Anton, first-room Hell and Operation Hope)")
     profiles.add_argument("--k", action="store_true", help="Use starter K (J campaign with native rentals, jars and raid shops)")
     profiles.add_argument("--l", action="store_true", help="Use shop L (K campaign with wedding outfit previews)")
+    profiles.add_argument("--q", action="store_true", help="Use separate growth NPC exchanges")
     profiles.add_argument("--p", action="store_true", help="Use growth P with matching shop and custody index")
     profiles.add_argument("--o", action="store_true", help="Use growth O with matching shop index")
     profiles.add_argument("--n", action="store_true", help="Use growth N (M plus batch contracts and weapon previews)")
     profiles.add_argument("--m", action="store_true", help="Use growth M (L plus item and shop fixes)")
     args = parser.parse_args()
-    prepare(Path(__file__).resolve().parent, args.host, args.bind, args.port, args.anton, args.j, args.k, args.l, args.m, args.n, args.o, args.p)
+    prepare(Path(__file__).resolve().parent, args.host, args.bind, args.port, args.anton, args.j, args.k, args.l, args.m, args.n, args.o, args.p, args.q)

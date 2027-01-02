@@ -1,5 +1,5 @@
-//! 86 pack itemshop/raidshop_anton.shp, tab 攻坚兑换. The raid shop
-//! is offered by Hiram in the fleet lobby. Purchase and entry are separate commits.
+//! Growth Q itemshop/growth_anton.shp, tab 攻坚兑换. The raid shop
+//! is offered by Wuun in the fleet lobby. Purchase and entry are separate commits.
 use super::*;
 use crate::{
     period_inventory, terranium_purchase as buy, terranium_sale::material_slot, tutorial_flags,
@@ -7,17 +7,29 @@ use crate::{
 use dof100_domain::anton86::TICKET;
 use serde_json::json;
 
-const SHOP: u32 = 257;
+fn lobby_shop() -> u32 {
+    if crate::campaign86::q_profile() {
+        10257
+    } else {
+        257
+    }
+}
 const K_RAID_SHOP: u32 = 274;
 // etc/additionalraidreward.etc category 3 also sends this explicit NPC.
 const RAID_WINDOW_NPC: u32 = 619;
-const HIRAM: u32 = 330;
+fn merchant() -> u32 {
+    if crate::campaign86::q_profile() {
+        328
+    } else {
+        330
+    }
+}
 const STONE: u32 = 3341;
 const PRICE: i64 = 1000;
 const STONES_PER_TICKET: i64 = 50;
 
 pub(super) fn routed(body: &[u8]) -> bool {
-    (body.get(8..12) == Some(SHOP.to_le_bytes().as_slice())
+    (body.get(8..12) == Some(lobby_shop().to_le_bytes().as_slice())
         || crate::campaign86::k_profile()
             && !crate::campaign86::p_profile()
             && body.get(8..12) == Some(K_RAID_SHOP.to_le_bytes().as_slice()))
@@ -35,7 +47,7 @@ fn parse(body: &[u8]) -> Option<(u32, i64)> {
     // level, quest, team and payment checks shared with the NPC path.
     let window = body[8..12] == K_RAID_SHOP.to_le_bytes();
     let npc = u32::from_le_bytes(body[12..16].try_into().ok()?);
-    if npc != HIRAM && !(window && matches!(npc, 0 | RAID_WINDOW_NPC)) {
+    if npc != merchant() && !(window && matches!(npc, 0 | RAID_WINDOW_NPC)) {
         return None;
     }
     let item = u32::from_le_bytes(body[..4].try_into().ok()?);
@@ -198,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn starter86_hiram_remains_available_during_recruitment_only() {
+    fn starter86_shop_remains_available_during_recruitment_only() {
         let mut t = Trial::lobby(1, false);
         assert!(shop_available(&t, (19, 1)));
         assert!(!shop_available(&t, (19, 2)));
@@ -232,19 +244,29 @@ mod tests {
         req[12..16].copy_from_slice(&5u32.to_le_bytes());
         assert_eq!(parse(&req), None);
         req[12] = 0;
-        req[8..12].copy_from_slice(&SHOP.to_le_bytes());
+        req[8..12].copy_from_slice(&lobby_shop().to_le_bytes());
         assert_eq!(parse(&req), None);
         req[12..16].copy_from_slice(&RAID_WINDOW_NPC.to_le_bytes());
         assert_eq!(parse(&req), None);
     }
     #[test]
     fn offer_and_ticket_require_the_expected_shop_and_unlocked_materials() {
-        let mut b = [TICKET, 1, SHOP, HIRAM]
+        let mut b = [TICKET, 1, lobby_shop(), merchant()]
             .into_iter()
             .flat_map(u32::to_le_bytes)
             .chain([0])
             .collect::<Vec<_>>();
         assert_eq!(parse(&b), Some((TICKET, 1)));
+        let mut wrong = b.clone();
+        wrong[12..16].copy_from_slice(
+            &(if crate::campaign86::q_profile() {
+                330u32
+            } else {
+                328
+            })
+            .to_le_bytes(),
+        );
+        assert_eq!(parse(&wrong), None);
         for at in [0, 4, 8, 12, 16] {
             b[at] ^= 1;
             assert_eq!(parse(&b), None);

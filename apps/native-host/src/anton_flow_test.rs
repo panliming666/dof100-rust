@@ -241,14 +241,27 @@ fn run_anton_flow(remote: bool) {
     warp[0] = 19;
     warp[4] = 1;
     let order = |item: u32, n: u32| {
-        [item, n, 257, 330]
-            .into_iter()
-            .flat_map(u32::to_le_bytes)
-            .chain([0])
-            .collect::<Vec<_>>()
+        [
+            item,
+            n,
+            if crate::campaign86::q_profile() {
+                10257
+            } else {
+                257
+            },
+            if crate::campaign86::q_profile() {
+                328
+            } else {
+                330
+            },
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .chain([0])
+        .collect::<Vec<_>>()
     };
     if remote {
-        // Only Hiram on the ship can sell these goods.
+        // Only the configured merchant on the ship can sell these goods.
         assert_eq!(get(&c.exchange(21, &order(3341, 50)), 1, 21)[0], 0);
     }
     let lobby = c.exchange(36, &warp);

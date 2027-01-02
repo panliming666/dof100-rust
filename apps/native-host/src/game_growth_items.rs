@@ -65,7 +65,8 @@ fn prepare(
                 .ok_or(BAD)?;
             let jar = stock.rules.get(&item).ok_or(BAD)?;
             let gold = stock.state["gold"].as_i64().ok_or(BAD)?;
-            if jar.fee <= 0
+            if (jar.fee <= 0
+                && !(crate::campaign86::q_profile() && item == 10094738 && jar.fee == 0))
                 || gold < jar.fee
                 || jar.lottery.is_empty()
                 || u32::from(row.level) < jar.level
